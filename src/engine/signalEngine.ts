@@ -1,5 +1,5 @@
-import { SignalDirection, StrategyParamSchema } from '../types/quant.ts';
-import { BarPoint, MarketDataset } from './marketCache.ts';
+import { PairUniverseMode, SignalDirection, StrategyParamSchema } from '../types/quant.ts';
+import { BarPoint, MarketDataset, getKeyRateForDate } from './marketCache.ts';
 
 export interface EvaluatedSignal {
   secid: string;
@@ -15,6 +15,8 @@ export interface EvaluatedSignal {
   dataQualityFlag: 'OK' | 'Data Warning';
   turnoverRatio40d: number;
   avgTurnoverRub: number;
+  atrPct: number | null;
+  hedgeRatio?: number | null;
   reasonSummary: string;
   riskNotes: string[];
   paramsSnapshot: Record<string, number | string | boolean>;
@@ -26,23 +28,77 @@ const SECTOR_INDEX_MAP: Record<string, string> = {
   'Металлы и добыча': 'MOEXMM',
   'Ритейл': 'MOEXCN',
   'ИТ и Телеком': 'MOEXINN',
+  'Электроэнергетика': 'MOEXEU',
+  'Транспорт': 'MOEXTN',
+  'Химия': 'MOEXCH',
+  'Недвижимость': 'IMOEX',
 };
 
 const COMMODITY_FACTOR_MAP: Record<string, string> = {
   LKOH: 'BRENT',
   ROSN: 'BRENT',
-  NVTK: 'BRENT',
   TATN: 'BRENT',
-  GAZP: 'BRENT',
+  SNGS: 'BRENT',
+  SNGSP: 'BRENT',
+  BANE: 'BRENT',
+  BANEP: 'BRENT',
+  TRNFP: 'BRENT',
+  GAZP: 'NATGAS',
+  NVTK: 'NATGAS',
   PLZL: 'GOLD',
   POLY: 'GOLD',
+  SELG: 'GOLD',
+  UGLD: 'GOLD',
   GMKN: 'PALLADIUM',
+  RUAL: 'ALUMINUM',
+  ENPG: 'ALUMINUM',
+  CHMF: 'COPPER',
+  NLMK: 'COPPER',
+  MAGN: 'COPPER',
+  MTLR: 'COPPER',
+  ALRS: 'GOLD',
 };
+
+export interface PairDefinition {
+  legA: string;
+  legB: string;
+  kind: 'ord_pref' | 'sector_peers';
+  label: string;
+}
+
+export const H7_PAIR_DEFINITIONS: PairDefinition[] = [
+  { legA: 'SBER', legB: 'SBERP', kind: 'ord_pref', label: 'Сбербанк ао / ап' },
+  { legA: 'SNGS', legB: 'SNGSP', kind: 'ord_pref', label: 'Сургутнефтегаз ао / ап' },
+  { legA: 'BANE', legB: 'BANEP', kind: 'ord_pref', label: 'Башнефть ао / ап' },
+  { legA: 'RTKM', legB: 'RTKMP', kind: 'ord_pref', label: 'Ростелеком ао / ап' },
+  { legA: 'LKOH', legB: 'ROSN', kind: 'sector_peers', label: 'ЛУКОЙЛ / Роснефть' },
+  { legA: 'CHMF', legB: 'NLMK', kind: 'sector_peers', label: 'Северсталь / НЛМК' },
+  { legA: 'MAGN', legB: 'NLMK', kind: 'sector_peers', label: 'ММК / НЛМК' },
+  { legA: 'TATN', legB: 'ROSN', kind: 'sector_peers', label: 'Татнефть / Роснефть' },
+  { legA: 'PLZL', legB: 'SELG', kind: 'sector_peers', label: 'Полюс / Селигдар' },
+  { legA: 'OZON', legB: 'YDEX', kind: 'sector_peers', label: 'Ozon / Яндекс' },
+];
 
 function addCalendarDays(dateStr: string, days: number): string {
   const dt = new Date(`${dateStr}T00:00:00Z`);
   dt.setUTCDate(dt.getUTCDate() + days);
   return dt.toISOString().slice(0, 10);
+}
+
+function calcDaysToQuarterlyExpiry(dateStr: string): number {
+  const dt = new Date(`${dateStr}T00:00:00Z`);
+  const year = dt.getUTCFullYear();
+  const expiryMonths = [2, 5, 8, 11]; // Mar, Jun, Sep, Dec (0-indexed)
+  for (const y of [year, year + 1]) {
+    for (const m of expiryMonths) {
+      const exp = new Date(Date.UTC(y, m, 18));
+      const diffDays = Math.round((exp.getTime() - dt.getTime()) / 86400_000);
+      if (diffDays >= 5) {
+        return Math.min(105, diffDays);
+      }
+    }
+  }
+  return 45;
 }
 
 function hasUpcomingDividendCutoff(
@@ -119,10 +175,33 @@ export function getTurnoverRatio40d(bars: BarPoint[], idx: number): number {
   return avg > 0 ? bars[idx].turnoverRub / avg : 1.0;
 }
 
+export function computeAtrPct(bars: BarPoint[], idx: number, period = 14): number | null {
+  if (idx < period) return null;
+  let trSum = 0;
+  let count = 0;
+  for (let i = idx - period + 1; i <= idx; i++) {
+    const cur = bars[i];
+    const prev = bars[i - 1];
+    if (!cur || !prev || cur.close <= 0 || prev.close <= 0) continue;
+    const curAdj = cur.adjClose / cur.close;
+    const high = cur.high * curAdj;
+    const low = cur.low * curAdj;
+    const prevClose = prev.adjClose;
+    const tr = Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
+    trSum += tr;
+    count++;
+  }
+  const curClose = bars[idx]?.adjClose ?? 0;
+  if (count === 0 || curClose <= 0) return null;
+  const atr = trSum / count;
+  return Number(((atr / curClose) * 100).toFixed(2));
+}
+
 export interface SignalEvaluationResult {
   signals: EvaluatedSignal[];
   regimeFilteredCount: number;
   dividendFilteredCount: number;
+  atrFilteredCount: number;
 }
 
 export function evaluateSignalsWithStats(
@@ -140,19 +219,21 @@ export function evaluateSignalsWithStats(
   const skipDivDays = params.skipDividendCutoffDays ?? 2;
   const useRegimeFilter = params.useRegimeFilter ?? false;
   const maxRvi = params.maxRviThreshold ?? 40;
+  const maxAtrPct = params.maxAtrPct && params.maxAtrPct > 0 ? params.maxAtrPct : null;
 
   let regimeFilteredCount = 0;
   let dividendFilteredCount = 0;
+  let atrFilteredCount = 0;
 
   // Market Regime Filter via real MOEX RVI Volatility Index
   const rviBar = dataset.barBySecidDate.get('RVI')?.get(dateStr);
   const currentRvi = rviBar?.close ?? null;
   if (useRegimeFilter && currentRvi !== null && currentRvi > maxRvi) {
-    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0 };
+    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0 };
   }
 
   // Evaluate Equities for H2, H3, H4, H5, H6
-  if (strategyCode !== 'H1') {
+  if (strategyCode !== 'H1' && strategyCode !== 'H7') {
     const equityMetas = Array.from(dataset.instrumentsBySecid.values()).filter(
       (inst) =>
         (inst.assetType === 'stock' || inst.assetType === 'pref') &&
@@ -173,8 +254,14 @@ export function evaluateSignalsWithStats(
       }
 
       const stockBars = dataset.barsBySecid.get(inst.secid) ?? [];
-      const barIdx = stockBars.findIndex((b) => b.tradeDate === dateStr);
+      const barIdx = dataset.barIdxMapBySecid.get(inst.secid)?.get(dateStr) ?? -1;
       if (barIdx < lookback + 3) continue;
+
+      const atrPct = computeAtrPct(stockBars, barIdx, 14);
+      if (maxAtrPct !== null && atrPct !== null && atrPct > maxAtrPct) {
+        atrFilteredCount++;
+        continue;
+      }
 
       const avgTurn20 = getAvgTurnover(stockBars, barIdx, 20);
       if (avgTurn20 < minTurnover) continue;
@@ -224,7 +311,6 @@ export function evaluateSignalsWithStats(
 
         const { beta, corr } = computeBetaAndCorr(benchRets, stockRets);
         const residuals = stockRets.map((r, i) => r - beta * benchRets[i]);
-        // Rolling 3-day residual momentum dislocation
         const cumResiduals: number[] = [];
         for (let i = 2; i < residuals.length; i++) {
           cumResiduals.push(residuals[i] + residuals[i - 1] + residuals[i - 2]);
@@ -251,11 +337,12 @@ export function evaluateSignalsWithStats(
             dataQualityFlag,
             turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
             avgTurnoverRub: Math.round(avgTurn20),
+            atrPct,
             reasonSummary: `${inst.shortName} отклонилась от сектора «${inst.sector}» (beta=${beta.toFixed(2)}, corr=${corr.toFixed(2)}, 3д residual=${(latestCumRes * 100).toFixed(2)}%, Z=${zScore.toFixed(2)}).`,
             riskNotes: [
               `Остаточная дисперсия сектора (корр. ${corr.toFixed(2)})`,
-              direction === 'Short' ? 'Ограничения маржинального шорта и ставка РЕПО' : 'Риск корпоративных новостей по эмитенту',
-              `Средний дневной оборот ${(avgTurn20 / 1e9).toFixed(2)} млрд ₽`,
+              direction === 'Short' ? 'Ограничения маржинального шорта и ставка РЕПО ЦБ РФ' : 'Риск корпоративных новостей по эмитенту',
+              `Средний дневной оборот ${(avgTurn20 / 1e9).toFixed(2)} млрд ₽${atrPct ? ` · ATR(14): ${atrPct.toFixed(2)}%` : ''}`,
             ],
             paramsSnapshot: {
               lookbackDays: lookback,
@@ -265,6 +352,7 @@ export function evaluateSignalsWithStats(
               corr: Number(corr.toFixed(3)),
               residual3dPct: Number((latestCumRes * 100).toFixed(2)),
               benchmarkMode: mode,
+              ...(atrPct !== null ? { atrPct } : {}),
             },
           });
         }
@@ -329,11 +417,12 @@ export function evaluateSignalsWithStats(
             dataQualityFlag,
             turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
             avgTurnoverRub: Math.round(avgTurn20),
+            atrPct,
             reasonSummary: `Отставание/опережение ${inst.shortName} относительно рублевой цены ${factorSecid} (rolling beta=${beta.toFixed(2)}, corr=${corr.toFixed(2)}, Z=${zScore.toFixed(2)}).`,
             riskNotes: [
               'Различие торговых календарей ICE/LME и Московской биржи',
               'Лаг валютной переоценки и экспортных пошлин',
-              `Корреляция на окне ${lookback}д: ${corr.toFixed(2)}`,
+              `Корреляция на окне ${lookback}д: ${corr.toFixed(2)}${atrPct ? ` · ATR(14): ${atrPct.toFixed(2)}%` : ''}`,
             ],
             paramsSnapshot: {
               lookbackDays: lookback,
@@ -342,6 +431,7 @@ export function evaluateSignalsWithStats(
               factor: `${factorSecid}+USDRUB`,
               beta: Number(beta.toFixed(3)),
               corr: Number(corr.toFixed(3)),
+              ...(atrPct !== null ? { atrPct } : {}),
             },
           });
         }
@@ -355,7 +445,6 @@ export function evaluateSignalsWithStats(
         if (snapshots.length < 2) continue;
 
         const latestPit = snapshots[snapshots.length - 1];
-        // Find price on latestPit.effectiveTradeDate to derive dynamic live P/E strictly from PIT EPS
         const pubBar = dataset.barBySecidDate.get(inst.secid)?.get(latestPit.effectiveTradeDate);
         if (!pubBar || pubBar.close <= 0) continue;
 
@@ -381,6 +470,7 @@ export function evaluateSignalsWithStats(
             dataQualityFlag: latestPit.isRestatement ? 'Data Warning' : dataQualityFlag,
             turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
             avgTurnoverRub: Math.round(avgTurn20),
+            atrPct,
             reasonSummary: `Текущий PIT P/E=${impliedPeToday.toFixed(2)}x ниже исторического среднего ${meanPe.toFixed(2)}x (Z=${peZ.toFixed(2)}) по отчётности ${latestPit.reportPeriod}, раскрытой ${latestPit.publicationDate}.`,
             riskNotes: [
               `Использована отчётность ${latestPit.standard} за ${latestPit.reportPeriod} (вступила в силу ${latestPit.effectiveTradeDate})`,
@@ -393,6 +483,7 @@ export function evaluateSignalsWithStats(
               impliedPe: Number(impliedPeToday.toFixed(2)),
               histMeanPe: Number(meanPe.toFixed(2)),
               fcfYield: latestPit.fcfYield,
+              ...(atrPct !== null ? { atrPct } : {}),
             },
           });
         }
@@ -425,6 +516,7 @@ export function evaluateSignalsWithStats(
             dataQualityFlag,
             turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
             avgTurnoverRub: Math.round(avgTurn20),
+            atrPct,
             reasonSummary: `Закрытие за границей полосы Боллинджера (${period}/${stdMult}σ, Z=${bbZ.toFixed(2)}). Закрытая гипотеза.`,
             riskNotes: ['Закрытая исследовательская гипотеза: отрицательное матожидание после издержек'],
             paramsSnapshot: { bbPeriod: period, bbStdDev: stdMult, holdingDays },
@@ -455,6 +547,7 @@ export function evaluateSignalsWithStats(
             dataQualityFlag,
             turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
             avgTurnoverRub: Math.round(avgTurn20),
+            atrPct,
             reasonSummary: `2 дня подряд оборот выше ${ratioThresh}x среднего 40д (${turnoverRatio40d.toFixed(2)}x). Закрытая гипотеза.`,
             riskNotes: ['Используется только как описательный индикатор активности'],
             paramsSnapshot: { ratioThresh, consecutiveDays: 2, holdingDays },
@@ -464,11 +557,13 @@ export function evaluateSignalsWithStats(
     }
   }
 
-  // --- H1: Stock vs Single-Stock Future ---
+  // --- H1: Stock vs Single-Stock Future (CBR Key Rate Carry-Adjusted) ---
   if (strategyCode === 'H1') {
     const futures = Array.from(dataset.instrumentsBySecid.values()).filter(
       (i) => i.assetType === 'future' && i.underlyingSecid && i.listingStartDate <= dateStr
     );
+    const keyRatePct = getKeyRateForDate(dataset, dateStr) ?? 16.0;
+    const daysToExpiry = calcDaysToQuarterlyExpiry(dateStr);
 
     for (const fut of futures) {
       const spotSecid = fut.underlyingSecid!;
@@ -482,7 +577,7 @@ export function evaluateSignalsWithStats(
       }
 
       const futBars = dataset.barsBySecid.get(fut.secid) ?? [];
-      const fIdx = futBars.findIndex((b) => b.tradeDate === dateStr);
+      const fIdx = dataset.barIdxMapBySecid.get(fut.secid)?.get(dateStr) ?? -1;
       if (fIdx < lookback + 2) continue;
 
       const futBar = futBars[fIdx];
@@ -490,31 +585,47 @@ export function evaluateSignalsWithStats(
       const spotBar = spotMap?.get(dateStr);
       if (!spotBar || !futBar.isValid || !spotBar.isValid) continue;
 
-      const avgFutTurn = getAvgTurnover(futBars, fIdx, 20);
-      if (avgFutTurn < minTurnover * 0.5) continue;
+      const spotBars = dataset.barsBySecid.get(spotSecid) ?? [];
+      const sIdx = dataset.barIdxMapBySecid.get(spotSecid)?.get(dateStr) ?? -1;
+      const atrPct = sIdx >= 0 ? computeAtrPct(spotBars, sIdx, 14) : null;
+      if (maxAtrPct !== null && atrPct !== null && atrPct > maxAtrPct) {
+        atrFilteredCount++;
+        continue;
+      }
 
-      const basisSeries: number[] = [];
+      const avgFutTurn = getAvgTurnover(futBars, fIdx, 20);
+      if (avgFutTurn < minTurnover * 0.2) continue;
+
+      const excessBasisSeries: number[] = [];
+      const rawBasisSeries: number[] = [];
       for (let k = fIdx - lookback + 1; k <= fIdx; k++) {
         const d = futBars[k].tradeDate;
         const sb = spotMap?.get(d);
-        if (!sb || sb.close <= 0) continue;
-        const futUnit = futBars[k].close / fut.lotSize;
-        const basisPct = (futUnit / sb.close - 1) * 100;
-        basisSeries.push(basisPct);
+        if (!sb || sb.adjClose <= 0) continue;
+        const futUnit = futBars[k].adjClose / fut.lotSize;
+        const rawBasisPct = (futUnit / sb.adjClose - 1) * 100;
+        const kr = getKeyRateForDate(dataset, d) ?? keyRatePct;
+        const dExp = calcDaysToQuarterlyExpiry(d);
+        const fairBasis = kr * (dExp / 365);
+        rawBasisSeries.push(rawBasisPct);
+        excessBasisSeries.push(rawBasisPct - fairBasis);
       }
-      if (basisSeries.length < 15) continue;
+      if (excessBasisSeries.length < 15) continue;
 
-      const latestBasisPct = basisSeries[basisSeries.length - 1];
-      const m = mean(basisSeries);
-      const sd = Math.max(0.05, stdDev(basisSeries));
-      const zScore = (latestBasisPct - m) / sd;
+      const latestBasisPct = rawBasisSeries[rawBasisSeries.length - 1];
+      const latestExcessPct = excessBasisSeries[excessBasisSeries.length - 1];
+      const fairBasisPct = keyRatePct * (daysToExpiry / 365);
+      const annualizedBasisPct = latestBasisPct * (365 / Math.max(1, daysToExpiry));
+      const impliedCarrySpreadPct = annualizedBasisPct - keyRatePct;
+
+      const m = mean(excessBasisSeries);
+      const sd = Math.max(0.05, stdDev(excessBasisSeries));
+      const zScore = (latestExcessPct - m) / sd;
 
       if (Math.abs(zScore) >= zThresh) {
         const strength = Math.min(97, Math.round(52 + (Math.abs(zScore) - zThresh) * 24));
-        const futUnit = futBar.close / fut.lotSize;
-        const basisRub = futUnit - spotBar.close;
-        const spotBars = dataset.barsBySecid.get(spotSecid) ?? [];
-        const sIdx = spotBars.findIndex((b) => b.tradeDate === dateStr);
+        const futUnit = futBar.adjClose / fut.lotSize;
+        const basisRub = futUnit - spotBar.adjClose;
         const turnoverRatio40d = sIdx >= 0 ? getTurnoverRatio40d(spotBars, sIdx) : 1.0;
 
         signals.push({
@@ -524,25 +635,156 @@ export function evaluateSignalsWithStats(
           direction: 'Pair / Spread',
           signalDate: dateStr,
           signalStrength: strength,
-          deviationMetricName: 'Z-score базиса акция/фьючерс',
+          deviationMetricName: 'Z-score избыточного базиса vs ЦБ',
           deviationValue: Number(zScore.toFixed(2)),
           closePrice: spotBar.close,
           holdingDays,
-          dataQualityFlag: futBar.qualityFlag === 'DATA_WARNING' || spotBar.qualityFlag === 'DATA_WARNING' ? 'Data Warning' : 'OK',
+          dataQualityFlag:
+            futBar.qualityFlag === 'DATA_WARNING' || spotBar.qualityFlag === 'DATA_WARNING'
+              ? 'Data Warning'
+              : 'OK',
           turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
           avgTurnoverRub: Math.round(Math.min(avgFutTurn, spotMeta.avgDailyTurnoverRub || avgFutTurn)),
-          reasonSummary: `${zScore > 0 ? 'Расширение' : 'Сжатие'} базиса ${spotSecid}/${fut.secid}: ${basisRub.toFixed(2)} ₽ (${latestBasisPct.toFixed(2)}%, среднее ${m.toFixed(2)}%, Z=${zScore.toFixed(2)}). ${zScore > 0 ? 'Long акция + Short фьючерс' : 'Short акция + Long фьючерс'}.`,
+          atrPct,
+          reasonSummary: `${zScore > 0 ? 'Расширение' : 'Сжатие'} базиса ${spotSecid}/${fut.secid}: ${basisRub.toFixed(2)} ₽ (${latestBasisPct.toFixed(2)}%, аннуализ. ${annualizedBasisPct.toFixed(1)}% vs ставка ЦБ ${keyRatePct.toFixed(2)}%, carry-спред ${impliedCarrySpreadPct >= 0 ? '+' : ''}${impliedCarrySpreadPct.toFixed(1)}%, Z=${zScore.toFixed(2)}). ${zScore > 0 ? 'Long акция + Short фьючерс' : 'Short акция + Long фьючерс'}.`,
           riskNotes: [
-            `Срок до экспирации контракта ${fut.expiryDate ?? '2026-12-17'} и риск дивидендной отсечки`,
-            'Риск несинхронного исполнения двух ног (вечерняя сессия FORTS)',
+            `Теоретический carry по ставке ЦБ (${keyRatePct.toFixed(2)}%): ${fairBasisPct.toFixed(2)}% на ~${daysToExpiry}д до экспирации`,
+            'Риск несинхронного исполнения двух ног и дивидендной отсечки',
             `Оборот фьючерса: ${(avgFutTurn / 1e9).toFixed(2)} млрд ₽/день`,
           ],
           paramsSnapshot: {
             basisPct: Number(latestBasisPct.toFixed(3)),
-            meanBasisPct: Number(m.toFixed(3)),
+            fairBasisPct: Number(fairBasisPct.toFixed(3)),
+            annualizedBasisPct: Number(annualizedBasisPct.toFixed(2)),
+            keyRatePct: Number(keyRatePct.toFixed(2)),
+            impliedCarrySpreadPct: Number(impliedCarrySpreadPct.toFixed(2)),
             basisRub: Number(basisRub.toFixed(2)),
             futLotSize: fut.lotSize,
             zScore: Number(zScore.toFixed(2)),
+          },
+        });
+      }
+    }
+  }
+
+  // --- H7: Statistical Pairs Trading (ао/ап & fundamental sector peers) ---
+  if (strategyCode === 'H7') {
+    const universeMode: PairUniverseMode = params.pairUniverse ?? 'all';
+    const pairs = H7_PAIR_DEFINITIONS.filter((p) => universeMode === 'all' || p.kind === universeMode);
+
+    for (const pair of pairs) {
+      const metaA = dataset.instrumentsBySecid.get(pair.legA);
+      const metaB = dataset.instrumentsBySecid.get(pair.legB);
+      if (!metaA || !metaB) continue;
+      if (metaA.listingStartDate > dateStr || metaB.listingStartDate > dateStr) continue;
+      if ((metaA.delistingDate && dateStr > metaA.delistingDate) || (metaB.delistingDate && dateStr > metaB.delistingDate)) {
+        continue;
+      }
+
+      const nearDivA = hasUpcomingDividendCutoff(dataset, pair.legA, dateStr, skipDivDays);
+      const nearDivB = hasUpcomingDividendCutoff(dataset, pair.legB, dateStr, skipDivDays);
+      if (nearDivA || nearDivB) {
+        dividendFilteredCount++;
+        continue;
+      }
+
+      const barsA = dataset.barsBySecid.get(pair.legA) ?? [];
+      const barsB = dataset.barsBySecid.get(pair.legB) ?? [];
+      const idxA = dataset.barIdxMapBySecid.get(pair.legA)?.get(dateStr) ?? -1;
+      const idxB = dataset.barIdxMapBySecid.get(pair.legB)?.get(dateStr) ?? -1;
+      if (idxA < lookback + 2 || idxB < lookback + 2) continue;
+
+      const barA = barsA[idxA];
+      const barB = barsB[idxB];
+      if (!barA?.isValid || !barB?.isValid || barA.adjClose <= 0 || barB.adjClose <= 0) continue;
+
+      const atrA = computeAtrPct(barsA, idxA, 14);
+      const atrB = computeAtrPct(barsB, idxB, 14);
+      const pairAtrPct = atrA !== null && atrB !== null ? Number(((atrA + atrB) / 2).toFixed(2)) : atrA ?? atrB;
+      if (maxAtrPct !== null && pairAtrPct !== null && pairAtrPct > maxAtrPct) {
+        atrFilteredCount++;
+        continue;
+      }
+
+      const avgTurnA = getAvgTurnover(barsA, idxA, 20);
+      const avgTurnB = getAvgTurnover(barsB, idxB, 20);
+      const minLegTurn = Math.min(avgTurnA, avgTurnB);
+      if (minLegTurn < minTurnover) continue;
+
+      const mapB = dataset.barBySecidDate.get(pair.legB)!;
+      const alignedA: number[] = [];
+      const alignedB: number[] = [];
+      for (let k = idxA - lookback; k <= idxA; k++) {
+        const ptA = barsA[k];
+        const ptB = mapB.get(ptA.tradeDate);
+        if (!ptB || !ptA.isValid || !ptB.isValid || ptA.adjClose <= 0 || ptB.adjClose <= 0) continue;
+        alignedA.push(ptA.adjClose);
+        alignedB.push(ptB.adjClose);
+      }
+      if (alignedA.length < Math.max(20, Math.floor(lookback * 0.7))) continue;
+
+      const retA: number[] = [];
+      const retB: number[] = [];
+      for (let i = 1; i < alignedA.length; i++) {
+        retA.push(Math.log(alignedA[i] / alignedA[i - 1]));
+        retB.push(Math.log(alignedB[i] / alignedB[i - 1]));
+      }
+      const { beta: rawBeta, corr } = computeBetaAndCorr(retB, retA);
+      const minCorr = pair.kind === 'ord_pref' ? 0.3 : 0.4;
+      if (corr < minCorr) continue;
+
+      const hedgeRatio =
+        pair.kind === 'ord_pref'
+          ? Math.max(0.55, Math.min(1.65, rawBeta))
+          : Math.max(0.4, Math.min(2.2, rawBeta));
+
+      const spreads: number[] = [];
+      for (let i = 0; i < alignedA.length; i++) {
+        spreads.push(Math.log(alignedA[i]) - hedgeRatio * Math.log(alignedB[i]));
+      }
+      const latestSpread = spreads[spreads.length - 1];
+      const sd = Math.max(0.002, stdDev(spreads));
+      const zScore = (latestSpread - mean(spreads)) / sd;
+
+      if (Math.abs(zScore) >= zThresh) {
+        const strength = Math.min(98, Math.round(52 + (Math.abs(zScore) - zThresh) * 24));
+        const turnoverRatio40d = getTurnoverRatio40d(barsA, idxA);
+        const legActionText =
+          zScore > 0 ? `Short ${pair.legA} + Long ${pair.legB}` : `Long ${pair.legA} + Short ${pair.legB}`;
+
+        signals.push({
+          secid: pair.legA,
+          pairSecid: pair.legB,
+          strategyCode: 'H7',
+          direction: 'Pair / Spread',
+          signalDate: dateStr,
+          signalStrength: strength,
+          deviationMetricName: `Z-score парного спреда (${pair.kind === 'ord_pref' ? 'ао/ап' : 'сектор'})`,
+          deviationValue: Number(zScore.toFixed(2)),
+          closePrice: barA.close,
+          holdingDays,
+          dataQualityFlag:
+            barA.qualityFlag === 'DATA_WARNING' || barB.qualityFlag === 'DATA_WARNING'
+              ? 'Data Warning'
+              : 'OK',
+          turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
+          avgTurnoverRub: Math.round(minLegTurn),
+          atrPct: pairAtrPct,
+          hedgeRatio: Number(hedgeRatio.toFixed(3)),
+          reasonSummary: `Расхождение пары ${pair.label} (${legActionText}): Z=${zScore.toFixed(2)}, β=${hedgeRatio.toFixed(2)}, corr=${corr.toFixed(2)}, цены ${barA.close.toFixed(2)} / ${barB.close.toFixed(2)} ₽.`,
+          riskNotes: [
+            `Отношение хеджирования β=${hedgeRatio.toFixed(2)}, корреляция на окне ${lookback}д: ${corr.toFixed(2)}`,
+            'Короткая нога облагается ставкой РЕПО ЦБ РФ + спред брокера и двойной комиссией',
+            `Мин. ликвидность ноги: ${(minLegTurn / 1e9).toFixed(2)} млрд ₽/д`,
+          ],
+          paramsSnapshot: {
+            pairKind: pair.kind,
+            legAPrice: Number(barA.close.toFixed(2)),
+            legBPrice: Number(barB.close.toFixed(2)),
+            hedgeRatio: Number(hedgeRatio.toFixed(3)),
+            corr: Number(corr.toFixed(3)),
+            zScore: Number(zScore.toFixed(2)),
+            ...(pairAtrPct !== null ? { atrPct: pairAtrPct } : {}),
           },
         });
       }
@@ -553,6 +795,7 @@ export function evaluateSignalsWithStats(
     signals,
     regimeFilteredCount,
     dividendFilteredCount,
+    atrFilteredCount,
   };
 }
 

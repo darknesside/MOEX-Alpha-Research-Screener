@@ -2,10 +2,12 @@ import {
   PortfolioSimOutput,
   PortfolioSimRequest,
   SignalDirection,
+  StopLossTakeProfitMode,
   StrategyParamSchema,
 } from '../types/quant.ts';
 import { MarketDataset } from './marketCache.ts';
 import { evaluateSignalsForDate } from './signalEngine.ts';
+import { resolveEffectiveFundingRatePct } from './backtestEngine.ts';
 
 interface OpenPosition {
   secid: string;
@@ -15,10 +17,26 @@ interface OpenPosition {
   entryDate: string;
   exitDate: string;
   entryPrice: number;
+  pairEntryPrice: number | null;
+  hedgeRatio: number | null;
+  atrPctAtEntry: number | null;
+  stopLossPct: number | null;
+  takeProfitPct: number | null;
   notionalRub: number;
   marginLockedRub: number;
   entryCostRub: number;
   deviationValue: number;
+}
+
+function resolveThresholdPct(
+  mode: StopLossTakeProfitMode | undefined,
+  value: number | undefined,
+  atrPct: number | null
+): number | null {
+  if (!mode || mode === 'none' || !value || value <= 0) return null;
+  if (mode === 'pct') return value;
+  const baseAtr = atrPct && atrPct > 0 ? atrPct : 2.0;
+  return Number((baseAtr * value).toFixed(3));
 }
 
 export function runPortfolioSimulation(
@@ -29,10 +47,18 @@ export function runPortfolioSimulation(
   const buyBps = req.commissionBuyBps ?? req.commissionBps ?? 3.45;
   const sellBps = req.commissionSellBps ?? req.commissionBps ?? 3.45;
   const exchBps = req.exchangeFeeBps ?? 0;
-  const fundingRateAnnualPct = Math.max(0, req.fundingRateAnnualPct ?? 18.0);
+  const fundingMode = req.fundingMode ?? 'cbr_dynamic';
+  const fixedFundingRatePct = Math.max(0, req.fundingRateAnnualPct ?? 18.0);
+  const brokerBorrowSpreadPct = Math.max(0, req.brokerBorrowSpreadPct ?? 2.5);
   const skipDividendCutoffDays = req.skipDividendCutoffDays ?? 2;
   const useRegimeFilter = req.useRegimeFilter ?? false;
   const maxRviThreshold = req.maxRviThreshold ?? 40;
+  const stopLossMode = req.stopLossMode ?? 'none';
+  const stopLossValue = req.stopLossValue ?? 2.0;
+  const takeProfitMode = req.takeProfitMode ?? 'none';
+  const takeProfitValue = req.takeProfitValue ?? 3.0;
+  const maxAtrPct = req.maxAtrPct && req.maxAtrPct > 0 ? req.maxAtrPct : undefined;
+  const volatilitySizing = Boolean(req.volatilitySizing);
 
   let cashRub = req.initialCapitalRub;
   const openPositions: OpenPosition[] = [];
@@ -65,31 +91,113 @@ export function runPortfolioSimulation(
     const today = dates[i];
     const nextSession = dates[i + 1];
 
-    // 1. Close positions scheduled to exit today (at today's close)
+    // 1. Check exits (scheduled holding expiry OR intraday Stop-Loss / Take-Profit)
     for (let pIdx = openPositions.length - 1; pIdx >= 0; pIdx--) {
       const pos = openPositions[pIdx];
-      if (today >= pos.exitDate) {
-        const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
-        const exitPrice = spotBar?.close ?? pos.entryPrice;
+      const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
+      const isExpiry = today >= pos.exitDate;
 
-        let grossReturnRatio = 0;
-        if (pos.direction === 'Pair / Spread' && pos.pairSecid) {
+      let shouldExit = isExpiry;
+      let fillExitPrice = spotBar ? spotBar.adjClose : pos.entryPrice;
+      let grossReturnRatio: number | null = null;
+
+      if (pos.direction === 'Pair / Spread' && pos.pairSecid) {
+        const pairBar = dataset.barBySecidDate.get(pos.pairSecid)?.get(today);
+        const curPairPrice = pairBar ? pairBar.adjClose : pos.pairEntryPrice ?? pos.entryPrice;
+        if (pos.strategyCode === 'H7' && pos.pairEntryPrice && pos.pairEntryPrice > 0) {
+          const h = pos.hedgeRatio ?? 1;
+          const wA = 1 / (1 + h);
+          const wB = h / (1 + h);
+          const sign = pos.deviationValue > 0 ? -1 : 1;
+          const stepRatio =
+            sign * (wA * (fillExitPrice / pos.entryPrice - 1) - wB * (curPairPrice / pos.pairEntryPrice - 1));
+          if (pos.stopLossPct !== null && stepRatio * 100 <= -pos.stopLossPct) {
+            shouldExit = true;
+            grossReturnRatio = stepRatio;
+          } else if (pos.takeProfitPct !== null && stepRatio * 100 >= pos.takeProfitPct) {
+            shouldExit = true;
+            grossReturnRatio = stepRatio;
+          } else if (isExpiry) {
+            grossReturnRatio = stepRatio;
+          }
+        } else {
           const futMeta = dataset.instrumentsBySecid.get(pos.pairSecid);
           const futEntry = dataset.barBySecidDate.get(pos.pairSecid)?.get(pos.entryDate);
-          const futExit = dataset.barBySecidDate.get(pos.pairSecid)?.get(today);
           const spotEntry = dataset.barBySecidDate.get(pos.secid)?.get(pos.entryDate);
-          if (futMeta && futEntry && futExit && spotEntry) {
-            const bIn = (futEntry.open / futMeta.lotSize) / spotEntry.open - 1;
-            const bOut = (futExit.close / futMeta.lotSize) / exitPrice - 1;
+          if (futMeta && futEntry && pairBar && spotEntry) {
+            const spotInAdj = spotEntry.close > 0 ? spotEntry.adjClose / spotEntry.close : 1;
+            const futInAdj = futEntry.close > 0 ? futEntry.adjClose / futEntry.close : 1;
+            const bIn = ((futEntry.open * futInAdj) / futMeta.lotSize) / (spotEntry.open * spotInAdj) - 1;
+            const bOut = (pairBar.adjClose / futMeta.lotSize) / fillExitPrice - 1;
             const sign = pos.deviationValue > 0 ? 1 : -1;
-            grossReturnRatio = sign * (bIn - bOut);
+            const stepRatio = sign * (bIn - bOut);
+            if (pos.stopLossPct !== null && stepRatio * 100 <= -pos.stopLossPct) {
+              shouldExit = true;
+              grossReturnRatio = stepRatio;
+            } else if (pos.takeProfitPct !== null && stepRatio * 100 >= pos.takeProfitPct) {
+              shouldExit = true;
+              grossReturnRatio = stepRatio;
+            } else if (isExpiry) {
+              grossReturnRatio = stepRatio;
+            }
+          } else if (isExpiry) {
+            grossReturnRatio = 0;
           }
-        } else if (pos.direction === 'Long') {
-          grossReturnRatio = exitPrice / pos.entryPrice - 1;
-        } else if (pos.direction === 'Short') {
-          grossReturnRatio = pos.entryPrice / exitPrice - 1;
         }
+      } else if ((pos.direction === 'Long' || pos.direction === 'Short') && spotBar && spotBar.close > 0 && spotBar.open > 0) {
+        const isLong = pos.direction === 'Long';
+        const adjF = spotBar.adjClose / spotBar.close;
+        const barOpen = spotBar.open * adjF;
+        const barHigh = spotBar.high * adjF;
+        const barLow = spotBar.low * adjF;
+        const barClose = spotBar.adjClose;
 
+        const stopPrice =
+          pos.stopLossPct !== null
+            ? isLong
+              ? pos.entryPrice * (1 - pos.stopLossPct / 100)
+              : pos.entryPrice * (1 + pos.stopLossPct / 100)
+            : null;
+        const takePrice =
+          pos.takeProfitPct !== null
+            ? isLong
+              ? pos.entryPrice * (1 + pos.takeProfitPct / 100)
+              : pos.entryPrice * (1 - pos.takeProfitPct / 100)
+            : null;
+
+        if (today > pos.entryDate) {
+          if (stopPrice !== null && (isLong ? barOpen <= stopPrice : barOpen >= stopPrice)) {
+            shouldExit = true;
+            fillExitPrice = barOpen;
+          } else if (takePrice !== null && (isLong ? barOpen >= takePrice : barOpen <= takePrice)) {
+            shouldExit = true;
+            fillExitPrice = barOpen;
+          }
+        }
+        if (!shouldExit || (isExpiry && fillExitPrice === barClose)) {
+          if (stopPrice !== null && (isLong ? barLow <= stopPrice : barHigh >= stopPrice)) {
+            shouldExit = true;
+            fillExitPrice = stopPrice;
+          } else if (takePrice !== null && (isLong ? barHigh >= takePrice : barLow <= takePrice)) {
+            shouldExit = true;
+            fillExitPrice = takePrice;
+          }
+        }
+        if (shouldExit) {
+          grossReturnRatio = isLong
+            ? fillExitPrice / pos.entryPrice - 1
+            : pos.entryPrice / Math.max(0.01, fillExitPrice) - 1;
+        }
+      } else if (isExpiry) {
+        grossReturnRatio =
+          pos.direction === 'Long'
+            ? fillExitPrice / pos.entryPrice - 1
+            : pos.direction === 'Short'
+            ? pos.entryPrice / Math.max(0.01, fillExitPrice) - 1
+            : 0;
+      }
+
+      if (shouldExit && grossReturnRatio !== null) {
         const legs = pos.direction === 'Pair / Spread' ? 2 : 1;
         const exitCommBps =
           pos.direction === 'Short'
@@ -100,16 +208,34 @@ export function runPortfolioSimulation(
         const exitCommRub = pos.notionalRub * (exitCommBps / 10000);
         const exitSlipRub = pos.notionalRub * (req.slippageBps / 10000) * legs;
 
-        // Short borrow / overnight REPO funding fee
         const calendarDays = Math.max(
           1,
           Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${pos.entryDate}T00:00:00Z`)) / 86400_000)
         );
-        const needsStockBorrow =
-          pos.direction === 'Short' || (pos.direction === 'Pair / Spread' && pos.deviationValue < 0);
-        const fundingCostRub = needsStockBorrow
-          ? pos.notionalRub * (fundingRateAnnualPct / 100) * (calendarDays / 365)
-          : 0;
+        const effectiveRatePct = resolveEffectiveFundingRatePct(
+          dataset,
+          pos.entryDate,
+          fundingMode,
+          fixedFundingRatePct,
+          brokerBorrowSpreadPct
+        );
+
+        let borrowFraction = 0;
+        if (pos.direction === 'Short') {
+          borrowFraction = 1.0;
+        } else if (pos.direction === 'Pair / Spread') {
+          if (pos.strategyCode === 'H7') {
+            const h = pos.hedgeRatio ?? 1;
+            borrowFraction = pos.deviationValue > 0 ? 1 / (1 + h) : h / (1 + h);
+          } else if (pos.deviationValue < 0) {
+            borrowFraction = 1.0;
+          }
+        }
+
+        const fundingCostRub =
+          borrowFraction > 0
+            ? pos.notionalRub * (effectiveRatePct / 100) * (calendarDays / 365) * borrowFraction
+            : 0;
 
         totalCommissionsRub += exitCommRub;
         totalSlippageRub += exitSlipRub;
@@ -136,12 +262,24 @@ export function runPortfolioSimulation(
     let marginUsedRub = 0;
     for (const pos of openPositions) {
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
-      const curPrice = spotBar?.close ?? pos.entryPrice;
+      const curPrice = spotBar ? spotBar.adjClose : pos.entryPrice;
       let unrealizedPnl = 0;
       if (pos.direction === 'Long') {
         unrealizedPnl = pos.notionalRub * (curPrice / pos.entryPrice - 1);
       } else if (pos.direction === 'Short') {
         unrealizedPnl = pos.notionalRub * (pos.entryPrice / curPrice - 1);
+      } else if (pos.direction === 'Pair / Spread' && pos.pairSecid) {
+        const pairBar = dataset.barBySecidDate.get(pos.pairSecid)?.get(today);
+        if (pairBar && pos.strategyCode === 'H7' && pos.pairEntryPrice) {
+          const h = pos.hedgeRatio ?? 1;
+          const wA = 1 / (1 + h);
+          const wB = h / (1 + h);
+          const sign = pos.deviationValue > 0 ? -1 : 1;
+          unrealizedPnl =
+            pos.notionalRub *
+            sign *
+            (wA * (curPrice / pos.entryPrice - 1) - wB * (pairBar.adjClose / pos.pairEntryPrice - 1));
+        }
       }
       openValueRub += pos.marginLockedRub + unrealizedPnl;
       if (pos.direction === 'Short' || pos.direction === 'Pair / Spread') {
@@ -185,6 +323,7 @@ export function runPortfolioSimulation(
         skipDividendCutoffDays,
         useRegimeFilter,
         maxRviThreshold,
+        ...(maxAtrPct ? { maxAtrPct } : {}),
       };
       const found = evaluateSignalsForDate(dataset, stratCode, mergedParams, today);
       candidateSignals.push(...found);
@@ -199,7 +338,12 @@ export function runPortfolioSimulation(
         continue;
       }
 
-      const targetNotional = totalEquity * (req.positionSizePct / 100);
+      let targetNotional = totalEquity * (req.positionSizePct / 100);
+      if (volatilitySizing && sig.atrPct && sig.atrPct > 0) {
+        const volFactor = Math.max(0.45, Math.min(1.5, 2.2 / Math.max(0.8, sig.atrPct)));
+        targetNotional *= volFactor;
+      }
+
       const currentStockNotional = openPositions
         .filter((p) => p.secid === sig.secid)
         .reduce((s, p) => s + p.notionalRub, 0);
@@ -223,7 +367,11 @@ export function runPortfolioSimulation(
       }
 
       const marginRequired =
-        sig.direction === 'Pair / Spread' ? targetNotional * 0.35 : targetNotional;
+        sig.direction === 'Pair / Spread'
+          ? sig.strategyCode === 'H7'
+            ? targetNotional * 0.65
+            : targetNotional * 0.35
+          : targetNotional;
       const legs = sig.direction === 'Pair / Spread' ? 2 : 1;
       const entryCommBps =
         sig.direction === 'Short'
@@ -242,6 +390,14 @@ export function runPortfolioSimulation(
       const entryBar = dataset.barBySecidDate.get(sig.secid)?.get(nextSession);
       if (!entryBar || entryBar.open <= 0) continue;
 
+      let pairEntryPrice: number | null = null;
+      if (sig.direction === 'Pair / Spread' && sig.pairSecid) {
+        const pairBar = dataset.barBySecidDate.get(sig.pairSecid)?.get(nextSession);
+        if (!pairBar || pairBar.open <= 0) continue;
+        const pAdj = pairBar.close > 0 ? pairBar.adjClose / pairBar.close : 1;
+        pairEntryPrice = pairBar.open * pAdj;
+      }
+
       const exitIdx = Math.min(dates.length - 1, i + 1 + sig.holdingDays);
       const exitDate = dates[exitIdx];
 
@@ -249,6 +405,7 @@ export function runPortfolioSimulation(
       totalCommissionsRub += entryCommRub;
       totalSlippageRub += entrySlipRub;
 
+      const entryAdj = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
       openPositions.push({
         secid: sig.secid,
         pairSecid: sig.pairSecid,
@@ -256,7 +413,12 @@ export function runPortfolioSimulation(
         direction: sig.direction,
         entryDate: nextSession,
         exitDate,
-        entryPrice: entryBar.open,
+        entryPrice: entryBar.open * entryAdj,
+        pairEntryPrice,
+        hedgeRatio: sig.hedgeRatio ?? null,
+        atrPctAtEntry: sig.atrPct,
+        stopLossPct: resolveThresholdPct(stopLossMode, stopLossValue, sig.atrPct),
+        takeProfitPct: resolveThresholdPct(takeProfitMode, takeProfitValue, sig.atrPct),
         notionalRub: targetNotional,
         marginLockedRub: marginRequired,
         entryCostRub: entryCommRub + entrySlipRub,

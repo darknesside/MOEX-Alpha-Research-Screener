@@ -1,10 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Play, AlertTriangle, CheckCircle2, XCircle, Lock } from 'lucide-react';
+import { Play, AlertTriangle, CheckCircle2, XCircle, Lock, Grid3X3 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import {
   BacktestOutput,
   BacktestRequest,
+  FundingMode,
+  GridSearchAxisKey,
+  GridSearchCell,
+  GridSearchOutput,
+  PairUniverseMode,
   SlippageModel,
+  StopLossTakeProfitMode,
   StrategyParamSchema,
 } from '../types/quant.ts';
 import { DualEquityChart } from './Charts.tsx';
@@ -54,11 +60,27 @@ export function BacktestLabView({
   const [commissionSellBps, setCommissionSellBps] = useState(initialTariff.commissionSellBps);
   const [exchangeFeeBps, setExchangeFeeBps] = useState(initialTariff.exchangeFeeBps);
   const [futuresContractFeeRub, setFuturesContractFeeRub] = useState(initialTariff.futuresContractFeeRub);
+  const [fundingMode, setFundingMode] = useState<FundingMode>('cbr_dynamic');
   const [fundingRateAnnualPct, setFundingRateAnnualPct] = useState(18.0);
+  const [brokerBorrowSpreadPct, setBrokerBorrowSpreadPct] = useState(2.5);
   const [runWalkForward, setRunWalkForward] = useState(true);
   const [slippageModel, setSlippageModel] = useState<SlippageModel>('liquidity');
   const [slippageBps, setSlippageBps] = useState(3.0);
   const [notes, setNotes] = useState('');
+
+  // 2D Grid-Search OOS Optimizer State
+  const [xAxisKey, setXAxisKey] = useState<GridSearchAxisKey>('zScoreThreshold');
+  const [xMin, setXMin] = useState(1.3);
+  const [xMax, setXMax] = useState(2.5);
+  const [xStep, setXStep] = useState(0.3);
+  const [yAxisKey, setYAxisKey] = useState<GridSearchAxisKey>('holdingDays');
+  const [yMin, setYMin] = useState(3);
+  const [yMax, setYMax] = useState(15);
+  const [yStep, setYStep] = useState(3);
+  const [heatmapMetric, setHeatmapMetric] = useState<'testSharpe' | 'testNetReturnPct' | 'testTradesCount' | 'trainSharpe'>('testSharpe');
+  const [gridRunning, setGridRunning] = useState(false);
+  const [gridError, setGridError] = useState<string | null>(null);
+  const [gridResult, setGridResult] = useState<GridSearchOutput | null>(null);
 
   const handleSelectTariff = (id: string) => {
     setBrokerTariffId(id);
@@ -67,6 +89,28 @@ export function BacktestLabView({
     setCommissionSellBps(t.commissionSellBps);
     setExchangeFeeBps(t.exchangeFeeBps);
     setFuturesContractFeeRub(t.futuresContractFeeRub);
+  };
+
+  const handleAxisPreset = (axis: 'x' | 'y', key: GridSearchAxisKey) => {
+    const presets: Record<GridSearchAxisKey, [number, number, number]> = {
+      zScoreThreshold: [1.3, 2.5, 0.3],
+      lookbackDays: [20, 70, 10],
+      holdingDays: [3, 15, 3],
+      stopLossValue: [1.0, 3.5, 0.5],
+      takeProfitValue: [2.0, 6.0, 1.0],
+    };
+    const [mn, mx, st] = presets[key];
+    if (axis === 'x') {
+      setXAxisKey(key);
+      setXMin(mn);
+      setXMax(mx);
+      setXStep(st);
+    } else {
+      setYAxisKey(key);
+      setYMin(mn);
+      setYMax(mx);
+      setYStep(st);
+    }
   };
 
   const [running, setRunning] = useState(false);
@@ -86,6 +130,7 @@ export function BacktestLabView({
         minTurnoverRub: currentStrat.defaultParams.minTurnoverRub ?? 500000000,
         benchmarkMode: currentStrat.defaultParams.benchmarkMode ?? 'equal_weight_basket',
         factorCode: currentStrat.defaultParams.factorCode ?? 'AUTO_EXPORT',
+        pairUniverse: currentStrat.defaultParams.pairUniverse ?? 'all',
         bbPeriod: currentStrat.defaultParams.bbPeriod,
         bbStdDev: currentStrat.defaultParams.bbStdDev,
         turnoverRatioThreshold: currentStrat.defaultParams.turnoverRatioThreshold,
@@ -94,20 +139,29 @@ export function BacktestLabView({
         skipDividendCutoffDays: currentStrat.defaultParams.skipDividendCutoffDays ?? 2,
         useRegimeFilter: currentStrat.defaultParams.useRegimeFilter ?? false,
         maxRviThreshold: currentStrat.defaultParams.maxRviThreshold ?? 40,
+        stopLossMode: currentStrat.defaultParams.stopLossMode ?? 'none',
+        stopLossValue: currentStrat.defaultParams.stopLossValue ?? 2.0,
+        takeProfitMode: currentStrat.defaultParams.takeProfitMode ?? 'none',
+        takeProfitValue: currentStrat.defaultParams.takeProfitValue ?? 3.0,
+        maxAtrPct: currentStrat.defaultParams.maxAtrPct,
+        volatilitySizing: currentStrat.defaultParams.volatilitySizing ?? false,
       });
       setWarningPrompt(null);
       setError(null);
+      setGridResult(null);
+      setGridError(null);
     }
   }, [selectedCode, currentStrat]);
 
-  const executeBacktest = async (forceRerun = false) => {
+  const executeBacktest = async (forceRerun = false, overrideParams?: StrategyParamSchema) => {
     setRunning(true);
     setError(null);
     setWarningPrompt(null);
 
+    const effectiveParams = overrideParams ?? params;
     const payload: BacktestRequest = {
       strategyCode: selectedCode,
-      params,
+      params: effectiveParams,
       dateFrom,
       dateTo,
       trainEndDate,
@@ -116,7 +170,9 @@ export function BacktestLabView({
       commissionSellBps,
       exchangeFeeBps,
       futuresContractFeeRub,
+      fundingMode,
       fundingRateAnnualPct,
+      brokerBorrowSpreadPct,
       slippageModel,
       slippageBps,
       runWalkForward,
@@ -144,6 +200,70 @@ export function BacktestLabView({
     } finally {
       setRunning(false);
     }
+  };
+
+  const buildAxisValues = (minV: number, maxV: number, stepV: number, key: GridSearchAxisKey): number[] => {
+    const step = Math.max(key === 'lookbackDays' || key === 'holdingDays' ? 1 : 0.05, stepV);
+    const out: number[] = [];
+    for (let v = minV; v <= maxV + 1e-6 && out.length < 6; v += step) {
+      out.push(
+        key === 'lookbackDays' || key === 'holdingDays' ? Math.round(v) : Number(v.toFixed(2))
+      );
+    }
+    return Array.from(new Set(out));
+  };
+
+  const executeGridSearch = async () => {
+    setGridError(null);
+    if (xAxisKey === yAxisKey) {
+      setGridError('Выберите два разных параметра для осей X и Y.');
+      return;
+    }
+    const xValues = buildAxisValues(xMin, xMax, xStep, xAxisKey);
+    const yValues = buildAxisValues(yMin, yMax, yStep, yAxisKey);
+    if (xValues.length < 2 || yValues.length < 2) {
+      setGridError('Каждая ось должна содержать минимум 2 шага (проверьте диапазон Min / Max / Шаг).');
+      return;
+    }
+
+    setGridRunning(true);
+    try {
+      const res = await apiFetch<GridSearchOutput>('/api/backtest/grid-search', {
+        method: 'POST',
+        body: JSON.stringify({
+          baseRequest: {
+            strategyCode: selectedCode,
+            params,
+            dateFrom,
+            dateTo,
+            trainEndDate,
+            brokerTariffId,
+            commissionBuyBps,
+            commissionSellBps,
+            exchangeFeeBps,
+            futuresContractFeeRub,
+            fundingMode,
+            fundingRateAnnualPct,
+            brokerBorrowSpreadPct,
+            slippageModel,
+            slippageBps,
+            runWalkForward: false,
+          },
+          xAxis: { key: xAxisKey, values: xValues },
+          yAxis: { key: yAxisKey, values: yValues },
+        }),
+      });
+      setGridResult(res);
+    } catch (err) {
+      setGridError(err instanceof Error ? err.message : 'Ошибка выполнения Grid-Search');
+    } finally {
+      setGridRunning(false);
+    }
+  };
+
+  const applyGridCellAndRun = async (cell: GridSearchCell) => {
+    setParams(cell.params);
+    await executeBacktest(true, cell.params);
   };
 
   return (
@@ -316,8 +436,32 @@ export function BacktestLabView({
               >
                 <option value="AUTO_EXPORT">Профильный фактор + USD/RUB</option>
                 <option value="BRENT">Нефть Brent + USD/RUB</option>
-                <option value="GOLD">Золото + USD/RUB</option>
+                <option value="NATGAS">Природный газ (NG=F) + USD/RUB</option>
+                <option value="GOLD">Золото (GC=F) + USD/RUB</option>
+                <option value="SILVER">Серебро (SI=F) + USD/RUB</option>
+                <option value="COPPER">Медь (HG=F) + USD/RUB</option>
+                <option value="ALUMINUM">Алюминий (ALI=F) + USD/RUB</option>
                 <option value="PALLADIUM">Палладий (PA=F) + USD/RUB</option>
+              </select>
+            </label>
+          )}
+
+          {selectedCode === 'H7' && (
+            <label>
+              <span className="text-slate-600 block mb-1">Вселенная пар (H7)</span>
+              <select
+                value={params.pairUniverse ?? 'all'}
+                onChange={(e) =>
+                  setParams({
+                    ...params,
+                    pairUniverse: e.target.value as PairUniverseMode,
+                  })
+                }
+                className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white"
+              >
+                <option value="all">Все пары (ао/ап + сектор)</option>
+                <option value="ord_pref">Только ао/ап (SBER, SNGS, BANE, RTKM)</option>
+                <option value="sector_peers">Секторные пары (LKOH/ROSN и др.)</option>
               </select>
             </label>
           )}
@@ -461,16 +605,117 @@ export function BacktestLabView({
               />
             </label>
             <label className="inline-flex items-center gap-2 text-slate-700">
-              <span>РЕПО шорт (% год.):</span>
+              <span>Фондирование РЕПО:</span>
+              <select
+                value={fundingMode}
+                onChange={(e) => setFundingMode(e.target.value as FundingMode)}
+                className="border border-slate-300 rounded px-2 py-1 bg-white text-slate-800"
+              >
+                <option value="cbr_dynamic">Ставка ЦБ РФ + спред</option>
+                <option value="fixed">Фиксированная ставка</option>
+              </select>
+            </label>
+            {fundingMode === 'cbr_dynamic' ? (
+              <label className="inline-flex items-center gap-2 text-slate-700">
+                <span>Спред (% год.):</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  max={15}
+                  value={brokerBorrowSpreadPct}
+                  onChange={(e) => setBrokerBorrowSpreadPct(Number(e.target.value))}
+                  className="w-16 border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+            ) : (
+              <label className="inline-flex items-center gap-2 text-slate-700">
+                <span>РЕПО (% год.):</span>
+                <input
+                  type="number"
+                  step="1"
+                  min={0}
+                  max={50}
+                  value={fundingRateAnnualPct}
+                  onChange={(e) => setFundingRateAnnualPct(Number(e.target.value))}
+                  className="w-16 border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+            )}
+            <label className="inline-flex items-center gap-2 text-slate-700">
+              <span>Stop-Loss:</span>
+              <select
+                value={params.stopLossMode ?? 'none'}
+                onChange={(e) =>
+                  setParams({ ...params, stopLossMode: e.target.value as StopLossTakeProfitMode })
+                }
+                className="border border-slate-300 rounded px-1.5 py-1 bg-white"
+              >
+                <option value="none">Выкл.</option>
+                <option value="atr">× ATR(14)</option>
+                <option value="pct">%</option>
+              </select>
+              {(params.stopLossMode ?? 'none') !== 'none' && (
+                <input
+                  type="number"
+                  step="0.25"
+                  min={0.25}
+                  max={25}
+                  value={params.stopLossValue ?? 2.0}
+                  onChange={(e) => setParams({ ...params, stopLossValue: Number(e.target.value) })}
+                  className="w-14 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                />
+              )}
+            </label>
+            <label className="inline-flex items-center gap-2 text-slate-700">
+              <span>Take-Profit:</span>
+              <select
+                value={params.takeProfitMode ?? 'none'}
+                onChange={(e) =>
+                  setParams({ ...params, takeProfitMode: e.target.value as StopLossTakeProfitMode })
+                }
+                className="border border-slate-300 rounded px-1.5 py-1 bg-white"
+              >
+                <option value="none">Выкл.</option>
+                <option value="atr">× ATR(14)</option>
+                <option value="pct">%</option>
+              </select>
+              {(params.takeProfitMode ?? 'none') !== 'none' && (
+                <input
+                  type="number"
+                  step="0.25"
+                  min={0.25}
+                  max={40}
+                  value={params.takeProfitValue ?? 3.0}
+                  onChange={(e) => setParams({ ...params, takeProfitValue: Number(e.target.value) })}
+                  className="w-14 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                />
+              )}
+            </label>
+            <label className="inline-flex items-center gap-2 text-slate-700">
+              <span>Макс. ATR %:</span>
               <input
                 type="number"
-                step="1"
+                step="0.5"
                 min={0}
-                max={50}
-                value={fundingRateAnnualPct}
-                onChange={(e) => setFundingRateAnnualPct(Number(e.target.value))}
-                className="w-16 border border-slate-300 rounded px-2 py-1 font-mono"
+                max={20}
+                value={params.maxAtrPct ?? 0}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setParams({ ...params, maxAtrPct: v > 0 ? v : undefined });
+                }}
+                className="w-14 border border-slate-300 rounded px-2 py-1 font-mono"
+                title="0 = без ограничения волатильности"
               />
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={params.volatilitySizing ?? false}
+                onChange={(e) => setParams({ ...params, volatilitySizing: e.target.checked })}
+                className="rounded border-slate-300"
+              />
+              1/ATR-сайзинг
             </label>
             <label className="inline-flex items-center gap-2 text-slate-700">
               <span>Див. отсечка (дней):</span>
@@ -550,6 +795,260 @@ export function BacktestLabView({
         {error && (
           <div className="p-3 border border-red-200 bg-red-50 text-red-800 text-xs rounded-md">
             {error}
+          </div>
+        )}
+      </div>
+
+      {/* 2D Grid-Search Parameter Optimizer (OOS Heatmap) */}
+      <div className="bg-white border border-slate-200 rounded-md p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Grid3X3 className="w-4 h-4 text-slate-700" />
+              2D Grid-Search оптимизатор параметров (OOS тепловая карта)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Проверка устойчивости параметров на out-of-sample (TEST &gt; {trainEndDate}) в оперативной памяти (до 36 комбинаций 6×6).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={executeGridSearch}
+            disabled={gridRunning}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Grid3X3 className="w-3.5 h-3.5" />
+            {gridRunning ? 'Сканирование сетки...' : 'Запустить 2D Grid-Search (OOS)'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+          <div className="p-3 border border-slate-200 rounded-md space-y-2">
+            <div className="font-medium text-slate-800">Ось X (столбцы тепловой карты)</div>
+            <div className="grid grid-cols-4 gap-2">
+              <select
+                value={xAxisKey}
+                onChange={(e) => handleAxisPreset('x', e.target.value as GridSearchAxisKey)}
+                className="col-span-4 sm:col-span-1 border border-slate-300 rounded px-2 py-1.5 bg-white"
+              >
+                <option value="zScoreThreshold">Порог Z</option>
+                <option value="lookbackDays">Окно (д)</option>
+                <option value="holdingDays">Удержание</option>
+                <option value="stopLossValue">Stop-Loss</option>
+                <option value="takeProfitValue">Take-Profit</option>
+              </select>
+              <label>
+                <span className="text-slate-500 block mb-0.5">От</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={xMin}
+                  onChange={(e) => setXMin(Number(e.target.value))}
+                  className="w-full border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+              <label>
+                <span className="text-slate-500 block mb-0.5">До</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={xMax}
+                  onChange={(e) => setXMax(Number(e.target.value))}
+                  className="w-full border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+              <label>
+                <span className="text-slate-500 block mb-0.5">Шаг</span>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={xStep}
+                  onChange={(e) => setXStep(Number(e.target.value))}
+                  className="w-full border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="p-3 border border-slate-200 rounded-md space-y-2">
+            <div className="font-medium text-slate-800">Ось Y (строки тепловой карты)</div>
+            <div className="grid grid-cols-4 gap-2">
+              <select
+                value={yAxisKey}
+                onChange={(e) => handleAxisPreset('y', e.target.value as GridSearchAxisKey)}
+                className="col-span-4 sm:col-span-1 border border-slate-300 rounded px-2 py-1.5 bg-white"
+              >
+                <option value="holdingDays">Удержание</option>
+                <option value="zScoreThreshold">Порог Z</option>
+                <option value="lookbackDays">Окно (д)</option>
+                <option value="stopLossValue">Stop-Loss</option>
+                <option value="takeProfitValue">Take-Profit</option>
+              </select>
+              <label>
+                <span className="text-slate-500 block mb-0.5">От</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={yMin}
+                  onChange={(e) => setYMin(Number(e.target.value))}
+                  className="w-full border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+              <label>
+                <span className="text-slate-500 block mb-0.5">До</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={yMax}
+                  onChange={(e) => setYMax(Number(e.target.value))}
+                  className="w-full border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+              <label>
+                <span className="text-slate-500 block mb-0.5">Шаг</span>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={yStep}
+                  onChange={(e) => setYStep(Number(e.target.value))}
+                  className="w-full border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        {gridError && (
+          <div className="p-3 border border-red-200 bg-red-50 text-red-800 text-xs rounded-md">
+            {gridError}
+          </div>
+        )}
+
+        {gridResult && (
+          <div className="space-y-3 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="text-slate-600 font-mono tabular-nums">
+                Комбинаций: <strong>{gridResult.cells.length}</strong> · Расчёт за{' '}
+                <strong>{gridResult.elapsedMs} мс</strong> · Кэш v{gridResult.cacheVersion} (
+                {gridResult.cacheHit ? 'RAM HIT' : 'DB LOAD'})
+              </div>
+              <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded">
+                {(
+                  [
+                    ['testSharpe', 'TEST Sharpe'],
+                    ['testNetReturnPct', 'TEST Нетто %'],
+                    ['testTradesCount', 'TEST Сделок'],
+                    ['trainSharpe', 'TRAIN Sharpe'],
+                  ] as const
+                ).map(([mKey, mLabel]) => (
+                  <button
+                    key={mKey}
+                    type="button"
+                    onClick={() => setHeatmapMetric(mKey)}
+                    className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                      heatmapMetric === mKey ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {mLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {gridResult.bestCell && (
+              <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-md flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="text-slate-800">
+                  Оптимум OOS:{' '}
+                  <span className="font-mono font-semibold">
+                    {gridResult.xAxis.label} = {gridResult.bestCell.xVal} · {gridResult.yAxis.label} ={' '}
+                    {gridResult.bestCell.yVal}
+                  </span>{' '}
+                  · TEST Sharpe{' '}
+                  <strong className="font-mono">{gridResult.bestCell.testSharpe.toFixed(2)}</strong> ·
+                  TEST Нетто{' '}
+                  <strong className="font-mono">
+                    {gridResult.bestCell.testNetReturnPct >= 0 ? '+' : ''}
+                    {gridResult.bestCell.testNetReturnPct.toFixed(2)}%
+                  </strong>{' '}
+                  ({gridResult.bestCell.testTradesCount} сделок OOS)
+                </div>
+                <button
+                  type="button"
+                  onClick={() => gridResult.bestCell && applyGridCellAndRun(gridResult.bestCell)}
+                  className="px-3 py-1.5 bg-emerald-700 text-white font-medium rounded hover:bg-emerald-800 whitespace-nowrap"
+                >
+                  Применить оптимум и запустить бэктест
+                </button>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs font-mono tabular-nums border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-600">
+                    <th className="py-2 px-2 text-left font-sans">
+                      {gridResult.yAxis.label} \ {gridResult.xAxis.label}
+                    </th>
+                    {gridResult.xAxis.values.map((xv) => (
+                      <th key={xv} className="py-2 px-2 text-center font-semibold">
+                        {xv}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {gridResult.yAxis.values.map((yv) => (
+                    <tr key={yv} className="border-b border-slate-100">
+                      <td className="py-2 px-2 font-semibold text-slate-700">{yv}</td>
+                      {gridResult.xAxis.values.map((xv) => {
+                        const cell = gridResult.cells.find((c) => c.xVal === xv && c.yVal === yv);
+                        if (!cell) return <td key={xv} className="p-1 text-center text-slate-400">—</td>;
+
+                        const val = cell[heatmapMetric];
+                        const bgCls =
+                          heatmapMetric === 'testTradesCount'
+                            ? val >= 15
+                              ? 'bg-slate-100 text-slate-900'
+                              : 'bg-amber-50 text-amber-800'
+                            : val >= 1.0 && heatmapMetric !== 'testNetReturnPct'
+                            ? 'bg-emerald-100/80 text-emerald-900'
+                            : val > 0
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : val < -0.5
+                            ? 'bg-rose-100/80 text-rose-900'
+                            : val < 0
+                            ? 'bg-rose-50 text-rose-800'
+                            : 'bg-slate-50 text-slate-700';
+
+                        return (
+                          <td key={xv} className="p-1">
+                            <button
+                              type="button"
+                              onClick={() => applyGridCellAndRun(cell)}
+                              title={`Нажмите для запуска: TRAIN Sharpe ${cell.trainSharpe.toFixed(2)}, TEST Нетто ${cell.testNetReturnPct.toFixed(2)}%, WR ${cell.testWinRatePct.toFixed(0)}%, DD ${cell.testMaxDrawdownPct.toFixed(1)}%`}
+                              className={`w-full py-2 px-1.5 rounded text-center transition-colors hover:ring-2 hover:ring-blue-600 ${bgCls} ${
+                                cell.isBest ? 'ring-2 ring-slate-900 font-bold' : ''
+                              }`}
+                            >
+                              <div className="text-xs">
+                                {heatmapMetric === 'testNetReturnPct'
+                                  ? `${val >= 0 ? '+' : ''}${val.toFixed(1)}%`
+                                  : heatmapMetric === 'testTradesCount'
+                                  ? `${val}`
+                                  : val.toFixed(2)}
+                              </div>
+                              <div className="text-[10px] opacity-75">
+                                {cell.testTradesCount} сд.{cell.isOverfit ? ' · overfit' : ''}
+                              </div>
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
@@ -838,15 +1337,27 @@ export function BacktestLabView({
                     </span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-600">Ср. плата за перенос/РЕПО</span>
+                    <span className="text-slate-600">Фондирование и ставка ЦБ РФ</span>
                     <span className="font-mono tabular-nums text-slate-800">
-                      {result.statisticalTests.avgFundingCostBps.toFixed(1)} б.п./сделка
+                      {result.statisticalTests.avgFundingCostBps.toFixed(1)} б.п. (
+                      {result.statisticalTests.fundingMode === 'fixed' ? 'Фикс' : 'ЦБ'} ~
+                      {(result.statisticalTests.avgAppliedFundingRatePct ?? 0).toFixed(1)}%
+                      {result.statisticalTests.latestKeyRatePct != null
+                        ? `, ключ. ${result.statisticalTests.latestKeyRatePct.toFixed(2)}%`
+                        : ''}
+                      )
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-100">
+                    <span className="text-slate-600">Выходы по Stop / Take</span>
+                    <span className="font-mono tabular-nums text-slate-700">
+                      {result.statisticalTests.stopLossExits ?? 0} SL / {result.statisticalTests.takeProfitExits ?? 0} TP
                     </span>
                   </div>
                   <div className="flex justify-between py-1">
-                    <span className="text-slate-600">Отсеяно (RVI / див. отсечка)</span>
+                    <span className="text-slate-600">Отсеяно (RVI / Див. / ATR)</span>
                     <span className="font-mono tabular-nums text-slate-700">
-                      {result.statisticalTests.regimeFilteredCount} сессий / {result.statisticalTests.dividendFilteredCount} сигналов
+                      {result.statisticalTests.regimeFilteredCount} / {result.statisticalTests.dividendFilteredCount} / {result.statisticalTests.atrFilteredCount ?? 0}
                     </span>
                   </div>
                 </div>
@@ -977,6 +1488,7 @@ export function BacktestLabView({
                       <th className="text-left py-2">Выборка</th>
                       <th className="text-left py-2">Тикер / Напр.</th>
                       <th className="text-left py-2">Вход → Выход</th>
+                      <th className="text-left py-2">Выход</th>
                       <th className="text-right py-2">Валовая</th>
                       <th className="text-right py-2">Ком. вход/вых.</th>
                       <th className="text-right py-2">Скольж.</th>
@@ -989,10 +1501,23 @@ export function BacktestLabView({
                       <tr key={idx} className="hover:bg-slate-50">
                         <td className="py-1.5 text-slate-600">{tr.split}</td>
                         <td className="py-1.5 font-semibold text-slate-900">
-                          {tr.secid} <span className="font-sans font-normal text-slate-600">· {tr.direction}</span>
+                          {tr.secid}
+                          {tr.pairSecid ? `/${tr.pairSecid}` : ''}{' '}
+                          <span className="font-sans font-normal text-slate-600">· {tr.direction}</span>
                         </td>
                         <td className="py-1.5 text-slate-600 whitespace-nowrap">
                           {tr.entryDate} → {tr.exitDate}
+                        </td>
+                        <td className="py-1.5 text-[11px] text-slate-600 whitespace-nowrap">
+                          {tr.exitReason === 'STOP_LOSS'
+                            ? 'SL'
+                            : tr.exitReason === 'GAP_STOP'
+                            ? 'Gap SL'
+                            : tr.exitReason === 'TAKE_PROFIT'
+                            ? 'TP'
+                            : tr.exitReason === 'GAP_TAKE'
+                            ? 'Gap TP'
+                            : 'Срок'}
                         </td>
                         <td className="text-right">{tr.grossReturnPct.toFixed(2)}%</td>
                         <td className="text-right text-slate-600">
@@ -1001,7 +1526,7 @@ export function BacktestLabView({
                         <td className="text-right text-slate-600">
                           {tr.slippageBpsTotal.toFixed(1)} б.п.
                         </td>
-                        <td className="text-right text-slate-600">
+                        <td className="text-right text-slate-600" title={tr.appliedFundingRatePct ? `Ставка ${tr.appliedFundingRatePct}% год.` : undefined}>
                           {(tr.fundingCostBps ?? 0).toFixed(1)} б.п.
                         </td>
                         <td

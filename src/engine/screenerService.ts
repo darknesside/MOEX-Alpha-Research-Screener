@@ -8,8 +8,12 @@ import {
   screenerSignals,
 } from '../db/schema.ts';
 import { BacktestOutput, StrategyParamSchema } from '../types/quant.ts';
-import { computeSlippageBpsPerSide, runBacktestOnDataset } from './backtestEngine.ts';
-import { MarketDataset } from './marketCache.ts';
+import {
+  computeSlippageBpsPerSide,
+  resolveEffectiveFundingRatePct,
+  runBacktestOnDataset,
+} from './backtestEngine.ts';
+import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
 import { evaluateSignalsForDate } from './signalEngine.ts';
 
 function getNextBusinessDate(dateStr: string): string {
@@ -49,9 +53,17 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
 
     const plannedEntryDate = getNextBusinessDate(latestDate);
     const firstDate = dataset.allDates[0] ?? '2022-01-03';
+    const currentKeyRatePct = getKeyRateForDate(dataset, latestDate);
+    const appliedRepoAnnualPct = resolveEffectiveFundingRatePct(
+      dataset,
+      latestDate,
+      'cbr_dynamic',
+      18.0,
+      2.5
+    );
     const generatedRows: Array<typeof screenerSignals.$inferInsert> = [];
 
-    // Ensure ALL hypotheses H1..H6 (including archived H5/H6) have real baseline runs saved on real MOEX history
+    // Ensure ALL hypotheses H1..H7 (including archived H5/H6) have real baseline runs saved on real MOEX history
     for (const strat of dataset.strategiesList) {
       const params = strat.defaultParams as StrategyParamSchema;
       const histBt: BacktestOutput = runBacktestOnDataset(dataset, {
@@ -64,7 +76,9 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         commissionSellBps: 3.45,
         exchangeFeeBps: 0.0,
         futuresContractFeeRub: 1.5,
+        fundingMode: 'cbr_dynamic',
         fundingRateAnnualPct: 18.0,
+        brokerBorrowSpreadPct: 2.5,
         slippageModel: 'liquidity',
         slippageBps: 3.0,
       });
@@ -100,7 +114,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
             withoutBestTrades: histBt.withoutBestTrades,
             status: strat.isClosed ? 'Archived' : histBt.recommendedStatus,
             isNegativeResult: histBt.isNegativeResult,
-            notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с учётом РЕПО 18%/год и комиссий 3.45 б.п.`,
+            notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
             userUid: 'system-seed',
           })
           .onConflictDoNothing();
@@ -118,7 +132,11 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       }
 
       for (const sig of rawSignals) {
-        const tickerStat = histBt.tickerBreakdown.find((t) => t.secid === sig.secid);
+        const lookupKey =
+          sig.strategyCode === 'H7' && sig.pairSecid ? `${sig.secid}/${sig.pairSecid}` : sig.secid;
+        const tickerStat = histBt.tickerBreakdown.find(
+          (t) => t.secid === lookupKey || t.secid === sig.secid
+        );
         const sampleSize = tickerStat?.tradesCount ?? histBt.tradesCount;
         const histMeanNet =
           tickerStat && tickerStat.tradesCount >= 5
@@ -133,11 +151,25 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         const slipPerSideBps = computeSlippageBpsPerSide('liquidity', 3.0, sig.avgTurnoverRub);
         const commissionRoundTripBps = Number((3.45 * 2 * legs).toFixed(2));
         const slippageRoundTripBps = Number((slipPerSideBps * 2 * legs).toFixed(2));
-        const futuresFeeBps = sig.direction === 'Pair / Spread' ? 0.5 : 0;
-        const needsBorrow =
-          sig.direction === 'Short' || (sig.direction === 'Pair / Spread' && sig.deviationValue < 0);
+        const futuresFeeBps = sig.direction === 'Pair / Spread' && sig.strategyCode === 'H1' ? 0.5 : 0;
+
+        let borrowFraction = 0;
+        if (sig.direction === 'Short') {
+          borrowFraction = 1.0;
+        } else if (sig.direction === 'Pair / Spread') {
+          if (sig.strategyCode === 'H7') {
+            const h = sig.hedgeRatio ?? 1;
+            borrowFraction = sig.deviationValue > 0 ? 1 / (1 + h) : h / (1 + h);
+          } else if (sig.deviationValue < 0) {
+            borrowFraction = 1.0;
+          }
+        }
+
         const approxCalendarDays = Math.max(1, Math.round(sig.holdingDays * 1.4));
-        const estFundingBps = needsBorrow ? Number(((18 / 365) * 100 * approxCalendarDays).toFixed(1)) : 0;
+        const estFundingBps =
+          borrowFraction > 0
+            ? Number(((appliedRepoAnnualPct / 365) * 100 * approxCalendarDays * borrowFraction).toFixed(1))
+            : 0;
 
         const expectedCostBps = Number(
           (commissionRoundTripBps + slippageRoundTripBps + futuresFeeBps + estFundingBps).toFixed(1)
@@ -175,6 +207,8 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
             commissionBpsRoundTrip: commissionRoundTripBps,
             slippageBpsRoundTrip: slippageRoundTripBps,
             estimatedFundingBps: estFundingBps,
+            appliedRepoAnnualPct,
+            ...(currentKeyRatePct !== null ? { cbrKeyRatePct: currentKeyRatePct } : {}),
           },
           riskNotes: sig.riskNotes,
           isActive: true,
@@ -233,12 +267,21 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
     commissionSellBps: 3.45,
     exchangeFeeBps: 0,
     futuresContractFeeRub: 1.5,
+    fundingMode: 'cbr_dynamic',
     fundingRateAnnualPct: 18.0,
+    brokerBorrowSpreadPct: 2.5,
     slippageModel: 'liquidity',
     slippageBps: 3.0,
   });
 
-  const allBtFull = runBacktestWithAllTickerTrades(dataset, signal.strategyCode, params, signal.secid, signal.signalDate);
+  const allBtFull = runBacktestWithAllTickerTrades(
+    dataset,
+    signal.strategyCode,
+    params,
+    signal.secid,
+    signal.pairSecid,
+    signal.signalDate
+  );
 
   const [events, pit, hourlyRaw] = await Promise.all([
     db.select().from(corporateEvents).where(eq(corporateEvents.secid, signal.secid)).orderBy(desc(corporateEvents.exDate)),
@@ -322,7 +365,8 @@ export function buildTelegramDigestText(
     plannedEntryDate: string;
   }>,
   minStrength: number,
-  onlyOosConfirmed: boolean
+  onlyOosConfirmed: boolean,
+  latestKeyRatePct?: number | null
 ): string {
   const filtered = signals
     .filter((s) => s.signalStrength >= minStrength)
@@ -331,9 +375,13 @@ export function buildTelegramDigestText(
   const top = filtered.slice(0, 10);
   const headerDate = top[0]?.signalDate ?? signals[0]?.signalDate ?? 'сегодня';
   const entryDate = top[0]?.plannedEntryDate ?? signals[0]?.plannedEntryDate ?? 'след. сессия';
+  const keyRateNote =
+    typeof latestKeyRatePct === 'number'
+      ? `\nКлючевая ставка ЦБ РФ: ${latestKeyRatePct.toFixed(2)}% (РЕПО учтено)`
+      : '';
 
   if (top.length === 0) {
-    return `MOEX Alpha Screener (${headerDate}):\nСигналов с силой ≥ ${minStrength}${onlyOosConfirmed ? ' (OOS Confirmed)' : ''} не найдено.`;
+    return `MOEX Alpha Screener (${headerDate}):\nСигналов с силой ≥ ${minStrength}${onlyOosConfirmed ? ' (OOS Confirmed)' : ''} не найдено.${keyRateNote}`;
   }
 
   const lines = top.map(
@@ -346,6 +394,7 @@ export function buildTelegramDigestText(
     `Плановый вход: открытие ${entryDate} · всего отобрано: ${filtered.length}`,
     '',
     ...lines,
+    ...(keyRateNote ? [keyRateNote.trim()] : []),
   ].join('\n');
 }
 
@@ -354,6 +403,7 @@ function runBacktestWithAllTickerTrades(
   strategyCode: string,
   params: StrategyParamSchema,
   targetSecid: string,
+  targetPairSecid: string | null,
   dateTo: string
 ) {
   const dates = dataset.allDates.filter((d) => d >= '2022-01-03' && d <= dateTo);
@@ -375,7 +425,9 @@ function runBacktestWithAllTickerTrades(
     if (i <= busyUntil) continue;
     const sigDate = dates[i];
     const signals = evaluateSignalsForDate(dataset, strategyCode, params, sigDate).filter(
-      (s) => s.secid === targetSecid
+      (s) =>
+        s.secid === targetSecid &&
+        (strategyCode !== 'H7' || !targetPairSecid || s.pairSecid === targetPairSecid)
     );
     if (signals.length === 0) continue;
     const sig = signals[0];
@@ -385,19 +437,42 @@ function runBacktestWithAllTickerTrades(
     const spotMap = dataset.barBySecidDate.get(targetSecid);
     const entryBar = spotMap?.get(entryDate);
     const exitBar = spotMap?.get(exitDate);
-    if (!entryBar || !exitBar || entryBar.open <= 0) continue;
+    if (!entryBar || !exitBar || entryBar.open <= 0 || exitBar.close <= 0) continue;
+
+    const spotInAdj = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
+    const spotOutAdj = exitBar.close > 0 ? exitBar.adjClose / exitBar.close : 1;
+    const adjEntryPrice = entryBar.open * spotInAdj;
+    const adjExitPrice = exitBar.close * spotOutAdj;
 
     let gross = 0;
-    if (sig.direction === 'Long') gross = (exitBar.close / entryBar.open - 1) * 100;
-    else if (sig.direction === 'Short') gross = (entryBar.open / exitBar.close - 1) * 100;
-    else if (sig.direction === 'Pair / Spread' && sig.pairSecid) {
-      const futMeta = dataset.instrumentsBySecid.get(sig.pairSecid);
-      const fIn = dataset.barBySecidDate.get(sig.pairSecid)?.get(entryDate);
-      const fOut = dataset.barBySecidDate.get(sig.pairSecid)?.get(exitDate);
-      if (!futMeta || !fIn || !fOut) continue;
-      const bIn = ((fIn.open / futMeta.lotSize) / entryBar.open - 1) * 100;
-      const bOut = ((fOut.close / futMeta.lotSize) / exitBar.close - 1) * 100;
-      gross = (sig.deviationValue > 0 ? 1 : -1) * (bIn - bOut);
+    if (sig.direction === 'Long') {
+      gross = (adjExitPrice / adjEntryPrice - 1) * 100;
+    } else if (sig.direction === 'Short') {
+      gross = (adjEntryPrice / adjExitPrice - 1) * 100;
+    } else if (sig.direction === 'Pair / Spread' && sig.pairSecid) {
+      const pMeta = dataset.instrumentsBySecid.get(sig.pairSecid);
+      const pIn = dataset.barBySecidDate.get(sig.pairSecid)?.get(entryDate);
+      const pOut = dataset.barBySecidDate.get(sig.pairSecid)?.get(exitDate);
+      if (!pMeta || !pIn || !pOut || pIn.open <= 0 || pIn.close <= 0 || pOut.close <= 0) continue;
+      const pInAdj = pIn.adjClose / pIn.close;
+      const pOutAdj = pOut.adjClose / pOut.close;
+      const adjPairEntry = pIn.open * pInAdj;
+      const adjPairExit = pOut.close * pOutAdj;
+
+      if (strategyCode === 'H7') {
+        const h = sig.hedgeRatio ?? 1;
+        const wA = 1 / (1 + h);
+        const wB = h / (1 + h);
+        const sign = sig.deviationValue > 0 ? -1 : 1;
+        gross =
+          sign *
+          (wA * (adjExitPrice / adjEntryPrice - 1) - wB * (adjPairExit / adjPairEntry - 1)) *
+          100;
+      } else {
+        const bIn = ((adjPairEntry / pMeta.lotSize) / adjEntryPrice - 1) * 100;
+        const bOut = ((adjPairExit / pMeta.lotSize) / adjExitPrice - 1) * 100;
+        gross = (sig.deviationValue > 0 ? 1 : -1) * (bIn - bOut);
+      }
     }
 
     const legs = sig.direction === 'Pair / Spread' ? 2 : 1;
@@ -406,10 +481,24 @@ function runBacktestWithAllTickerTrades(
       1,
       Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${entryDate}T00:00:00Z`)) / 86400_000)
     );
-    const needsBorrow =
-      sig.direction === 'Short' || (sig.direction === 'Pair / Spread' && sig.deviationValue < 0);
-    const fundingBps = needsBorrow ? (18 / 365) * 100 * calDays : 0;
-    const costPct = (((3.45 * 2 + slipPerSide * 2) * legs) + fundingBps) / 100;
+    const repoRatePct = resolveEffectiveFundingRatePct(dataset, entryDate, 'cbr_dynamic', 18.0, 2.5);
+
+    let borrowFraction = 0;
+    if (sig.direction === 'Short') {
+      borrowFraction = 1.0;
+    } else if (sig.direction === 'Pair / Spread') {
+      if (strategyCode === 'H7') {
+        const h = sig.hedgeRatio ?? 1;
+        borrowFraction = sig.deviationValue > 0 ? 1 / (1 + h) : h / (1 + h);
+      } else if (sig.deviationValue < 0) {
+        borrowFraction = 1.0;
+      }
+    }
+
+    const fundingBps =
+      borrowFraction > 0 ? (repoRatePct / 365) * 100 * calDays * borrowFraction : 0;
+    const futuresFeeBps = sig.direction === 'Pair / Spread' && strategyCode === 'H1' ? 0.6 : 0;
+    const costPct = (((3.45 * 2 + slipPerSide * 2) * legs) + futuresFeeBps + fundingBps) / 100;
 
     trades.push({
       signalDate: sigDate,
@@ -417,8 +506,8 @@ function runBacktestWithAllTickerTrades(
       exitDate,
       direction: sig.direction,
       deviationValue: sig.deviationValue,
-      entryPrice: entryBar.open,
-      exitPrice: exitBar.close,
+      entryPrice: Number(adjEntryPrice.toFixed(2)),
+      exitPrice: Number(adjExitPrice.toFixed(2)),
       grossReturnPct: Number(gross.toFixed(2)),
       netReturnPct: Number((gross - costPct).toFixed(2)),
     });

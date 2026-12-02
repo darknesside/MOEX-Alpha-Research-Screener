@@ -10,6 +10,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
   const [loading, setLoading] = useState(true);
   const [closingId, setClosingId] = useState<number | null>(null);
   const [exitPriceInput, setExitPriceInput] = useState<string>('');
+  const [pairEntryInput, setPairEntryInput] = useState<string>('');
+  const [pairExitInput, setPairExitInput] = useState<string>('');
   const [exitDateInput, setExitDateInput] = useState<string>(new Date().toISOString().slice(0, 10));
   const [tradeMsg, setTradeMsg] = useState<string | null>(null);
 
@@ -53,6 +55,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
       setTradeMsg('Укажите корректную фактическую цену закрытия > 0.');
       return;
     }
+    const pEntry = pairEntryInput ? Number(pairEntryInput) : undefined;
+    const pExit = pairExitInput ? Number(pairExitInput) : undefined;
     setTradeMsg(null);
     try {
       await apiFetch(`/api/paper-trades/${id}`, {
@@ -60,12 +64,15 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
         body: JSON.stringify({
           status: 'CLOSED',
           actualExitPrice: px,
+          ...(pEntry && pEntry > 0 ? { pairEntryPrice: pEntry } : {}),
+          ...(pExit && pExit > 0 ? { pairExitPrice: pExit } : {}),
           exitDate: exitDateInput,
-          fundingRateAnnualPct: 18.0,
         }),
       });
       setClosingId(null);
       setExitPriceInput('');
+      setPairEntryInput('');
+      setPairExitInput('');
       await loadAll();
     } catch (err) {
       setTradeMsg(err instanceof Error ? err.message : 'Ошибка закрытия сделки');
@@ -280,6 +287,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               onClick={() => {
                                 setClosingId(closingId === tr.id ? null : tr.id);
                                 setExitPriceInput(String(tr.actualEntryPrice));
+                                setPairEntryInput('');
+                                setPairExitInput('');
                               }}
                               className="text-blue-700 hover:text-blue-900 font-medium"
                             >
@@ -302,18 +311,44 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                         <td colSpan={9} className="px-4 py-2.5 font-sans">
                           <div className="flex flex-wrap items-center gap-3 text-xs">
                             <span className="font-medium text-slate-800">
-                              Закрытие {tr.secid}:
+                              Закрытие {tr.secid}{tr.pairSecid ? ` / ${tr.pairSecid}` : ''}:
                             </span>
                             <label className="inline-flex items-center gap-1.5">
-                              <span>Цена выхода (₽):</span>
+                              <span>Цена выхода {tr.secid} (₽):</span>
                               <input
                                 type="number"
                                 step="0.01"
                                 value={exitPriceInput}
                                 onChange={(e) => setExitPriceInput(e.target.value)}
-                                className="w-28 border border-slate-300 rounded px-2 py-1 font-mono bg-white"
+                                className="w-24 border border-slate-300 rounded px-2 py-1 font-mono bg-white"
                               />
                             </label>
+                            {tr.direction === 'Pair / Spread' && tr.pairSecid && (
+                              <>
+                                <label className="inline-flex items-center gap-1.5">
+                                  <span>Вход {tr.pairSecid}:</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    value={pairEntryInput}
+                                    onChange={(e) => setPairEntryInput(e.target.value)}
+                                    placeholder="опц."
+                                    className="w-20 border border-slate-300 rounded px-2 py-1 font-mono bg-white"
+                                  />
+                                </label>
+                                <label className="inline-flex items-center gap-1.5">
+                                  <span>Выход {tr.pairSecid}:</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    value={pairExitInput}
+                                    onChange={(e) => setPairExitInput(e.target.value)}
+                                    placeholder="опц."
+                                    className="w-20 border border-slate-300 rounded px-2 py-1 font-mono bg-white"
+                                  />
+                                </label>
+                              </>
+                            )}
                             <label className="inline-flex items-center gap-1.5">
                               <span>Дата выхода:</span>
                               <input
@@ -323,6 +358,9 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                 className="border border-slate-300 rounded px-2 py-1 font-mono bg-white"
                               />
                             </label>
+                            <span className="text-[11px] text-slate-500">
+                              РЕПО по ставке ЦБ РФ + 2.5%
+                            </span>
                             <button
                               type="button"
                               onClick={() => handleCloseTrade(tr.id)}

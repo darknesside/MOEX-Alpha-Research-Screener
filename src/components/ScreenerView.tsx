@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { RefreshCw, Search, ArrowUpDown, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Search, ArrowUpDown, AlertTriangle, Download } from 'lucide-react';
 import {
   BROKER_TARIFFS,
   calcBrokerRoundTripCommissionBps,
@@ -146,6 +146,63 @@ export function ScreenerView({
       ? adjustedSignals.reduce((acc, s) => acc + s.displayNetReturnPct, 0) / adjustedSignals.length
       : 0;
 
+  const handleExportCsv = () => {
+    const headers = [
+      'Дата сигнала',
+      'Плановый вход',
+      'Тикер',
+      'Пара',
+      'Стратегия',
+      'Направление',
+      'Сила',
+      'Отклонение',
+      'Цена закрытия',
+      'Горизонт (д)',
+      'Валовая %',
+      'Издержки б.п.',
+      'Чистая %',
+      'Выборка',
+      'WinRate %',
+      'Статус',
+    ];
+    const escapeCsv = (val: string | number | null) => {
+      const str = val === null ? '' : String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const rows = filtered.map((s) =>
+      [
+        s.signalDate,
+        s.plannedEntryDate,
+        s.secid,
+        s.pairSecid ?? '',
+        s.strategyCode,
+        s.direction,
+        s.signalStrength.toFixed(0),
+        s.deviationValue.toFixed(2),
+        s.closePrice.toFixed(2),
+        s.holdingDays,
+        s.expectedGrossReturnPct.toFixed(2),
+        s.displayCostBps.toFixed(1),
+        s.displayNetReturnPct.toFixed(2),
+        s.sampleSize,
+        s.histWinRatePct.toFixed(1),
+        s.verificationStatus,
+      ]
+        .map(escapeCsv)
+        .join(';')
+    );
+    const csv = '\uFEFF' + [headers.map(escapeCsv).join(';'), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `moex_screener_${signalDate || 'signals'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
       {/* KPI Strip — single clean container with hairline dividers */}
@@ -212,7 +269,7 @@ export function ScreenerView({
             </div>
 
             <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
-              {['ALL', 'H2', 'H3', 'H1', 'H4'].map((code) => (
+              {['ALL', 'H2', 'H7', 'H3', 'H1', 'H4'].map((code) => (
                 <button
                   key={code}
                   type="button"
@@ -229,15 +286,26 @@ export function ScreenerView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={refreshing}
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            {refreshing ? 'Пересчёт...' : 'Пересчитать сигналы'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={filtered.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-md hover:bg-slate-50 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Экспорт CSV
+            </button>
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={refreshing}
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              {refreshing ? 'Пересчёт...' : 'Пересчитать сигналы'}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 pt-2 border-t border-slate-100 text-xs">

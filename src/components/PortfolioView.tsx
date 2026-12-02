@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { PortfolioSimOutput, PortfolioSimRequest } from '../types/quant.ts';
+import { FundingMode, PortfolioSimOutput, PortfolioSimRequest, StopLossTakeProfitMode } from '../types/quant.ts';
 import { PortfolioEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
 
@@ -19,7 +19,7 @@ interface SavedSimRow {
 
 export function PortfolioView() {
   const { apiFetch } = useAuth();
-  const [name, setName] = useState('Мультистратегический портфель H1+H2+H3');
+  const [name, setName] = useState('Мультистратегический портфель H1+H2+H7+H3');
   const [initialCapitalRub, setInitialCapitalRub] = useState(10_000_000);
   const [positionSizePct, setPositionSizePct] = useState(10);
   const [maxSingleStockPct, setMaxSingleStockPct] = useState(15);
@@ -35,11 +35,19 @@ export function PortfolioView() {
     Number(((initialTariff.commissionBuyBps + initialTariff.commissionSellBps) / 2 + initialTariff.exchangeFeeBps).toFixed(2))
   );
   const [slippageBps, setSlippageBps] = useState(3.0);
+  const [fundingMode, setFundingMode] = useState<FundingMode>('cbr_dynamic');
   const [fundingRateAnnualPct, setFundingRateAnnualPct] = useState(18.0);
+  const [brokerBorrowSpreadPct, setBrokerBorrowSpreadPct] = useState(2.5);
   const [skipDividendCutoffDays, setSkipDividendCutoffDays] = useState(2);
   const [useRegimeFilter, setUseRegimeFilter] = useState(false);
   const [maxRviThreshold, setMaxRviThreshold] = useState(40);
-  const [selectedStrategies, setSelectedStrategies] = useState<string[]>(['H2', 'H3', 'H1']);
+  const [stopLossMode, setStopLossMode] = useState<StopLossTakeProfitMode>('none');
+  const [stopLossValue, setStopLossValue] = useState(2.0);
+  const [takeProfitMode, setTakeProfitMode] = useState<StopLossTakeProfitMode>('none');
+  const [takeProfitValue, setTakeProfitValue] = useState(3.0);
+  const [maxAtrPct, setMaxAtrPct] = useState(0);
+  const [volatilitySizing, setVolatilitySizing] = useState(false);
+  const [selectedStrategies, setSelectedStrategies] = useState<string[]>(['H2', 'H7', 'H3', 'H1']);
   const [dateFrom, setDateFrom] = useState('2022-01-03');
   const [dateTo, setDateTo] = useState('2026-12-01');
 
@@ -92,10 +100,18 @@ export function PortfolioView() {
       commissionBuyBps,
       commissionSellBps,
       exchangeFeeBps,
+      fundingMode,
       fundingRateAnnualPct,
+      brokerBorrowSpreadPct,
       skipDividendCutoffDays,
       useRegimeFilter,
       maxRviThreshold,
+      stopLossMode,
+      stopLossValue,
+      takeProfitMode,
+      takeProfitValue,
+      ...(maxAtrPct > 0 ? { maxAtrPct } : {}),
+      volatilitySizing,
       slippageBps,
       strategyCodes: selectedStrategies,
       dateFrom,
@@ -253,7 +269,7 @@ export function PortfolioView() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-slate-500">Включённые стратегии:</span>
-              {['H2', 'H3', 'H1', 'H4'].map((code) => (
+              {['H2', 'H7', 'H3', 'H1', 'H4'].map((code) => (
                 <label key={code} className="inline-flex items-center gap-1.5 cursor-pointer font-mono">
                   <input
                     type="checkbox"
@@ -316,19 +332,113 @@ export function PortfolioView() {
 
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 pt-1">
             <label className="inline-flex items-center gap-2">
-              <span>Ставка РЕПО шорт (% год.):</span>
-              <input
-                type="number"
-                step="1"
-                min={0}
-                max={50}
-                value={fundingRateAnnualPct}
-                onChange={(e) => setFundingRateAnnualPct(Number(e.target.value))}
-                className="w-16 border border-slate-300 rounded px-2 py-1 font-mono"
-              />
+              <span>Фондирование РЕПО:</span>
+              <select
+                value={fundingMode}
+                onChange={(e) => setFundingMode(e.target.value as FundingMode)}
+                className="border border-slate-300 rounded px-2 py-1 bg-white text-slate-800"
+              >
+                <option value="cbr_dynamic">Ставка ЦБ РФ + спред</option>
+                <option value="fixed">Фиксированная ставка</option>
+              </select>
+            </label>
+            {fundingMode === 'cbr_dynamic' ? (
+              <label className="inline-flex items-center gap-2">
+                <span>Спред брокера (%):</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  max={15}
+                  value={brokerBorrowSpreadPct}
+                  onChange={(e) => setBrokerBorrowSpreadPct(Number(e.target.value))}
+                  className="w-16 border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+            ) : (
+              <label className="inline-flex items-center gap-2">
+                <span>РЕПО (% год.):</span>
+                <input
+                  type="number"
+                  step="1"
+                  min={0}
+                  max={50}
+                  value={fundingRateAnnualPct}
+                  onChange={(e) => setFundingRateAnnualPct(Number(e.target.value))}
+                  className="w-16 border border-slate-300 rounded px-2 py-1 font-mono"
+                />
+              </label>
+            )}
+            <label className="inline-flex items-center gap-2">
+              <span>Stop-Loss:</span>
+              <select
+                value={stopLossMode}
+                onChange={(e) => setStopLossMode(e.target.value as StopLossTakeProfitMode)}
+                className="border border-slate-300 rounded px-1.5 py-1 bg-white"
+              >
+                <option value="none">Выкл.</option>
+                <option value="atr">× ATR(14)</option>
+                <option value="pct">%</option>
+              </select>
+              {stopLossMode !== 'none' && (
+                <input
+                  type="number"
+                  step="0.25"
+                  min={0.25}
+                  max={25}
+                  value={stopLossValue}
+                  onChange={(e) => setStopLossValue(Number(e.target.value))}
+                  className="w-14 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                />
+              )}
             </label>
             <label className="inline-flex items-center gap-2">
-              <span>Фильтр див. отсечки (дней):</span>
+              <span>Take-Profit:</span>
+              <select
+                value={takeProfitMode}
+                onChange={(e) => setTakeProfitMode(e.target.value as StopLossTakeProfitMode)}
+                className="border border-slate-300 rounded px-1.5 py-1 bg-white"
+              >
+                <option value="none">Выкл.</option>
+                <option value="atr">× ATR(14)</option>
+                <option value="pct">%</option>
+              </select>
+              {takeProfitMode !== 'none' && (
+                <input
+                  type="number"
+                  step="0.25"
+                  min={0.25}
+                  max={40}
+                  value={takeProfitValue}
+                  onChange={(e) => setTakeProfitValue(Number(e.target.value))}
+                  className="w-14 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                />
+              )}
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <span>Макс. ATR %:</span>
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                max={20}
+                value={maxAtrPct}
+                onChange={(e) => setMaxAtrPct(Number(e.target.value))}
+                className="w-14 border border-slate-300 rounded px-2 py-1 font-mono"
+                title="0 = без ограничения"
+              />
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={volatilitySizing}
+                onChange={(e) => setVolatilitySizing(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              <span>1/ATR-сайзинг</span>
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <span>Див. отсечка (дн.):</span>
               <input
                 type="number"
                 min={0}
@@ -345,7 +455,7 @@ export function PortfolioView() {
                 onChange={(e) => setUseRegimeFilter(e.target.checked)}
                 className="rounded border-slate-300"
               />
-              <span>Фильтр режима RVI ≤</span>
+              <span>RVI ≤</span>
               <input
                 type="number"
                 min={15}

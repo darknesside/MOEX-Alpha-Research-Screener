@@ -11,7 +11,7 @@ import {
   researchExperiments,
   strategies,
 } from '../db/schema.ts';
-import { count, eq, sql } from 'drizzle-orm';
+import { count, eq, notInArray, sql } from 'drizzle-orm';
 import {
   DataAuditFinding,
   FullDataAuditReport,
@@ -19,6 +19,7 @@ import {
   validateMarketBar,
 } from './dataValidator.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
+import { invalidateMarketCache } from './marketCache.ts';
 
 const VALID_SECID = /^[A-Z0-9._-]{1,20}$/;
 const HISTORY_START_DATE = '2022-01-03';
@@ -27,7 +28,7 @@ interface InstrumentUniverseSpec {
   secid: string;
   name: string;
   shortName: string;
-  assetType: 'stock' | 'pref' | 'future' | 'index' | 'commodity' | 'fx';
+  assetType: 'stock' | 'pref' | 'future' | 'index' | 'commodity' | 'fx' | 'rate';
   sector: string;
   currency: string;
   lotSize: number;
@@ -51,51 +52,140 @@ const UNIVERSE_SPECS: InstrumentUniverseSpec[] = [
   { secid: 'MOEXMM', name: 'Индекс металлов и добычи МосБиржи', shortName: 'MOEXMM', assetType: 'index', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'index', moexBoard: 'SNDX' },
   { secid: 'MOEXCN', name: 'Индекс потребительского сектора МосБиржи', shortName: 'MOEXCN', assetType: 'index', sector: 'Ритейл', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'index', moexBoard: 'SNDX' },
   { secid: 'MOEXINN', name: 'Индекс МосБиржи инноваций', shortName: 'MOEXINN', assetType: 'index', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'index', moexBoard: 'SNDX' },
+  { secid: 'MOEXEU', name: 'Индекс электроэнергетики МосБиржи', shortName: 'MOEXEU', assetType: 'index', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'index', moexBoard: 'SNDX' },
+  { secid: 'MOEXTN', name: 'Индекс транспорта МосБиржи', shortName: 'MOEXTN', assetType: 'index', sector: 'Транспорт', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'index', moexBoard: 'SNDX' },
+  { secid: 'MOEXCH', name: 'Индекс химии и нефтехимии МосБиржи', shortName: 'MOEXCH', assetType: 'index', sector: 'Химия', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'index', moexBoard: 'SNDX' },
   { secid: 'RVI', name: 'Индекс волатильности российского рынка (RVI)', shortName: 'RVI', assetType: 'index', sector: 'Волатильность', currency: 'PTS', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'index', moexBoard: 'RTSI' },
 
-  // Commodities & FX (100% Real CBR / MOEX CETS / Global Futures)
+  // Commodities, FX & Official CBR Policy Rate (100% Real CBR / MOEX CETS / Global Futures)
+  { secid: 'KEYRATE', name: 'Ключевая ставка Банка России (% годовых)', shortName: 'Ключ. ставка ЦБ', assetType: 'rate', sector: 'Макроставка', currency: 'PCT', lotSize: 1, listingStartDate: '2022-01-03', isActive: true },
   { secid: 'USDRUB', name: 'Доллар США / Российский рубль (ЦБ РФ)', shortName: 'USD/RUB', assetType: 'fx', sector: 'Валюта', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true },
   { secid: 'CNYRUB', name: 'Китайский юань / Российский рубль (MOEX)', shortName: 'CNY/RUB', assetType: 'fx', sector: 'Валюта', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'currency', moexMarket: 'selt', moexBoard: 'CETS' },
   { secid: 'BRENT', name: 'Нефть Brent (ICE Futures BZ=F)', shortName: 'Brent', assetType: 'commodity', sector: 'Сырьё', currency: 'USD', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, yahooSymbol: 'BZ=F' },
   { secid: 'GOLD', name: 'Золото (COMEX GC=F)', shortName: 'Gold', assetType: 'commodity', sector: 'Сырьё', currency: 'USD', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, yahooSymbol: 'GC=F' },
   { secid: 'PALLADIUM', name: 'Палладий (NYMEX PA=F)', shortName: 'Palladium', assetType: 'commodity', sector: 'Сырьё', currency: 'USD', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, yahooSymbol: 'PA=F' },
+  { secid: 'SILVER', name: 'Серебро (COMEX SI=F)', shortName: 'Silver', assetType: 'commodity', sector: 'Сырьё', currency: 'USD', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, yahooSymbol: 'SI=F' },
+  { secid: 'COPPER', name: 'Медь (COMEX HG=F)', shortName: 'Copper', assetType: 'commodity', sector: 'Сырьё', currency: 'USD', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, yahooSymbol: 'HG=F' },
+  { secid: 'NATGAS', name: 'Природный газ Henry Hub (NYMEX NG=F)', shortName: 'NatGas', assetType: 'commodity', sector: 'Сырьё', currency: 'USD', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, yahooSymbol: 'NG=F' },
+  { secid: 'ALUMINUM', name: 'Алюминий (COMEX ALI=F)', shortName: 'Aluminum', assetType: 'commodity', sector: 'Сырьё', currency: 'USD', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, yahooSymbol: 'ALI=F' },
 
-  // Liquid MOEX Equities TQBR (including historical delisted/reorganized tickers for survivorship-bias-free testing)
-  { secid: 'SBER', name: 'Сбербанк ПАО ао', shortName: 'Сбербанк', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
-  { secid: 'SBERP', name: 'Сбербанк ПАО ап', shortName: 'Сбербанк-п', assetType: 'pref', sector: 'Финансы', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  // Liquid MOEX Equities TQBR (including archived predecessors for survivorship-bias-free testing)
+  // Финансы
+  { secid: 'SBER', name: 'Сбербанк ПАО ао', shortName: 'Сбербанк', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'SBERP', name: 'Сбербанк ПАО ап', shortName: 'Сбербанк-п', assetType: 'pref', sector: 'Финансы', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'VTBR', name: 'Банк ВТБ ПАО ао', shortName: 'ВТБ', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'MOEX', name: 'Московская Биржа ПАО ао', shortName: 'МосБиржа', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'TCSG', name: 'ТКС Холдинг МКПАО (архив до смены тикера)', shortName: 'TCSG-архив', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', delistingDate: '2024-11-27', isActive: false, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
-  { secid: 'T', name: 'Т-Технологии МКПАО', shortName: 'Т-Техно', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 1, listingStartDate: '2024-11-28', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'T', name: 'Т-Технологии МКПАО ао', shortName: 'Т-Техно', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 1, listingStartDate: '2024-11-28', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'BSPB', name: 'Банк Санкт-Петербург ПАО ао', shortName: 'БСПБ', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'CBOM', name: 'МКБ ПАО ао', shortName: 'МКБ', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 100, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'AFKS', name: 'АФК Система ПАО ао', shortName: 'Система', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 100, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'RENI', name: 'Ренессанс Страхование ПАО ао', shortName: 'Ренессанс', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'LEAS', name: 'ЛК Европлан ПАО ао', shortName: 'Европлан', assetType: 'stock', sector: 'Финансы', currency: 'RUB', lotSize: 1, listingStartDate: '2024-03-29', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
 
+  // Нефть и газ
   { secid: 'LKOH', name: 'НК ЛУКОЙЛ ПАО ао', shortName: 'ЛУКОЙЛ', assetType: 'stock', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'ROSN', name: 'НК Роснефть ПАО ао', shortName: 'Роснефть', assetType: 'stock', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'NVTK', name: 'НОВАТЭК ПАО ао', shortName: 'НОВАТЭК', assetType: 'stock', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'GAZP', name: 'Газпром ПАО ао', shortName: 'Газпром', assetType: 'stock', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'TATN', name: 'Татнефть ПАО ао', shortName: 'Татнефть', assetType: 'stock', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'SNGS', name: 'Сургутнефтегаз ПАО ао', shortName: 'СургутНГ', assetType: 'stock', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'SNGSP', name: 'Сургутнефтегаз ПАО ап', shortName: 'СургутНГ-п', assetType: 'pref', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'BANE', name: 'АНК Башнефть ПАО ао', shortName: 'Башнефть', assetType: 'stock', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'BANEP', name: 'АНК Башнефть ПАО ап', shortName: 'Башнефть-п', assetType: 'pref', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'TRNFP', name: 'Транснефть ПАО ап', shortName: 'Транснефть-п', assetType: 'pref', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
 
+  // Металлы и добыча
   { secid: 'GMKN', name: 'ГМК Норильский никель ПАО', shortName: 'Норникель', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'PLZL', name: 'Полюс ПАО ао', shortName: 'Полюс', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'CHMF', name: 'Северсталь ПАО ао', shortName: 'Северсталь', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'NLMK', name: 'НЛМК ПАО ао', shortName: 'НЛМК', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'ALRS', name: 'АЛРОСА ПАО ао', shortName: 'АЛРОСА', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'POLY', name: 'Polymetal International (архив MOEX)', shortName: 'Полиметалл', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', delistingDate: '2024-09-15', isActive: false, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'MAGN', name: 'ММК ПАО ао', shortName: 'ММК', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'RUAL', name: 'ОК РУСАЛ МКПАО ао', shortName: 'РУСАЛ', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'SELG', name: 'Селигдар ПАО ао', shortName: 'Селигдар', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'UGLD', name: 'ЮГК ПАО ао', shortName: 'ЮГК', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1000, listingStartDate: '2023-11-22', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'ENPG', name: 'ЭН+ Груп МКПАО ао', shortName: 'ЭН+ Груп', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'MTLR', name: 'Мечел ПАО ао', shortName: 'Мечел', assetType: 'stock', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
 
+  // Ритейл и потребительский сектор
   { secid: 'MGNT', name: 'Магнит ПАО ао', shortName: 'Магнит', assetType: 'stock', sector: 'Ритейл', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'FIVE', name: 'X5 Retail Group ГДР (архив)', shortName: 'FIVE-архив', assetType: 'stock', sector: 'Ритейл', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', delistingDate: '2024-04-05', isActive: false, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'X5', name: 'Корпоративный Центр ИКС 5', shortName: 'ИКС 5', assetType: 'stock', sector: 'Ритейл', currency: 'RUB', lotSize: 1, listingStartDate: '2025-01-09', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'OZON', name: 'Озон Холдингс', shortName: 'OZON', assetType: 'stock', sector: 'Ритейл', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'BELU', name: 'НоваБев Групп ПАО ао', shortName: 'НоваБев', assetType: 'stock', sector: 'Ритейл', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'LENT', name: 'Лента МКПАО ао', shortName: 'Лента', assetType: 'stock', sector: 'Ритейл', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'MDMG', name: 'МД Медикал Груп МКПАО ао', shortName: 'Мать и Дитя', assetType: 'stock', sector: 'Ритейл', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'HNFG', name: 'Хэндерсон Фэшн Групп ПАО', shortName: 'Хэндерсон', assetType: 'stock', sector: 'Ритейл', currency: 'RUB', lotSize: 1, listingStartDate: '2023-11-02', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
 
+  // ИТ и Телеком
   { secid: 'YNDX', name: 'Yandex N.V. (архив до реорганизации)', shortName: 'YNDX-архив', assetType: 'stock', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', delistingDate: '2024-06-14', isActive: false, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'YDEX', name: 'Яндекс МКПАО ао', shortName: 'Яндекс', assetType: 'stock', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, listingStartDate: '2024-07-24', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
   { secid: 'MTSS', name: 'МТС ПАО ао', shortName: 'МТС', assetType: 'stock', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'HHRU', name: 'HeadHunter Group ГДР (архив)', shortName: 'HHRU-архив', assetType: 'stock', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', delistingDate: '2024-08-09', isActive: false, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'HEAD', name: 'Хэдхантер МКПАО ао', shortName: 'Хэдхантер', assetType: 'stock', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, listingStartDate: '2024-09-26', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'VKCO', name: 'МКПАО ВК ао', shortName: 'ВК', assetType: 'stock', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'POSI', name: 'Группа Позитив ПАО ао', shortName: 'Позитив', assetType: 'stock', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'ASTR', name: 'Группа Астра ПАО ао', shortName: 'Астра', assetType: 'stock', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, listingStartDate: '2023-10-13', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'RTKM', name: 'Ростелеком ПАО ао', shortName: 'Ростелеком', assetType: 'stock', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'RTKMP', name: 'Ростелеком ПАО ап', shortName: 'Ростел-п', assetType: 'pref', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+
+  // Электроэнергетика
+  { secid: 'IRAO', name: 'Интер РАО ПАО ао', shortName: 'Интер РАО', assetType: 'stock', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 100, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'FEES', name: 'ФСК — Россети ПАО ао', shortName: 'Россети', assetType: 'stock', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 10000, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'HYDR', name: 'РусГидро ПАО ао', shortName: 'РусГидро', assetType: 'stock', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 1000, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'UPRO', name: 'Юнипро ПАО ао', shortName: 'Юнипро', assetType: 'stock', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 1000, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'MSNG', name: 'Мосэнерго ПАО ао', shortName: 'Мосэнерго', assetType: 'stock', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 1000, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+
+  // Транспорт
+  { secid: 'FLOT', name: 'Совкомфлот ПАО ао', shortName: 'Совкомфлот', assetType: 'stock', sector: 'Транспорт', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'AFLT', name: 'Аэрофлот ПАО ао', shortName: 'Аэрофлот', assetType: 'stock', sector: 'Транспорт', currency: 'RUB', lotSize: 10, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'NMTP', name: 'НМТП ПАО ао', shortName: 'НМТП', assetType: 'stock', sector: 'Транспорт', currency: 'RUB', lotSize: 100, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+
+  // Химия
+  { secid: 'PHOR', name: 'ФосАгро ПАО ао', shortName: 'ФосАгро', assetType: 'stock', sector: 'Химия', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+  { secid: 'AKRN', name: 'Акрон ПАО ао', shortName: 'Акрон', assetType: 'stock', sector: 'Химия', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
+
+  // Недвижимость
+  { secid: 'SMLT', name: 'ГК Самолет ПАО ао', shortName: 'Самолет', assetType: 'stock', sector: 'Недвижимость', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
 
   // Continuous Front-Month Single-Stock Futures (stitched from real MOEX RFUD quarterly contracts)
   { secid: 'SBRF-FUT', name: 'Фьючерс на акции Сбербанка (непрерывн. FORTS)', shortName: 'SBER Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBER', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SR' },
+  { secid: 'SBERP-FUT', name: 'Фьючерс на ап Сбербанка (непрерывн. FORTS)', shortName: 'SBERP Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBERP', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SP' },
+  { secid: 'VTBR-FUT', name: 'Фьючерс на акции ВТБ (непрерывн. FORTS)', shortName: 'VTBR Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'VTBR', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VB' },
+  { secid: 'MOEX-FUT', name: 'Фьючерс на акции МосБиржи (непрерывн. FORTS)', shortName: 'MOEX Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'MOEX', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ME' },
+  { secid: 'T-FUT', name: 'Фьючерс на акции Т-Технологии (непрерывн. FORTS)', shortName: 'T Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 10, underlyingSecid: 'T', expiryDate: '2026-12-17', listingStartDate: '2024-11-28', isActive: true, futPrefix: 'TB' },
   { secid: 'GAZR-FUT', name: 'Фьючерс на акции Газпрома (непрерывн. FORTS)', shortName: 'GAZP Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'GAZP', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GZ' },
   { secid: 'LKOH-FUT', name: 'Фьючерс на акции ЛУКОЙЛа (непрерывн. FORTS)', shortName: 'LKOH Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'LKOH', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'LK' },
+  { secid: 'ROSN-FUT', name: 'Фьючерс на акции Роснефти (непрерывн. FORTS)', shortName: 'ROSN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'ROSN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RN' },
+  { secid: 'TATN-FUT', name: 'Фьючерс на акции Татнефти (непрерывн. FORTS)', shortName: 'TATN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'TATN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'TT' },
+  { secid: 'NVTK-FUT', name: 'Фьючерс на акции НОВАТЭК (непрерывн. FORTS)', shortName: 'NVTK Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'NVTK', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NV' },
+  { secid: 'SNGR-FUT', name: 'Фьючерс на акции СургутНГ (непрерывн. FORTS)', shortName: 'SNGS Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1000, underlyingSecid: 'SNGS', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SN' },
   { secid: 'GMKN-FUT', name: 'Фьючерс на акции Норникеля (непрерывн. FORTS)', shortName: 'GMKN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, underlyingSecid: 'GMKN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GK' },
+  { secid: 'ALRS-FUT', name: 'Фьючерс на акции АЛРОСА (непрерывн. FORTS)', shortName: 'ALRS Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'ALRS', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AL' },
+  { secid: 'NLMK-FUT', name: 'Фьючерс на акции НЛМК (непрерывн. FORTS)', shortName: 'NLMK Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'NLMK', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NM' },
+  { secid: 'MAGN-FUT', name: 'Фьючерс на акции ММК (непрерывн. FORTS)', shortName: 'MAGN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1000, underlyingSecid: 'MAGN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MG' },
+  { secid: 'RUAL-FUT', name: 'Фьючерс на акции РУСАЛ (непрерывн. FORTS)', shortName: 'RUAL Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'RUAL', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RL' },
+  { secid: 'MGNT-FUT', name: 'Фьючерс на акции Магнита (непрерывн. FORTS)', shortName: 'MGNT Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'MGNT', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MN' },
+  { secid: 'OZON-FUT', name: 'Фьючерс на расписки/акции OZON (непрерывн. FORTS)', shortName: 'OZON Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'OZON', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ON' },
+  { secid: 'MTSS-FUT', name: 'Фьючерс на акции МТС (непрерывн. FORTS)', shortName: 'MTSS Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 100, underlyingSecid: 'MTSS', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MT' },
+  { secid: 'YDEX-FUT', name: 'Фьючерс на акции Яндекса (непрерывн. FORTS)', shortName: 'YDEX Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, underlyingSecid: 'YDEX', expiryDate: '2026-12-17', listingStartDate: '2024-07-24', isActive: true, futPrefix: 'YD' },
+  { secid: 'VKCO-FUT', name: 'Фьючерс на акции ВК (непрерывн. FORTS)', shortName: 'VKCO Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 10, underlyingSecid: 'VKCO', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VK' },
+  { secid: 'IRAO-FUT', name: 'Фьючерс на акции Интер РАО (непрерывн. FORTS)', shortName: 'IRAO Fut', assetType: 'future', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 10000, underlyingSecid: 'IRAO', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'IR' },
+  { secid: 'AFLT-FUT', name: 'Фьючерс на акции Аэрофлота (непрерывн. FORTS)', shortName: 'AFLT Fut', assetType: 'future', sector: 'Транспорт', currency: 'RUB', lotSize: 100, underlyingSecid: 'AFLT', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AF' },
+  { secid: 'PHOR-FUT', name: 'Фьючерс на акции ФосАгро (непрерывн. FORTS)', shortName: 'PHOR Fut', assetType: 'future', sector: 'Химия', currency: 'RUB', lotSize: 1, underlyingSecid: 'PHOR', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'PH' },
 ];
+
+function applyEquitySplitAdjustment(secid: string, tradeDate: string, close: number): number {
+  if (secid === 'GMKN' && tradeDate < '2024-04-04') return Number((close * 0.01).toFixed(4));
+  if (secid === 'TRNFP' && tradeDate < '2024-02-21') return Number((close * 0.01).toFixed(4));
+  if (secid === 'VTBR' && tradeDate < '2024-07-15') return Number((close * 5000).toFixed(4));
+  if (secid === 'BELU' && tradeDate < '2024-08-22') return Number((close * 0.125).toFixed(4));
+  if (secid === 'PLZL' && tradeDate < '2025-03-27') return Number((close * 0.1).toFixed(4));
+  if (secid === 'T' && tradeDate < '2026-04-17') return Number((close * 0.1).toFixed(4));
+  return close;
+}
 
 async function runPool<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
@@ -135,6 +225,8 @@ function getSmartLabTicker(secid: string): string {
   // Smart-Lab maps historical predecessors or current tickers cleanly
   if (secid === 'TCSG') return 'T';
   if (secid === 'FIVE') return 'X5';
+  if (secid === 'YNDX') return 'YDEX';
+  if (secid === 'HHRU') return 'HEAD';
   return secid;
 }
 
@@ -224,6 +316,49 @@ async function fetchCbrUsdRub(fromIso: string, tillIso: string): Promise<Array<t
       qualityFlag: 'OK',
     });
     prevClose = rate;
+  }
+  return out;
+}
+
+async function fetchCbrKeyRate(fromIso: string, tillIso: string): Promise<Array<typeof marketBars.$inferInsert>> {
+  const toCbrDot = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
+  const url = `https://www.cbr.ru/hd_base/KeyRate/?UniDbQuery.Posted=True&UniDbQuery.From=${toCbrDot(fromIso)}&UniDbQuery.To=${toCbrDot(tillIso)}`;
+  const html = await fetchAllowlistedText(url, { timeoutMs: 15000 });
+  const trs = html.match(/<tr[\s\S]*?<\/tr>/g) ?? [];
+  const rows: Array<{ tradeDate: string; rate: number }> = [];
+
+  for (const tr of trs) {
+    const tds = Array.from(tr.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)).map((m) =>
+      m[1].replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, '').replace(/\s+/g, ' ').trim()
+    );
+    if (tds.length < 2) continue;
+    const tradeDate = parseRuDate(tds[0]);
+    const rate = parseRuNum(tds[1]);
+    if (!tradeDate || rate === null || rate <= 0 || rate >= 100 || !isTradingWeekday(tradeDate)) continue;
+    rows.push({ tradeDate, rate: Number(rate.toFixed(2)) });
+  }
+
+  rows.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
+  const seen = new Set<string>();
+  const out: Array<typeof marketBars.$inferInsert> = [];
+  for (const r of rows) {
+    if (seen.has(r.tradeDate)) continue;
+    seen.add(r.tradeDate);
+    out.push({
+      secid: 'KEYRATE',
+      tradeDate: r.tradeDate,
+      timeframe: '1d',
+      open: r.rate,
+      high: r.rate,
+      low: r.rate,
+      close: r.rate,
+      adjClose: r.rate,
+      volume: 1,
+      turnoverRub: 0,
+      openInterest: null,
+      isValid: true,
+      qualityFlag: 'OK',
+    });
   }
   return out;
 }
@@ -347,22 +482,27 @@ async function fetchQuarterlyFuturesSeries(
       const openInterest = Number(r.OPENPOSITION ?? 0);
       if (!tradeDate || tradeDate < HISTORY_START_DATE || close <= 0 || turnoverRub <= 0 || !isTradingWeekday(tradeDate)) continue;
 
+      // Filter contract dates to futSpec listing window (e.g. YDEX-FUT / T-FUT)
+      if (tradeDate < futSpec.listingStartDate) continue;
+
       // Normalize contract unit price to match InstrumentSpec.lotSize so H1 basis stays apples-to-apples across splits
       let normalizedClose = close;
       let normalizedOpen = open;
       let normalizedHigh = high;
       let normalizedLow = low;
       const spot = spotCloseByDate.get(tradeDate);
-      if (spot && spot > 0 && futSpec.secid === 'GMKN-FUT') {
-        // Pre-2024-04-04 GK contract lot was 1 share (~15,000 RUB/contract vs spot ~15,000);
-        // Post-split GK contract lot is 10 shares (~1,500 RUB vs spot ~150).
-        // Normalize to 10 post-split shares (lotSize = 10) for continuous basis series.
-        if (tradeDate < '2024-04-04') {
-          normalizedClose = close * 0.1;
-          normalizedOpen = open * 0.1;
-          normalizedHigh = high * 0.1;
-          normalizedLow = low * 0.1;
-        }
+      if (spot && spot > 0 && futSpec.secid === 'GMKN-FUT' && tradeDate < '2024-04-04') {
+        // Pre-split GK contract lot was 1 old share (= 100 post-split shares -> 10x lotSize=10)
+        normalizedClose = close * 0.1;
+        normalizedOpen = open * 0.1;
+        normalizedHigh = high * 0.1;
+        normalizedLow = low * 0.1;
+      } else if (futSpec.secid === 'VTBR-FUT' && tradeDate < '2024-07-15') {
+        // Pre-reverse-split VB contract lot was 100,000 old shares (= 20 post-split shares -> 0.2x lotSize=100)
+        normalizedClose = close * 5;
+        normalizedOpen = open * 5;
+        normalizedHigh = high * 5;
+        normalizedLow = low * 5;
       }
 
       const existing = bestByDate.get(tradeDate);
@@ -414,8 +554,74 @@ async function fetchSmartLabDividendsAndPit(
       announcementDate: '2023-12-26',
       valueNumeric: 100,
       currency: 'RATIO',
-      description: 'Дробление акций 100:1 на Московской бирже (adjClose пересчитан с фактором 0.01)',
+      description: 'Дробление акций ГМК Норникель 100:1 (adjClose пересчитан с фактором 0.01)',
       adjustmentFactor: 0.01,
+    },
+    {
+      secid: 'TRNFP',
+      eventType: 'split',
+      exDate: '2024-02-21',
+      recordDate: '2024-02-21',
+      announcementDate: '2023-09-14',
+      valueNumeric: 100,
+      currency: 'RATIO',
+      description: 'Дробление привилегированных акций Транснефти 100:1 (adjClose пересчитан с фактором 0.01)',
+      adjustmentFactor: 0.01,
+    },
+    {
+      secid: 'VTBR',
+      eventType: 'split',
+      exDate: '2024-07-15',
+      recordDate: '2024-07-15',
+      announcementDate: '2024-04-26',
+      valueNumeric: 5000,
+      currency: 'RATIO',
+      description: 'Обратный сплит (консолидация) акций ВТБ 5000:1 (adjClose до даты пересчитан ×5000)',
+      adjustmentFactor: 5000,
+    },
+    {
+      secid: 'BELU',
+      eventType: 'split',
+      exDate: '2024-08-22',
+      recordDate: '2024-08-22',
+      announcementDate: '2024-06-28',
+      valueNumeric: 8,
+      currency: 'RATIO',
+      description: 'Допэмиссия бонусных акций НоваБев Групп 7:1 (8x увеличение числа акций, фактор 0.125)',
+      adjustmentFactor: 0.125,
+    },
+    {
+      secid: 'PLZL',
+      eventType: 'split',
+      exDate: '2025-03-27',
+      recordDate: '2025-03-27',
+      announcementDate: '2025-02-03',
+      valueNumeric: 10,
+      currency: 'RATIO',
+      description: 'Дробление акций Полюс 10:1 (adjClose пересчитан с фактором 0.1)',
+      adjustmentFactor: 0.1,
+    },
+    {
+      secid: 'T',
+      eventType: 'split',
+      exDate: '2026-04-17',
+      recordDate: '2026-04-17',
+      announcementDate: '2026-02-20',
+      valueNumeric: 10,
+      currency: 'RATIO',
+      description: 'Дробление акций Т-Технологии 10:1 (adjClose пересчитан с фактором 0.1)',
+      adjustmentFactor: 0.1,
+    },
+    {
+      secid: 'TCSG',
+      eventType: 'delisting',
+      exDate: '2024-11-28',
+      recordDate: '2024-11-27',
+      announcementDate: '2024-11-15',
+      valueNumeric: 1,
+      currency: 'RATIO',
+      description: 'Смена биржевого тикера ТКС Холдинг с TCSG на T (Т-Технологии)',
+      adjustmentFactor: 1,
     },
     {
       secid: 'YNDX',
@@ -426,6 +632,17 @@ async function fetchSmartLabDividendsAndPit(
       valueNumeric: 1,
       currency: 'RATIO',
       description: 'Прекращение торгов YNDX на MOEX в рамках обмена на МКПАО Яндекс (YDEX)',
+      adjustmentFactor: 1,
+    },
+    {
+      secid: 'HHRU',
+      eventType: 'delisting',
+      exDate: '2024-08-10',
+      recordDate: '2024-08-09',
+      announcementDate: '2024-07-10',
+      valueNumeric: 1,
+      currency: 'RATIO',
+      description: 'Прекращение торгов расписок HHRU в рамках редомициляции и обмена на МКПАО Хэдхантер (HEAD)',
       adjustmentFactor: 1,
     },
     {
@@ -651,7 +868,7 @@ async function seedStaticMetadata() {
       updateFrequency: 'Ежедневно после 19:05 МСК и часовые свечи в течение сессии',
       qualityRating: 'Эталонное (официальный биржевой фид MOEX ISS)',
       termsOfUse: 'Публичный API iss.moex.com (TLS Russian Trusted Root CA)',
-      knownLimitations: 'Приостановка торгов 25.02–23.03.2022; учтены архивные тикеры POLY, YNDX, FIVE, TCSG',
+      knownLimitations: 'Приостановка торгов 25.02–23.03.2022; учтены архивные тикеры POLY, YNDX, FIVE, TCSG, HHRU и сплиты GMKN, TRNFP, VTBR, BELU, PLZL, T',
       lastSyncAt: new Date(),
       status: 'Active',
     },
@@ -659,12 +876,12 @@ async function seedStaticMetadata() {
       code: 'MOEX_ISS_FORTS',
       name: 'MOEX ISS — Срочный рынок фьючерсов (RFUD)',
       category: 'Срочный рынок',
-      dataComposition: 'Склеенные ближайшие квартальные контракты SR, GZ, LK, GK, открытый интерес',
+      dataComposition: '24 склеенных одноименных фьючерса (SR, SP, VB, ME, TB, GZ, LK, RN, TT, NV, SN, GK, AL, NM, MG, RL, MN, ON, MT, YD, VK, IR, AF, PH), открытый интерес',
       historicalDepth: '2022-01-03 — текущая дата (реальные квартальные серии H/M/U/Z)',
       updateFrequency: 'Ежедневно после вечернего клиринга 23:55 МСК',
       qualityRating: 'Высокое (реальные биржевые цены RFUD)',
       termsOfUse: 'Публичный API iss.moex.com/iss/engines/futures',
-      knownLimitations: 'Склейка самого ликвидного контракта; нормализация лотности GMKN после сплита 100:1',
+      knownLimitations: 'Склейка самого ликвидного контракта; нормализация лотности GMKN и VTBR после сплитов',
       lastSyncAt: new Date(),
       status: 'Active',
     },
@@ -672,7 +889,7 @@ async function seedStaticMetadata() {
       code: 'MOEX_ISS_INDICES',
       name: 'MOEX ISS — Индексы и волатильность (SNDX / RTSI)',
       category: 'Бенчмарки и режим рынка',
-      dataComposition: 'IMOEX, MOEXFN, MOEXOG, MOEXMM, MOEXCN, MOEXINN и индекс волатильности RVI',
+      dataComposition: 'IMOEX, MOEXFN, MOEXOG, MOEXMM, MOEXCN, MOEXINN, MOEXEU, MOEXTN, MOEXCH и индекс волатильности RVI',
       historicalDepth: '2022-01-03 — текущая дата',
       updateFrequency: 'Ежедневно после закрытия торгов',
       qualityRating: 'Эталонное',
@@ -685,7 +902,7 @@ async function seedStaticMetadata() {
       code: 'MACRO_COMMODITIES',
       name: 'ЦБ РФ, MOEX FX и мировые сырьевые фьючерсы',
       category: 'Межрыночные факторы',
-      dataComposition: 'Официальный курс USD/RUB (ЦБ РФ), CNYRUB_TOM (MOEX), Brent (BZ=F), Gold (GC=F), Palladium (PA=F)',
+      dataComposition: 'Официальный курс USD/RUB (ЦБ РФ), CNYRUB_TOM (MOEX), Brent (BZ=F), Gold (GC=F), Silver (SI=F), Copper (HG=F), Palladium (PA=F), Aluminum (ALI=F), NatGas (NG=F)',
       historicalDepth: '2022-01-03 — текущая дата',
       updateFrequency: 'Ежедневно по закрытию площадок',
       qualityRating: 'Высокое (официальные рыночные котировки и курсы ЦБ)',
@@ -704,6 +921,19 @@ async function seedStaticMetadata() {
       qualityRating: 'Высокое (строго по фактическим датам публикации без look-ahead)',
       termsOfUse: 'Открытые сводные раскрытия эмитентов',
       knownLimitations: 'Часть компаний не публиковала промежуточную МСФО в 2022–2023 гг.',
+      lastSyncAt: new Date(),
+      status: 'Active',
+    },
+    {
+      code: 'CBR_KEYRATE',
+      name: 'Банк России — История ключевой ставки (% годовых)',
+      category: 'Макроэкономика и фондирование',
+      dataComposition: 'Официальная ежедневная ключевая ставка ЦБ РФ (KEYRATE) для расчёта стоимости шорта/РЕПО и carry-базиса H1',
+      historicalDepth: '2022-01-03 — текущая дата (100% реальная база cbr.ru/hd_base/KeyRate)',
+      updateFrequency: 'Ежедневно в рамках авто-синхронизации после 19:05 МСК',
+      qualityRating: 'Эталонное (официальный справочник Банка России)',
+      termsOfUse: 'Публичный портал Банка России (www.cbr.ru)',
+      knownLimitations: 'Для маржинальных коротких позиций к ключевой ставке добавляется спред брокера (+2.5% по умолчанию)',
       lastSyncAt: new Date(),
       status: 'Active',
     },
@@ -862,6 +1092,33 @@ async function seedStaticMetadata() {
       },
       allowedDirections: ['Long', 'Short'],
     },
+    {
+      code: 'H7',
+      name: 'H7. Парный арбитраж (ао/ап и пары)',
+      hypothesisType: 'Статистический парный спред / Коинтеграция',
+      version: 'v1.0',
+      description:
+        'Торговля схождения лог-спреда между обыкновенными и привилегированными акциями (SBER/SBERP, SNGS/SNGSP, BANE/BANEP, RTKM/RTKMP) и тесно коррелирующими ликвидными парами одного сектора со скользящим коэффициентом хеджирования и учётом ставки ЦБ на короткую ногу.',
+      status: 'Promising',
+      isClosed: false,
+      closedReason: null,
+      defaultParams: {
+        lookbackDays: 45,
+        zScoreThreshold: 1.9,
+        holdingDays: 7,
+        minTurnoverRub: 150000000,
+        pairUniverse: 'all',
+        allowShort: true,
+        skipDividendCutoffDays: 2,
+        useRegimeFilter: false,
+        maxRviThreshold: 40,
+        stopLossMode: 'atr',
+        stopLossValue: 2.5,
+        takeProfitMode: 'atr',
+        takeProfitValue: 3.5,
+      },
+      allowedDirections: ['Pair / Spread'],
+    },
   ];
 
   for (const st of strategiesSeed) {
@@ -928,12 +1185,13 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   await seedStaticMetadata();
 
   if (options?.purgeExisting) {
-    // Purge all legacy bars/events/PIT/experiments so 100% of stored rows come strictly from real market APIs
+    // Purge all legacy bars/events/PIT/experiments and stale instruments outside UNIVERSE_SPECS
     await db.delete(marketBars);
     await db.delete(corporateEvents);
     await db.delete(pitFinancials);
     await db.delete(rawMarketData);
     await db.delete(researchExperiments);
+    await db.delete(instruments).where(notInArray(instruments.secid, UNIVERSE_SPECS.map((u) => u.secid)));
   }
 
   let fetched = 0;
@@ -979,13 +1237,10 @@ export async function syncFullHistoricalDataFromMoex(options?: {
         );
         if (!v.isValid) continue;
 
-        // Apply exact GMKN 100:1 split adjustment to adjClose prior to 2024-04-04
-        const adjClose =
-          spec.secid === 'GMKN' && tradeDate < '2024-04-04'
-            ? Number((close * 0.01).toFixed(4))
-            : close;
+        // Apply exact historical split adjustments (GMKN, TRNFP, VTBR, BELU, PLZL, T) to adjClose
+        const adjClose = applyEquitySplitAdjustment(spec.secid, tradeDate, close);
 
-        closeMap.set(tradeDate, spec.secid === 'GMKN' ? adjClose : close);
+        closeMap.set(tradeDate, adjClose);
         allBarRows.push({
           secid: spec.secid,
           tradeDate,
@@ -1010,19 +1265,23 @@ export async function syncFullHistoricalDataFromMoex(options?: {
     }
   });
 
-  // 2. CBR USD/RUB official daily history
+  // 2. CBR USD/RUB & CBR Official Key Rate daily history
   try {
     const todayIso = new Date().toISOString().slice(0, 10);
-    const usdBars = await fetchCbrUsdRub(HISTORY_START_DATE, todayIso);
-    fetched += usdBars.length;
-    allBarRows.push(...usdBars);
+    const [usdBars, keyRateBars] = await Promise.all([
+      fetchCbrUsdRub(HISTORY_START_DATE, todayIso),
+      fetchCbrKeyRate(HISTORY_START_DATE, todayIso),
+    ]);
+    fetched += usdBars.length + keyRateBars.length;
+    allBarRows.push(...usdBars, ...keyRateBars);
   } catch (err) {
     errors++;
-    errorDetails.push(`USDRUB: ${err instanceof Error ? err.message : 'CBR fetch failed'}`);
+    errorDetails.push(`CBR: ${err instanceof Error ? err.message : 'CBR fetch failed'}`);
   }
 
-  // 3. Global Commodities (Brent, Gold, Palladium)
-  for (const comm of UNIVERSE_SPECS.filter((s) => s.yahooSymbol)) {
+  // 3. Global Commodities (Brent, Gold, Silver, Copper, Palladium, Aluminum, NatGas)
+  const commSpecs = UNIVERSE_SPECS.filter((s) => s.yahooSymbol);
+  await runPool(commSpecs, 4, async (comm) => {
     try {
       const bars = await fetchYahooCommodity(comm.secid, comm.yahooSymbol!, HISTORY_START_DATE);
       fetched += bars.length;
@@ -1031,10 +1290,11 @@ export async function syncFullHistoricalDataFromMoex(options?: {
       errors++;
       errorDetails.push(`${comm.secid}: ${err instanceof Error ? err.message : 'Commodity fetch failed'}`);
     }
-  }
+  });
 
-  // 4. Single-Stock Futures (stitched real MOEX RFUD contracts)
-  for (const fut of UNIVERSE_SPECS.filter((s) => s.assetType === 'future' && s.futPrefix)) {
+  // 4. Single-Stock Futures (stitched real MOEX RFUD contracts, pooled across 4 concurrent underlyings)
+  const futSpecs = UNIVERSE_SPECS.filter((s) => s.assetType === 'future' && s.futPrefix);
+  await runPool(futSpecs, 4, async (fut) => {
     try {
       const spotMap = spotCloseByDate.get(fut.underlyingSecid ?? 'SBER') ?? new Map<string, number>();
       const futBars = await fetchQuarterlyFuturesSeries(fut, spotMap);
@@ -1044,7 +1304,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
       errors++;
       errorDetails.push(`${fut.secid}: ${err instanceof Error ? err.message : 'RFUD fetch failed'}`);
     }
-  }
+  });
 
   // 5. Hourly 1h Intraday Candles (last 40 days for active liquid stocks)
   const activeStockSecids = UNIVERSE_SPECS.filter(
@@ -1106,6 +1366,8 @@ export async function syncFullHistoricalDataFromMoex(options?: {
     errorDetails,
   });
 
+  invalidateMarketCache();
+
   return {
     fetched,
     inserted,
@@ -1117,6 +1379,24 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   };
 }
 
+export async function syncCbrKeyRateOnly(): Promise<{ fetched: number; inserted: number }> {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const bars = await fetchCbrKeyRate(HISTORY_START_DATE, todayIso);
+  let inserted = 0;
+  for (let i = 0; i < bars.length; i += 500) {
+    const res = await db
+      .insert(marketBars)
+      .values(bars.slice(i, i + 500))
+      .onConflictDoNothing()
+      .returning({ id: marketBars.id });
+    inserted += res.length;
+  }
+  if (inserted > 0) {
+    invalidateMarketCache();
+  }
+  return { fetched: bars.length, inserted };
+}
+
 let seedPromise: Promise<void> | null = null;
 
 export async function ensureMarketRepositorySeeded(): Promise<void> {
@@ -1124,8 +1404,25 @@ export async function ensureMarketRepositorySeeded(): Promise<void> {
   seedPromise = (async () => {
     const [{ value: existingBars }] = await db.select({ value: count() }).from(marketBars);
     const [{ value: existingStrategies }] = await db.select({ value: count() }).from(strategies);
+    const [{ value: keyRateBars }] = await db
+      .select({ value: count() })
+      .from(marketBars)
+      .where(eq(marketBars.secid, 'KEYRATE'));
 
-    if (existingBars > 1000 && existingStrategies >= 6) {
+    if (existingBars > 1000 && existingStrategies >= 7 && keyRateBars > 100) {
+      return;
+    }
+
+    if (existingBars > 1000) {
+      await seedStaticMetadata();
+      if (keyRateBars < 100) {
+        try {
+          await syncCbrKeyRateOnly();
+        } catch (err) {
+          console.error('Non-fatal CBR KEYRATE backfill error:', err);
+        }
+      }
+      invalidateMarketCache();
       return;
     }
 
@@ -1248,8 +1545,11 @@ export async function syncLatestFromMoexIss(): Promise<{
     }
 
     const todayIso = new Date().toISOString().slice(0, 10);
-    const usd = await fetchCbrUsdRub(fromDate, todayIso);
-    for (const u of usd) {
+    const [usd, keyRates] = await Promise.all([
+      fetchCbrUsdRub(fromDate, todayIso),
+      fetchCbrKeyRate(fromDate, todayIso),
+    ]);
+    for (const u of [...usd, ...keyRates]) {
       const res = await db.insert(marketBars).values(u).onConflictDoNothing().returning({ id: marketBars.id });
       if (res.length > 0) inserted++;
     }
@@ -1271,8 +1571,10 @@ export async function syncLatestFromMoexIss(): Promise<{
     ), i.avg_daily_turnover_rub)
   `);
 
+  invalidateMarketCache();
+
   const summary = sourceReached
-    ? `MOEX ISS синхронизирован (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, предупреждений ${warnings}.`
+    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, предупреждений ${warnings}.`
     : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи.`;
 
   await db.insert(ingestionLogs).values({

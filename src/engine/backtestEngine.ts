@@ -6,14 +6,24 @@ import {
   BestTradeRemovalStat,
   ConfirmationChecklist,
   CostStressPoint,
+  ExitReason,
+  GridSearchAxisKey,
+  GridSearchCell,
+  GridSearchOutput,
+  GridSearchRequest,
+  StrategyParamSchema,
   StrategyStatus,
   TickerStat,
   TradeRecord,
   YearlyStat,
 } from '../types/quant.ts';
-import { MarketDataset } from './marketCache.ts';
+import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
 import { evaluateSignalsWithStats } from './signalEngine.ts';
 import { BROKER_TARIFFS, calcBrokerRoundTripCommissionBps } from './brokerTariffs.ts';
+
+interface InternalTrade extends TradeRecord {
+  slotWeight: number;
+}
 
 export function computeSlippageBpsPerSide(
   model: 'fixed' | 'liquidity' | 'stress',
@@ -22,10 +32,24 @@ export function computeSlippageBpsPerSide(
 ): number {
   if (model === 'fixed') return baseBps;
   if (model === 'stress') return baseBps * 2.0;
-  // liquidity-adjusted: reference 3.0 млрд ₽ ADV
   const ratio = avgTurnoverRub > 0 ? 3e9 / avgTurnoverRub : 2.5;
   const mult = Math.max(0.75, Math.min(3.0, Math.sqrt(ratio)));
   return Number((baseBps * mult).toFixed(2));
+}
+
+export function resolveEffectiveFundingRatePct(
+  dataset: MarketDataset,
+  dateStr: string,
+  fundingMode: BacktestRequest['fundingMode'],
+  fixedRateAnnualPct: number,
+  brokerBorrowSpreadPct: number
+): number {
+  if (fundingMode === 'fixed') {
+    return Math.max(0, fixedRateAnnualPct);
+  }
+  const keyRate = getKeyRateForDate(dataset, dateStr);
+  if (keyRate === null) return Math.max(0, fixedRateAnnualPct);
+  return Math.max(0, Number((keyRate + brokerBorrowSpreadPct).toFixed(2)));
 }
 
 function normalCdf(x: number): number {
@@ -66,11 +90,14 @@ function normalInv(p: number): number {
 }
 
 function computeStatisticalTests(
-  testTrades: TradeRecord[],
+  testTrades: InternalTrade[],
   paramsHash: string,
   regimeFilteredCount: number,
   dividendFilteredCount: number,
-  allTrades: TradeRecord[]
+  atrFilteredCount: number,
+  allTrades: InternalTrade[],
+  fundingMode: BacktestRequest['fundingMode'],
+  latestKeyRatePct: number | null
 ) {
   const returns = testTrades.map((t) => t.netReturnPct);
   const n = returns.length;
@@ -80,6 +107,23 @@ function computeStatisticalTests(
       ? Number((allTrades.reduce((s, t) => s + t.fundingCostBps, 0) / allTrades.length).toFixed(2))
       : 0;
 
+  const borrowedTrades = allTrades.filter((t) => (t.appliedFundingRatePct ?? 0) > 0 && t.fundingCostBps > 0);
+  const avgAppliedFundingRatePct =
+    borrowedTrades.length > 0
+      ? Number(
+          (
+            borrowedTrades.reduce((s, t) => s + (t.appliedFundingRatePct ?? 0), 0) / borrowedTrades.length
+          ).toFixed(2)
+        )
+      : latestKeyRatePct ?? 0;
+
+  const stopLossExits = allTrades.filter(
+    (t) => t.exitReason === 'STOP_LOSS' || t.exitReason === 'GAP_STOP'
+  ).length;
+  const takeProfitExits = allTrades.filter(
+    (t) => t.exitReason === 'TAKE_PROFIT' || t.exitReason === 'GAP_TAKE'
+  ).length;
+
   if (n < 5) {
     return {
       deflatedSharpeRatio: 0,
@@ -87,7 +131,13 @@ function computeStatisticalTests(
       multipleTestingTrials,
       regimeFilteredCount,
       dividendFilteredCount,
+      atrFilteredCount,
+      stopLossExits,
+      takeProfitExits,
       avgFundingCostBps,
+      avgAppliedFundingRatePct,
+      fundingMode: fundingMode ?? 'cbr_dynamic',
+      latestKeyRatePct,
     };
   }
 
@@ -118,7 +168,6 @@ function computeStatisticalTests(
   );
   const dsrRaw = normalCdf((srTrade - srZero) / Math.sqrt(srVarianceFactor));
 
-  // Deterministic sign-flip permutation test for H0: mean trade return <= 0
   let state = (parseInt(paramsHash.slice(0, 8), 16) || 1337) >>> 0;
   const nextRand = () => {
     state = (state + 0x6d2b79f5) | 0;
@@ -144,11 +193,17 @@ function computeStatisticalTests(
     multipleTestingTrials,
     regimeFilteredCount,
     dividendFilteredCount,
+    atrFilteredCount,
+    stopLossExits,
+    takeProfitExits,
     avgFundingCostBps,
+    avgAppliedFundingRatePct,
+    fundingMode: fundingMode ?? 'cbr_dynamic',
+    latestKeyRatePct,
   };
 }
 
-function calcMetrics(trades: TradeRecord[], totalSessionCount: number): BacktestMetrics {
+function calcMetrics(trades: InternalTrade[], totalSessionCount: number): BacktestMetrics {
   if (trades.length === 0) {
     return {
       totalReturnPct: 0,
@@ -166,8 +221,6 @@ function calcMetrics(trades: TradeRecord[], totalSessionCount: number): Backtest
     };
   }
 
-  // Compounded assuming 15% capital allocation per independent trade slot (realistic non-levered compounding)
-  const slotWeight = 0.15;
   let grossEq = 1.0;
   let netEq = 1.0;
   let peak = 1.0;
@@ -179,10 +232,13 @@ function calcMetrics(trades: TradeRecord[], totalSessionCount: number): Backtest
   let sumWins = 0;
   let sumLosses = 0;
   let totalHoldDays = 0;
+  let sumWeights = 0;
+  let weightedHold = 0;
 
   for (const t of trades) {
-    grossEq *= 1 + (t.grossReturnPct / 100) * slotWeight;
-    netEq *= 1 + (t.netReturnPct / 100) * slotWeight;
+    const w = t.slotWeight ?? 0.15;
+    grossEq *= 1 + (t.grossReturnPct / 100) * w;
+    netEq *= 1 + (t.netReturnPct / 100) * w;
     if (netEq > peak) peak = netEq;
     const dd = (netEq / peak - 1) * 100;
     if (dd < maxDd) maxDd = dd;
@@ -194,6 +250,8 @@ function calcMetrics(trades: TradeRecord[], totalSessionCount: number): Backtest
       sumLosses += Math.abs(t.netReturnPct);
     }
     totalHoldDays += t.holdingDays;
+    sumWeights += w;
+    weightedHold += t.holdingDays * w;
   }
 
   const sorted = [...netRets].sort((a, b) => a - b);
@@ -221,8 +279,8 @@ function calcMetrics(trades: TradeRecord[], totalSessionCount: number): Backtest
 
   const grossTotal = (grossEq - 1) * 100;
   const netTotal = (netEq - 1) * 100;
-  const turnoverPct = trades.length * 2 * slotWeight * 100;
-  const exposurePct = Math.min(100, (totalHoldDays * slotWeight / Math.max(1, totalSessionCount)) * 100);
+  const turnoverPct = sumWeights * 2 * 100;
+  const exposurePct = Math.min(100, (weightedHold / Math.max(1, totalSessionCount)) * 100);
 
   return {
     totalReturnPct: Number(grossTotal.toFixed(2)),
@@ -251,7 +309,9 @@ export function hashBacktestParams(req: BacktestRequest): string {
     commissionSellBps: req.commissionSellBps,
     exchangeFeeBps: req.exchangeFeeBps,
     futuresContractFeeRub: req.futuresContractFeeRub,
+    fundingMode: req.fundingMode ?? 'cbr_dynamic',
     fundingRateAnnualPct: req.fundingRateAnnualPct ?? 18.0,
+    brokerBorrowSpreadPct: req.brokerBorrowSpreadPct ?? 2.5,
     slippageModel: req.slippageModel,
     slippageBps: req.slippageBps,
     runWalkForward: req.runWalkForward !== false,
@@ -259,67 +319,223 @@ export function hashBacktestParams(req: BacktestRequest): string {
   return crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 14);
 }
 
-export function runBacktestOnDataset(
-  dataset: MarketDataset,
-  req: BacktestRequest
-): BacktestOutput {
-  const stratMeta = dataset.strategiesList.find((s) => s.code === req.strategyCode);
-  const strategyVersion = stratMeta?.version ?? 'v1.0';
-  const holdingDays = Math.max(1, req.params.holdingDays);
-  const fundingRateAnnualPct = Math.max(0, req.fundingRateAnnualPct ?? 18.0);
-  const paramsHash = hashBacktestParams(req);
+function resolveThresholdPct(
+  mode: StrategyParamSchema['stopLossMode'],
+  value: number | undefined,
+  atrPct: number | null
+): number | null {
+  if (!mode || mode === 'none' || !value || value <= 0) return null;
+  if (mode === 'pct') return value;
+  const baseAtr = atrPct && atrPct > 0 ? atrPct : 2.0;
+  return Number((baseAtr * value).toFixed(3));
+}
 
-  const relevantDates = dataset.allDates.filter((d) => d >= req.dateFrom && d <= req.dateTo);
-  const trades: TradeRecord[] = [];
-  // Track open position end index per secid to prevent overlapping trades on the same instrument
+function executeTradeCore(
+  dataset: MarketDataset,
+  req: BacktestRequest,
+  relevantDates: string[]
+): {
+  trades: InternalTrade[];
+  regimeFilteredCount: number;
+  dividendFilteredCount: number;
+  atrFilteredCount: number;
+} {
+  const holdingDays = Math.max(1, req.params.holdingDays);
+  const fixedRateAnnualPct = Math.max(0, req.fundingRateAnnualPct ?? 18.0);
+  const fundingMode = req.fundingMode ?? 'cbr_dynamic';
+  const brokerBorrowSpreadPct = Math.max(0, req.brokerBorrowSpreadPct ?? 2.5);
+
+  const trades: InternalTrade[] = [];
   const activeUntilIndex = new Map<string, number>();
 
   let regimeFilteredCount = 0;
   let dividendFilteredCount = 0;
+  let atrFilteredCount = 0;
 
   for (let i = 0; i < relevantDates.length - holdingDays - 1; i++) {
     const signalDate = relevantDates[i];
     const entryDate = relevantDates[i + 1];
-    const exitDate = relevantDates[i + holdingDays];
+    const maxExitIdx = i + holdingDays;
+    const maxExitDate = relevantDates[maxExitIdx];
 
-    // Purge/Embargo rule (Section 7.2): never allow a TRAIN trade to exit inside TEST window
-    if (signalDate <= req.trainEndDate && exitDate > req.trainEndDate) {
+    // Purge/Embargo rule: never allow a TRAIN trade to exit inside TEST window
+    if (signalDate <= req.trainEndDate && maxExitDate > req.trainEndDate) {
       continue;
     }
 
     const evalRes = evaluateSignalsWithStats(dataset, req.strategyCode, req.params, signalDate);
     regimeFilteredCount += evalRes.regimeFilteredCount;
     dividendFilteredCount += evalRes.dividendFilteredCount;
+    atrFilteredCount += evalRes.atrFilteredCount;
 
     for (const sig of evalRes.signals) {
-      const busyUntil = activeUntilIndex.get(sig.secid) ?? -1;
+      const lockKey =
+        req.strategyCode === 'H7' && sig.pairSecid ? `${sig.secid}|${sig.pairSecid}` : sig.secid;
+      const busyUntil = activeUntilIndex.get(lockKey) ?? -1;
       if (i <= busyUntil) continue;
 
       const spotMap = dataset.barBySecidDate.get(sig.secid);
       const entryBar = spotMap?.get(entryDate);
-      const exitBar = spotMap?.get(exitDate);
-      if (!entryBar || !exitBar || entryBar.open <= 0 || exitBar.close <= 0) continue;
+      if (!entryBar || entryBar.open <= 0) continue;
 
+      const entryAdjFactor = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
+      const entryPrice = entryBar.open * entryAdjFactor;
+      if (entryPrice <= 0) continue;
+
+      const stopPct = resolveThresholdPct(req.params.stopLossMode, req.params.stopLossValue, sig.atrPct);
+      const takePct = resolveThresholdPct(req.params.takeProfitMode, req.params.takeProfitValue, sig.atrPct);
+
+      let actualExitIdx = maxExitIdx;
+      let exitDate = maxExitDate;
+      let exitReason: ExitReason = 'HOLDING_EXPIRY';
       let grossReturnPct = 0;
-      const entryPrice = entryBar.open;
-      const exitPrice = exitBar.close;
+      let exitPrice = entryPrice;
+      let pairEntryPrice: number | null = null;
+      let pairExitPrice: number | null = null;
+      const hedgeRatio = sig.hedgeRatio ?? null;
 
       if (sig.direction === 'Pair / Spread' && sig.pairSecid) {
-        const futMap = dataset.barBySecidDate.get(sig.pairSecid);
-        const futMeta = dataset.instrumentsBySecid.get(sig.pairSecid);
-        const futEntry = futMap?.get(entryDate);
-        const futExit = futMap?.get(exitDate);
-        if (!futEntry || !futExit || !futMeta || futEntry.open <= 0) continue;
+        const pairMap = dataset.barBySecidDate.get(sig.pairSecid);
+        const pairMeta = dataset.instrumentsBySecid.get(sig.pairSecid);
+        const pairEntryBar = pairMap?.get(entryDate);
+        if (!pairEntryBar || !pairMeta || pairEntryBar.open <= 0) continue;
 
-        const basisEntryPct = ((futEntry.open / futMeta.lotSize) / entryBar.open - 1) * 100;
-        const basisExitPct = ((futExit.close / futMeta.lotSize) / exitBar.close - 1) * 100;
-        // If zScore > 0 (wide basis), Long Spot + Short Fut profits when basis shrinks
-        const sign = sig.deviationValue > 0 ? 1 : -1;
-        grossReturnPct = sign * (basisEntryPct - basisExitPct);
-      } else if (sig.direction === 'Long') {
-        grossReturnPct = (exitBar.close / entryBar.open - 1) * 100;
-      } else if (sig.direction === 'Short') {
-        grossReturnPct = (entryBar.open / exitBar.close - 1) * 100;
+        const pairInAdj = pairEntryBar.close > 0 ? pairEntryBar.adjClose / pairEntryBar.close : 1;
+        pairEntryPrice = pairEntryBar.open * pairInAdj;
+        if (pairEntryPrice <= 0) continue;
+
+        const isH7 = req.strategyCode === 'H7';
+        const h = hedgeRatio ?? 1;
+        const wA = 1 / (1 + h);
+        const wB = h / (1 + h);
+        const sign = isH7 ? (sig.deviationValue > 0 ? -1 : 1) : sig.deviationValue > 0 ? 1 : -1;
+        const basisEntryPct = isH7
+          ? 0
+          : ((pairEntryPrice / pairMeta.lotSize) / entryPrice - 1) * 100;
+
+        let resolved = false;
+        for (let dIdx = i + 1; dIdx <= maxExitIdx; dIdx++) {
+          const curDate = relevantDates[dIdx];
+          const sBar = spotMap?.get(curDate);
+          const pBar = pairMap?.get(curDate);
+          if (!sBar || !pBar || sBar.close <= 0 || pBar.close <= 0) continue;
+
+          const sPrice = sBar.adjClose;
+          const pPrice = pBar.adjClose;
+
+          const stepGross = isH7
+            ? sign * (wA * (sPrice / entryPrice - 1) - wB * (pPrice / pairEntryPrice - 1)) * 100
+            : sign * (basisEntryPct - ((pPrice / pairMeta.lotSize) / sPrice - 1) * 100);
+
+          if (stopPct !== null && stepGross <= -stopPct) {
+            actualExitIdx = dIdx;
+            exitDate = curDate;
+            exitPrice = sPrice;
+            pairExitPrice = pPrice;
+            grossReturnPct = stepGross;
+            exitReason = 'STOP_LOSS';
+            resolved = true;
+            break;
+          }
+          if (takePct !== null && stepGross >= takePct) {
+            actualExitIdx = dIdx;
+            exitDate = curDate;
+            exitPrice = sPrice;
+            pairExitPrice = pPrice;
+            grossReturnPct = stepGross;
+            exitReason = 'TAKE_PROFIT';
+            resolved = true;
+            break;
+          }
+          if (dIdx === maxExitIdx) {
+            actualExitIdx = dIdx;
+            exitDate = curDate;
+            exitPrice = sPrice;
+            pairExitPrice = pPrice;
+            grossReturnPct = stepGross;
+            exitReason = 'HOLDING_EXPIRY';
+            resolved = true;
+          }
+        }
+        if (!resolved) continue;
+      } else if (sig.direction === 'Long' || sig.direction === 'Short') {
+        const isLong = sig.direction === 'Long';
+        const stopPrice =
+          stopPct !== null
+            ? isLong
+              ? entryPrice * (1 - stopPct / 100)
+              : entryPrice * (1 + stopPct / 100)
+            : null;
+        const takePrice =
+          takePct !== null
+            ? isLong
+              ? entryPrice * (1 + takePct / 100)
+              : entryPrice * (1 - takePct / 100)
+            : null;
+
+        let resolved = false;
+        for (let dIdx = i + 1; dIdx <= maxExitIdx; dIdx++) {
+          const curDate = relevantDates[dIdx];
+          const curBar = spotMap?.get(curDate);
+          if (!curBar || curBar.close <= 0 || curBar.open <= 0) continue;
+
+          const adjF = curBar.adjClose / curBar.close;
+          const barOpen = curBar.open * adjF;
+          const barHigh = curBar.high * adjF;
+          const barLow = curBar.low * adjF;
+          const barClose = curBar.adjClose;
+
+          // Gap protection on days after entry
+          if (dIdx > i + 1) {
+            if (stopPrice !== null && (isLong ? barOpen <= stopPrice : barOpen >= stopPrice)) {
+              actualExitIdx = dIdx;
+              exitDate = curDate;
+              exitPrice = barOpen;
+              exitReason = 'GAP_STOP';
+              resolved = true;
+              break;
+            }
+            if (takePrice !== null && (isLong ? barOpen >= takePrice : barOpen <= takePrice)) {
+              actualExitIdx = dIdx;
+              exitDate = curDate;
+              exitPrice = barOpen;
+              exitReason = 'GAP_TAKE';
+              resolved = true;
+              break;
+            }
+          }
+
+          // Conservative intraday OHLC check: Stop-Loss checked BEFORE Take-Profit
+          if (stopPrice !== null && (isLong ? barLow <= stopPrice : barHigh >= stopPrice)) {
+            actualExitIdx = dIdx;
+            exitDate = curDate;
+            exitPrice = stopPrice;
+            exitReason = 'STOP_LOSS';
+            resolved = true;
+            break;
+          }
+          if (takePrice !== null && (isLong ? barHigh >= takePrice : barLow <= takePrice)) {
+            actualExitIdx = dIdx;
+            exitDate = curDate;
+            exitPrice = takePrice;
+            exitReason = 'TAKE_PROFIT';
+            resolved = true;
+            break;
+          }
+
+          if (dIdx === maxExitIdx) {
+            actualExitIdx = dIdx;
+            exitDate = curDate;
+            exitPrice = barClose;
+            exitReason = 'HOLDING_EXPIRY';
+            resolved = true;
+          }
+        }
+        if (!resolved || exitPrice <= 0) continue;
+
+        grossReturnPct = isLong
+          ? (exitPrice / entryPrice - 1) * 100
+          : (entryPrice / exitPrice - 1) * 100;
       } else {
         continue;
       }
@@ -342,22 +558,41 @@ export function runBacktestOnDataset(
         ).toFixed(2)
       );
       const futuresFeeBps =
-        sig.direction === 'Pair / Spread'
+        sig.direction === 'Pair / Spread' && req.strategyCode === 'H1'
           ? Number(((req.futuresContractFeeRub / 25000) * 10000).toFixed(2))
           : 0;
       const otherCostsBps = Number((req.exchangeFeeBps * 2 * legsMultiplier + futuresFeeBps).toFixed(2));
       const commPerRoundTripBps = entryCommissionBps + exitCommissionBps + otherCostsBps;
 
-      // Short borrow / REPO overnight funding cost (only applies when spot leg is shorted)
+      // Short borrow / REPO overnight funding cost (using real historical CBR Key Rate when cbr_dynamic)
       const calendarDays = Math.max(
         1,
         Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${entryDate}T00:00:00Z`)) / 86400_000)
       );
-      const needsStockBorrow =
-        sig.direction === 'Short' || (sig.direction === 'Pair / Spread' && sig.deviationValue < 0);
-      const fundingCostBps = needsStockBorrow
-        ? Number(((fundingRateAnnualPct / 365) * 100 * calendarDays).toFixed(2))
-        : 0;
+      const appliedFundingRatePct = resolveEffectiveFundingRatePct(
+        dataset,
+        entryDate,
+        fundingMode,
+        fixedRateAnnualPct,
+        brokerBorrowSpreadPct
+      );
+
+      let borrowFraction = 0;
+      if (sig.direction === 'Short') {
+        borrowFraction = 1.0;
+      } else if (sig.direction === 'Pair / Spread') {
+        if (req.strategyCode === 'H7') {
+          const h = hedgeRatio ?? 1;
+          borrowFraction = sig.deviationValue > 0 ? 1 / (1 + h) : h / (1 + h);
+        } else if (sig.deviationValue < 0) {
+          borrowFraction = 1.0;
+        }
+      }
+
+      const fundingCostBps =
+        borrowFraction > 0
+          ? Number(((appliedFundingRatePct / 365) * 100 * calendarDays * borrowFraction).toFixed(2))
+          : 0;
 
       const slipPerSide = computeSlippageBpsPerSide(
         req.slippageModel,
@@ -369,6 +604,13 @@ export function runBacktestOnDataset(
       const slipTotalBps = entrySlippageBps + exitSlippageBps;
       const netReturnPct = grossReturnPct - (commPerRoundTripBps + slipTotalBps + fundingCostBps) / 100;
 
+      let slotWeight = 0.15;
+      if (req.params.volatilitySizing && sig.atrPct && sig.atrPct > 0) {
+        slotWeight = Math.max(0.07, Math.min(0.25, 0.15 * (2.2 / Math.max(0.8, sig.atrPct))));
+      }
+
+      const actualHoldingDays = Math.max(1, actualExitIdx - (i + 1) + 1);
+
       trades.push({
         secid: sig.secid,
         pairSecid: sig.pairSecid,
@@ -377,9 +619,15 @@ export function runBacktestOnDataset(
         signalDate,
         entryDate,
         exitDate,
-        holdingDays,
+        holdingDays: actualHoldingDays,
         entryPrice: Number(entryPrice.toFixed(2)),
         exitPrice: Number(exitPrice.toFixed(2)),
+        pairEntryPrice: pairEntryPrice !== null ? Number(pairEntryPrice.toFixed(2)) : null,
+        pairExitPrice: pairExitPrice !== null ? Number(pairExitPrice.toFixed(2)) : null,
+        hedgeRatio,
+        exitReason,
+        atrPctAtEntry: sig.atrPct,
+        appliedFundingRatePct,
         signalStrength: sig.signalStrength,
         deviationValue: sig.deviationValue,
         grossReturnPct: Number(grossReturnPct.toFixed(3)),
@@ -393,11 +641,35 @@ export function runBacktestOnDataset(
         slippageBpsTotal: Number(slipTotalBps.toFixed(2)),
         netReturnPct: Number(netReturnPct.toFixed(3)),
         split: signalDate <= req.trainEndDate ? 'TRAIN' : 'TEST',
+        slotWeight,
       });
 
-      activeUntilIndex.set(sig.secid, i + holdingDays);
+      activeUntilIndex.set(lockKey, actualExitIdx);
     }
   }
+
+  return {
+    trades,
+    regimeFilteredCount,
+    dividendFilteredCount,
+    atrFilteredCount,
+  };
+}
+
+export function runBacktestOnDataset(
+  dataset: MarketDataset,
+  req: BacktestRequest
+): BacktestOutput {
+  const stratMeta = dataset.strategiesList.find((s) => s.code === req.strategyCode);
+  const strategyVersion = stratMeta?.version ?? 'v1.0';
+  const paramsHash = hashBacktestParams(req);
+
+  const relevantDates = dataset.allDates.filter((d) => d >= req.dateFrom && d <= req.dateTo);
+  const { trades, regimeFilteredCount, dividendFilteredCount, atrFilteredCount } = executeTradeCore(
+    dataset,
+    req,
+    relevantDates
+  );
 
   const trainTrades = trades.filter((t) => t.split === 'TRAIN');
   const testTrades = trades.filter((t) => t.split === 'TEST');
@@ -408,7 +680,7 @@ export function runBacktestOnDataset(
   const trainMetrics = calcMetrics(trainTrades, trainSessions);
   const testMetrics = calcMetrics(testTrades, testSessions);
 
-  // Rolling Walk-Forward Validation (12m/250 sessions TRAIN -> 6m/125 sessions TEST)
+  // Rolling Walk-Forward Validation
   const walkForwardFolds: NonNullable<BacktestOutput['walkForwardFolds']> = [];
   if (req.runWalkForward !== false && relevantDates.length >= 310) {
     const trainWindow = 250;
@@ -440,16 +712,24 @@ export function runBacktestOnDataset(
     }
   }
 
+  const latestKeyRate =
+    dataset.keyRateSeries.length > 0
+      ? dataset.keyRateSeries[dataset.keyRateSeries.length - 1].ratePct
+      : null;
+
   const statisticalTests = computeStatisticalTests(
     testTrades,
     paramsHash,
     regimeFilteredCount,
     dividendFilteredCount,
-    trades
+    atrFilteredCount,
+    trades,
+    req.fundingMode ?? 'cbr_dynamic',
+    latestKeyRate
   );
 
   // Yearly breakdown
-  const byYear = new Map<string, TradeRecord[]>();
+  const byYear = new Map<string, InternalTrade[]>();
   for (const t of trades) {
     const y = t.entryDate.slice(0, 4);
     if (!byYear.has(y)) byYear.set(y, []);
@@ -470,10 +750,11 @@ export function runBacktestOnDataset(
     });
 
   // Ticker breakdown
-  const byTicker = new Map<string, TradeRecord[]>();
+  const byTicker = new Map<string, InternalTrade[]>();
   for (const t of trades) {
-    if (!byTicker.has(t.secid)) byTicker.set(t.secid, []);
-    byTicker.get(t.secid)!.push(t);
+    const key = t.strategyCode === 'H7' && t.pairSecid ? `${t.secid}/${t.pairSecid}` : t.secid;
+    if (!byTicker.has(key)) byTicker.set(key, []);
+    byTicker.get(key)!.push(t);
   }
   const tickerBreakdown: TickerStat[] = Array.from(byTicker.entries())
     .map(([secid, list]) => {
@@ -489,7 +770,7 @@ export function runBacktestOnDataset(
     .sort((a, b) => b.netReturnPct - a.netReturnPct);
 
   // Direction breakdown
-  const byDir = new Map<string, TradeRecord[]>();
+  const byDir = new Map<string, InternalTrade[]>();
   for (const t of trades) {
     if (!byDir.has(t.direction)) byDir.set(t.direction, []);
     byDir.get(t.direction)!.push(t);
@@ -504,7 +785,7 @@ export function runBacktestOnDataset(
     };
   });
 
-  // Cost sensitivity stress scenarios (3.45 / 5 / 10 / 15 bps per side)
+  // Cost sensitivity stress scenarios
   const stressScenarios = [
     { bps: 3.45, label: 'Базовая 3.45 б.п.' },
     { bps: 5, label: 'Стресс 5 б.п.' },
@@ -529,7 +810,6 @@ export function runBacktestOnDataset(
     };
   });
 
-  // Russian broker tariffs comparison (БКС, ВТБ, Т-Инвестиции, Финам + Эталон ТЗ)
   const hasPairTrades = trades.some((t) => t.direction === 'Pair / Spread');
   const brokerComparison = BROKER_TARIFFS.map((tariff) => {
     const adjusted = trades.map((t) => {
@@ -572,8 +852,9 @@ export function runBacktestOnDataset(
   ];
   const tradesSortedByExit = [...trades].sort((a, b) => a.exitDate.localeCompare(b.exitDate));
   for (const t of tradesSortedByExit) {
-    eqNet *= 1 + (t.netReturnPct / 100) * 0.15;
-    eqGross *= 1 + (t.grossReturnPct / 100) * 0.15;
+    const w = t.slotWeight ?? 0.15;
+    eqNet *= 1 + (t.netReturnPct / 100) * w;
+    eqGross *= 1 + (t.grossReturnPct / 100) * w;
     equityCurve.push({
       date: t.exitDate,
       netEquity: Number(eqNet.toFixed(2)),
@@ -596,7 +877,7 @@ export function runBacktestOnDataset(
     count: trades.filter((t) => t.netReturnPct >= b.min && t.netReturnPct < b.max).length,
   }));
 
-  // 8 Confirmation Checklist Criteria (Section 7.4)
+  // 8 Confirmation Checklist Criteria
   const totalNet = trainMetrics.netReturnPct + testMetrics.netReturnPct;
   const topTickerShare =
     tickerBreakdown.length > 0 && totalNet > 0
@@ -633,9 +914,14 @@ export function runBacktestOnDataset(
   }
 
   const isNegativeResult =
-    testMetrics.netReturnPct <= 0 || testMetrics.meanTradeReturnPct <= 0 || recommendedStatus === 'Failed' || recommendedStatus === 'Archived';
+    testMetrics.netReturnPct <= 0 ||
+    testMetrics.meanTradeReturnPct <= 0 ||
+    recommendedStatus === 'Failed' ||
+    recommendedStatus === 'Archived';
 
   const experimentCode = `EXP-${req.strategyCode}-${paramsHash.slice(0, 6).toUpperCase()}-${Date.now().toString().slice(-4)}`;
+
+  const cleanedTrades: TradeRecord[] = trades.slice(-40).reverse().map(({ slotWeight: _w, ...rest }) => rest);
 
   return {
     experimentCode,
@@ -663,6 +949,131 @@ export function runBacktestOnDataset(
     isNegativeResult,
     equityCurve,
     returnHistogram,
-    sampleTrades: trades.slice(-40).reverse(),
+    sampleTrades: cleanedTrades,
+  };
+}
+
+const AXIS_LABELS: Record<GridSearchAxisKey, string> = {
+  zScoreThreshold: 'Порог Z-score',
+  lookbackDays: 'Окно расчёта (дней)',
+  holdingDays: 'Удержание (сессий)',
+  stopLossValue: 'Stop-Loss (значение)',
+  takeProfitValue: 'Take-Profit (значение)',
+};
+
+function applyAxisValue(params: StrategyParamSchema, key: GridSearchAxisKey, val: number): StrategyParamSchema {
+  const next = { ...params };
+  if (key === 'zScoreThreshold') next.zScoreThreshold = Number(val.toFixed(2));
+  else if (key === 'lookbackDays') next.lookbackDays = Math.max(15, Math.round(val));
+  else if (key === 'holdingDays') next.holdingDays = Math.max(1, Math.round(val));
+  else if (key === 'stopLossValue') {
+    next.stopLossValue = Number(val.toFixed(2));
+    if (!next.stopLossMode || next.stopLossMode === 'none') next.stopLossMode = 'atr';
+  } else if (key === 'takeProfitValue') {
+    next.takeProfitValue = Number(val.toFixed(2));
+    if (!next.takeProfitMode || next.takeProfitMode === 'none') next.takeProfitMode = 'atr';
+  }
+  return next;
+}
+
+export function runGridSearchOptimization(
+  dataset: MarketDataset,
+  req: GridSearchRequest
+): GridSearchOutput {
+  const startMs = Date.now();
+  const xValues = req.xAxis.values.slice(0, 6);
+  const yValues = req.yAxis.values.slice(0, 6);
+  const relevantDates = dataset.allDates.filter(
+    (d) => d >= req.baseRequest.dateFrom && d <= req.baseRequest.dateTo
+  );
+  const trainSessions = relevantDates.filter((d) => d <= req.baseRequest.trainEndDate).length;
+  const testSessions = relevantDates.filter((d) => d > req.baseRequest.trainEndDate).length;
+
+  const cells: GridSearchCell[] = [];
+
+  for (const yVal of yValues) {
+    for (const xVal of xValues) {
+      let cellParams = applyAxisValue(req.baseRequest.params, req.xAxis.key, xVal);
+      cellParams = applyAxisValue(cellParams, req.yAxis.key, yVal);
+
+      const cellReq: BacktestRequest = {
+        ...req.baseRequest,
+        params: cellParams,
+        runWalkForward: false,
+      };
+
+      const { trades } = executeTradeCore(dataset, cellReq, relevantDates);
+      const trainTrades = trades.filter((t) => t.split === 'TRAIN');
+      const testTrades = trades.filter((t) => t.split === 'TEST');
+
+      const mTrain = calcMetrics(trainTrades, trainSessions);
+      const mTest = calcMetrics(testTrades, testSessions);
+
+      const oosRatio =
+        mTrain.sharpeRatio > 0.05
+          ? Number((mTest.sharpeRatio / mTrain.sharpeRatio).toFixed(2))
+          : mTest.sharpeRatio > 0
+          ? 1.0
+          : 0;
+
+      const isOverfit =
+        (mTrain.sharpeRatio > 0.4 && (mTest.sharpeRatio < mTrain.sharpeRatio * 0.4 || mTest.netReturnPct <= 0)) ||
+        mTest.tradesCount < 8;
+
+      cells.push({
+        xVal,
+        yVal,
+        trainSharpe: mTrain.sharpeRatio,
+        testSharpe: mTest.sharpeRatio,
+        trainNetReturnPct: mTrain.netReturnPct,
+        testNetReturnPct: mTest.netReturnPct,
+        trainTradesCount: trainTrades.length,
+        testTradesCount: testTrades.length,
+        totalTradesCount: trades.length,
+        testWinRatePct: mTest.winRatePct,
+        testMaxDrawdownPct: mTest.maxDrawdownPct,
+        oosRatio,
+        isOverfit,
+        isBest: false,
+        params: cellParams,
+      });
+    }
+  }
+
+  // Pick optimal cell prioritizing robust non-overfit OOS Sharpe with adequate sample size
+  const eligible = cells.filter((c) => !c.isOverfit && c.testTradesCount >= 12 && c.testNetReturnPct > 0);
+  const pool = eligible.length > 0 ? eligible : cells.filter((c) => c.testTradesCount >= 5);
+  let bestCell: GridSearchCell | null = null;
+  const searchPool = pool.length > 0 ? pool : cells;
+  for (const c of searchPool) {
+    if (
+      !bestCell ||
+      c.testSharpe > bestCell.testSharpe ||
+      (c.testSharpe === bestCell.testSharpe && c.testNetReturnPct > bestCell.testNetReturnPct)
+    ) {
+      bestCell = c;
+    }
+  }
+  if (bestCell) {
+    bestCell.isBest = true;
+  }
+
+  return {
+    strategyCode: req.baseRequest.strategyCode,
+    xAxis: {
+      key: req.xAxis.key,
+      label: AXIS_LABELS[req.xAxis.key],
+      values: xValues,
+    },
+    yAxis: {
+      key: req.yAxis.key,
+      label: AXIS_LABELS[req.yAxis.key],
+      values: yValues,
+    },
+    cells,
+    bestCell,
+    elapsedMs: Date.now() - startMs,
+    cacheHit: dataset.cacheHit,
+    cacheVersion: dataset.version,
   };
 }

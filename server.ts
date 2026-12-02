@@ -25,17 +25,31 @@ import {
   syncFullHistoricalDataFromMoex,
   syncLatestFromMoexIss,
 } from './src/engine/dataCollector.ts';
-import { loadMarketDataset } from './src/engine/marketCache.ts';
-import { hashBacktestParams, runBacktestOnDataset } from './src/engine/backtestEngine.ts';
+import {
+  getKeyRateForDate,
+  getMarketCacheStatus,
+  loadMarketDataset,
+} from './src/engine/marketCache.ts';
+import {
+  hashBacktestParams,
+  runBacktestOnDataset,
+  runGridSearchOptimization,
+} from './src/engine/backtestEngine.ts';
 import { runPortfolioSimulation } from './src/engine/portfolioSimulator.ts';
 import {
   buildTelegramDigestText,
   getSignalDetailPayload,
   refreshDailyScreener,
 } from './src/engine/screenerService.ts';
+import {
+  getSchedulerStatus,
+  runSchedulerCycleNow,
+  startDailyScheduler,
+  updateSchedulerConfig,
+} from './src/engine/schedulerService.ts';
 import { getBrokerTariff } from './src/engine/brokerTariffs.ts';
 import { fetchAllowlistedText } from './src/engine/moexClient.ts';
-import { BacktestRequest, PortfolioSimRequest } from './src/types/quant.ts';
+import { BacktestRequest, GridSearchRequest, PortfolioSimRequest } from './src/types/quant.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -295,6 +309,54 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+// 2D Grid-Search Parameter Optimizer (OOS Heatmap)
+app.post('/api/backtest/grid-search', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body as GridSearchRequest;
+    const base = body?.baseRequest;
+    if (
+      !base?.strategyCode ||
+      !base?.params ||
+      !base?.dateFrom ||
+      !base?.dateTo ||
+      !base?.trainEndDate ||
+      !body?.xAxis?.key ||
+      !body?.yAxis?.key
+    ) {
+      return res.status(400).json({ error: 'Укажите параметры стратегии и две оси оптимизации.' });
+    }
+    if (base.trainEndDate <= base.dateFrom || base.trainEndDate >= base.dateTo) {
+      return res.status(400).json({ error: 'Граница TRAIN/TEST должна находиться внутри периода исследования.' });
+    }
+    if (body.xAxis.key === body.yAxis.key) {
+      return res.status(400).json({ error: 'Выберите два разных параметра для осей X и Y.' });
+    }
+
+    const xVals = Array.isArray(body.xAxis.values) ? body.xAxis.values.filter((v) => Number.isFinite(v)) : [];
+    const yVals = Array.isArray(body.yAxis.values) ? body.yAxis.values.filter((v) => Number.isFinite(v)) : [];
+    if (xVals.length < 2 || yVals.length < 2 || xVals.length > 6 || yVals.length > 6) {
+      return res.status(400).json({ error: 'Каждая ось сетки должна содержать от 2 до 6 значений (максимум 36 комбинаций).' });
+    }
+
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const strat = dataset.strategiesList.find((s) => s.code === base.strategyCode);
+    if (!strat) {
+      return res.status(404).json({ error: 'Выбранная стратегия не найдена.' });
+    }
+
+    const result = runGridSearchOptimization(dataset, {
+      baseRequest: base,
+      xAxis: { key: body.xAxis.key, values: xVals },
+      yAxis: { key: body.yAxis.key, values: yVals },
+    });
+    res.json(result);
+  } catch (error) {
+    console.error('Grid search error:', error);
+    res.status(500).json({ error: 'Ошибка выполнения 2D Grid-Search оптимизации.' });
+  }
+});
+
 // Research Registry
 app.get('/api/research/experiments', requireAuth, async (_req: AuthRequest, res) => {
   try {
@@ -423,7 +485,7 @@ app.post('/api/data/sync-moex', requireAuth, async (_req: AuthRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     const syncRes = await syncLatestFromMoexIss();
-    const dataset = await loadMarketDataset();
+    const dataset = await loadMarketDataset(true);
     await refreshDailyScreener(dataset);
     res.json(syncRes);
   } catch (error) {
@@ -435,7 +497,7 @@ app.post('/api/data/sync-moex', requireAuth, async (_req: AuthRequest, res) => {
 app.post('/api/data/sync-moex-full', requireAuth, async (_req: AuthRequest, res) => {
   try {
     const syncRes = await syncFullHistoricalDataFromMoex({ purgeExisting: true });
-    const dataset = await loadMarketDataset();
+    const dataset = await loadMarketDataset(true);
     const screenerRes = await refreshDailyScreener(dataset);
     res.json({ ...syncRes, ...screenerRes });
   } catch (error) {
@@ -452,6 +514,63 @@ app.post('/api/data/audit', requireAuth, async (_req: AuthRequest, res) => {
   } catch (error) {
     console.error('Data audit error:', error);
     res.status(500).json({ error: 'Ошибка выполнения аудита качества данных.' });
+  }
+});
+
+// In-Memory Cache & Daily Scheduler Endpoints
+app.get('/api/data/cache-status', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    res.json(getMarketCacheStatus());
+  } catch (error) {
+    console.error('Cache status error:', error);
+    res.status(500).json({ error: 'Ошибка чтения состояния кэша.' });
+  }
+});
+
+app.post('/api/data/cache-refresh', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    await loadMarketDataset(true);
+    res.json(getMarketCacheStatus());
+  } catch (error) {
+    console.error('Cache refresh error:', error);
+    res.status(500).json({ error: 'Ошибка обновления кэша в памяти.' });
+  }
+});
+
+app.get('/api/scheduler/status', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    const status = await getSchedulerStatus();
+    res.json(status);
+  } catch (error) {
+    console.error('Scheduler status error:', error);
+    res.status(500).json({ error: 'Ошибка загрузки статуса планировщика.' });
+  }
+});
+
+app.post('/api/scheduler/config', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const enabled = Boolean(req.body?.enabled);
+    const runTimeMsk = String(req.body?.runTimeMsk ?? '19:05').trim();
+    if (!/^\d{2}:\d{2}$/.test(runTimeMsk)) {
+      return res.status(400).json({ error: 'Укажите время запуска в формате ЧЧ:ММ (МСК).' });
+    }
+    const status = await updateSchedulerConfig({ enabled, runTimeMsk });
+    res.json(status);
+  } catch (error) {
+    console.error('Scheduler config error:', error);
+    res.status(500).json({ error: 'Ошибка сохранения настроек планировщика.' });
+  }
+});
+
+app.post('/api/scheduler/run-now', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const out = await runSchedulerCycleNow(true);
+    res.json(out);
+  } catch (error) {
+    console.error('Scheduler run-now error:', error);
+    res.status(500).json({ error: 'Ошибка выполнения цикла планировщика.' });
   }
 });
 
@@ -488,7 +607,7 @@ app.post('/api/paper-trades', requireAuth, async (req: AuthRequest, res) => {
 
     if (
       !/^[A-Z0-9_-]{2,20}$/.test(secid) ||
-      !/^H[1-6]$/.test(strategyCode) ||
+      !/^H[1-7]$/.test(strategyCode) ||
       !['Long', 'Short', 'Pair / Spread'].includes(direction) ||
       !/^\d{4}-\d{2}-\d{2}$/.test(signalDate) ||
       !/^\d{4}-\d{2}-\d{2}$/.test(entryDate) ||
@@ -575,13 +694,22 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
     }
 
     const actualExitPrice = Number(req.body?.actualExitPrice);
+    const pairExitPrice = req.body?.pairExitPrice ? Number(req.body.pairExitPrice) : null;
+    const pairEntryPrice = req.body?.pairEntryPrice ? Number(req.body.pairEntryPrice) : null;
     const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
-    const fundingRateAnnualPct = Math.max(0, Number(req.body?.fundingRateAnnualPct ?? 18.0));
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
 
     if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) {
       return res.status(400).json({ error: 'Укажите корректную фактическую цену и дату закрытия.' });
     }
+
+    const dataset = await loadMarketDataset();
+    const cbrRate = getKeyRateForDate(dataset, existing.entryDate);
+    const defaultDynamicRepo = cbrRate !== null ? Number((cbrRate + 2.5).toFixed(2)) : 18.5;
+    const fundingRateAnnualPct =
+      req.body?.fundingRateAnnualPct !== undefined
+        ? Math.max(0, Number(req.body.fundingRateAnnualPct))
+        : defaultDynamicRepo;
 
     const tariff = getBrokerTariff(existing.brokerTariffId);
     const isPair = existing.direction === 'Pair / Spread';
@@ -598,16 +726,25 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
       1,
       Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${existing.entryDate}T00:00:00Z`)) / 86400_000)
     );
+    const borrowFraction = existing.direction === 'Short' ? 1.0 : isPair ? 0.5 : 0;
     const fundingCostRub =
-      existing.direction === 'Short'
-        ? Number((existing.notionalRub * (fundingRateAnnualPct / 100) * (calDays / 365)).toFixed(2))
+      borrowFraction > 0
+        ? Number((existing.notionalRub * (fundingRateAnnualPct / 100) * (calDays / 365) * borrowFraction).toFixed(2))
         : 0;
 
     let grossReturnRatio = 0;
-    if (existing.direction === 'Long' || isPair) {
+    if (existing.direction === 'Long') {
       grossReturnRatio = actualExitPrice / existing.actualEntryPrice - 1;
     } else if (existing.direction === 'Short') {
       grossReturnRatio = existing.actualEntryPrice / actualExitPrice - 1;
+    } else if (isPair) {
+      if (pairEntryPrice && pairEntryPrice > 0 && pairExitPrice && pairExitPrice > 0) {
+        const legARet = actualExitPrice / existing.actualEntryPrice - 1;
+        const legBRet = pairExitPrice / pairEntryPrice - 1;
+        grossReturnRatio = 0.5 * (legARet - legBRet);
+      } else {
+        grossReturnRatio = actualExitPrice / existing.actualEntryPrice - 1;
+      }
     }
 
     const grossPnlRub = existing.notionalRub * grossReturnRatio;
@@ -772,10 +909,17 @@ app.post('/api/alerts/send-test', requireAuth, async (_req: AuthRequest, res) =>
       .where(eq(screenerSignals.isActive, true))
       .orderBy(desc(screenerSignals.signalStrength));
 
+    const dataset = await loadMarketDataset();
+    const latestKeyRatePct =
+      dataset.keyRateSeries.length > 0
+        ? dataset.keyRateSeries[dataset.keyRateSeries.length - 1].ratePct
+        : null;
+
     const digestText = buildTelegramDigestText(
       activeSignals,
       cfg?.minSignalStrength ?? 60,
-      cfg?.onlyOosConfirmed ?? false
+      cfg?.onlyOosConfirmed ?? false,
+      latestKeyRatePct
     );
 
     if (!botToken) {
@@ -840,6 +984,11 @@ async function startServer() {
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`MOEX-Alpha-Research server listening on port ${port}`);
+    startDailyScheduler();
+    // Warm up in-memory dataset cache asynchronously after server starts accepting traffic
+    ensureMarketRepositorySeeded()
+      .then(() => loadMarketDataset())
+      .catch((err) => console.error('Initial background cache warm-up warning:', err));
   });
 }
 

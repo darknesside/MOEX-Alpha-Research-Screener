@@ -7,6 +7,7 @@ import {
   pitFinancials,
   strategies,
 } from '../db/schema.ts';
+import { CacheStatusInfo } from '../types/quant.ts';
 
 export interface BarPoint {
   tradeDate: string;
@@ -54,87 +55,189 @@ export interface PitSnapshot {
   roe: number;
 }
 
+export interface KeyRatePoint {
+  date: string;
+  ratePct: number;
+}
+
 export interface MarketDataset {
+  version: number;
+  loadedAt: string;
+  cacheHit: boolean;
   allDates: string[];
   dateToIndex: Map<string, number>;
   instrumentsBySecid: Map<string, InstrumentMeta>;
   barsBySecid: Map<string, BarPoint[]>;
   barBySecidDate: Map<string, Map<string, BarPoint>>;
+  barIdxMapBySecid: Map<string, Map<string, number>>;
+  keyRateSeries: KeyRatePoint[];
   pitBySecid: Map<string, PitSnapshot[]>;
   eventsBySecid: Map<string, Array<{ eventType: string; exDate: string; valueNumeric: number; description: string }>>;
   strategiesList: Array<typeof strategies.$inferSelect>;
 }
 
-export async function loadMarketDataset(): Promise<MarketDataset> {
-  const [instRows, barRows, pitRows, eventRows, stratRows] = await Promise.all([
-    db.select().from(instruments),
-    db.select().from(marketBars).where(eq(marketBars.timeframe, '1d')).orderBy(asc(marketBars.tradeDate)),
-    db.select().from(pitFinancials).orderBy(asc(pitFinancials.effectiveTradeDate)),
-    db.select().from(corporateEvents).orderBy(asc(corporateEvents.exDate)),
-    db.select().from(strategies),
-  ]);
+let cachedDataset: MarketDataset | null = null;
+let cacheVersion = 0;
+let cacheLoadedAt: string | null = null;
+let cacheLoadDurationMs = 0;
+let cacheDailyBarsCount = 0;
+let inflightLoadPromise: Promise<MarketDataset> | null = null;
 
-  const instrumentsBySecid = new Map<string, InstrumentMeta>();
-  for (const r of instRows) {
-    instrumentsBySecid.set(r.secid, r);
+export function invalidateMarketCache(): void {
+  cachedDataset = null;
+}
+
+export function getKeyRateForDate(dataset: MarketDataset, dateStr: string): number | null {
+  const series = dataset.keyRateSeries;
+  if (!series || series.length === 0) return null;
+  if (dateStr <= series[0].date) return series[0].ratePct;
+  if (dateStr >= series[series.length - 1].date) return series[series.length - 1].ratePct;
+
+  let lo = 0;
+  let hi = series.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const d = series[mid].date;
+    if (d === dateStr) return series[mid].ratePct;
+    if (d < dateStr) lo = mid + 1;
+    else hi = mid - 1;
   }
+  return series[Math.max(0, hi)].ratePct;
+}
 
-  const dateSet = new Set<string>();
-  const barsBySecid = new Map<string, BarPoint[]>();
-  const barBySecidDate = new Map<string, Map<string, BarPoint>>();
-
-  for (const b of barRows) {
-    dateSet.add(b.tradeDate);
-    if (!barsBySecid.has(b.secid)) {
-      barsBySecid.set(b.secid, []);
-      barBySecidDate.set(b.secid, new Map());
-    }
-    const pt: BarPoint = {
-      tradeDate: b.tradeDate,
-      open: b.open,
-      high: b.high,
-      low: b.low,
-      close: b.close,
-      adjClose: b.adjClose,
-      volume: b.volume,
-      turnoverRub: b.turnoverRub,
-      openInterest: b.openInterest,
-      isValid: b.isValid,
-      qualityFlag: b.qualityFlag,
-    };
-    barsBySecid.get(b.secid)!.push(pt);
-    barBySecidDate.get(b.secid)!.set(b.tradeDate, pt);
-  }
-
-  const allDates = Array.from(dateSet).sort();
-  const dateToIndex = new Map<string, number>();
-  allDates.forEach((d, idx) => dateToIndex.set(d, idx));
-
-  const pitBySecid = new Map<string, PitSnapshot[]>();
-  for (const p of pitRows) {
-    if (!pitBySecid.has(p.secid)) pitBySecid.set(p.secid, []);
-    pitBySecid.get(p.secid)!.push(p);
-  }
-
-  const eventsBySecid = new Map<string, Array<{ eventType: string; exDate: string; valueNumeric: number; description: string }>>();
-  for (const ev of eventRows) {
-    if (!eventsBySecid.has(ev.secid)) eventsBySecid.set(ev.secid, []);
-    eventsBySecid.get(ev.secid)!.push({
-      eventType: ev.eventType,
-      exDate: ev.exDate,
-      valueNumeric: ev.valueNumeric,
-      description: ev.description,
-    });
-  }
-
+export function getMarketCacheStatus(): CacheStatusInfo {
+  const keySeries = cachedDataset?.keyRateSeries ?? [];
+  const latestKey = keySeries.length > 0 ? keySeries[keySeries.length - 1] : null;
   return {
-    allDates,
-    dateToIndex,
-    instrumentsBySecid,
-    barsBySecid,
-    barBySecidDate,
-    pitBySecid,
-    eventsBySecid,
-    strategiesList: stratRows,
+    warm: cachedDataset !== null,
+    version: cacheVersion,
+    loadedAt: cacheLoadedAt,
+    loadDurationMs: cacheLoadDurationMs,
+    instrumentsCount: cachedDataset ? cachedDataset.instrumentsBySecid.size : 0,
+    dailyBarsCount: cachedDataset ? cacheDailyBarsCount : 0,
+    keyRatePointsCount: keySeries.length,
+    latestKeyRatePct: latestKey ? latestKey.ratePct : null,
+    latestKeyRateDate: latestKey ? latestKey.date : null,
   };
+}
+
+export async function loadMarketDataset(forceReload = false): Promise<MarketDataset> {
+  if (!forceReload && cachedDataset) {
+    return { ...cachedDataset, cacheHit: true };
+  }
+
+  if (!forceReload && inflightLoadPromise) {
+    return inflightLoadPromise;
+  }
+
+  const startMs = Date.now();
+  const loadPromise = (async (): Promise<MarketDataset> => {
+    const [instRows, barRows, pitRows, eventRows, stratRows] = await Promise.all([
+      db.select().from(instruments),
+      db.select().from(marketBars).where(eq(marketBars.timeframe, '1d')).orderBy(asc(marketBars.tradeDate)),
+      db.select().from(pitFinancials).orderBy(asc(pitFinancials.effectiveTradeDate)),
+      db.select().from(corporateEvents).orderBy(asc(corporateEvents.exDate)),
+      db.select().from(strategies),
+    ]);
+
+    const instrumentsBySecid = new Map<string, InstrumentMeta>();
+    for (const r of instRows) {
+      instrumentsBySecid.set(r.secid, r);
+    }
+
+    const dateSet = new Set<string>();
+    const barsBySecid = new Map<string, BarPoint[]>();
+    const barBySecidDate = new Map<string, Map<string, BarPoint>>();
+    const barIdxMapBySecid = new Map<string, Map<string, number>>();
+    const keyRateSeries: KeyRatePoint[] = [];
+
+    for (const b of barRows) {
+      if (b.secid === 'KEYRATE') {
+        keyRateSeries.push({ date: b.tradeDate, ratePct: b.close });
+      } else {
+        dateSet.add(b.tradeDate);
+      }
+
+      if (!barsBySecid.has(b.secid)) {
+        barsBySecid.set(b.secid, []);
+        barBySecidDate.set(b.secid, new Map());
+        barIdxMapBySecid.set(b.secid, new Map());
+      }
+      const pt: BarPoint = {
+        tradeDate: b.tradeDate,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        adjClose: b.adjClose,
+        volume: b.volume,
+        turnoverRub: b.turnoverRub,
+        openInterest: b.openInterest,
+        isValid: b.isValid,
+        qualityFlag: b.qualityFlag,
+      };
+      const arr = barsBySecid.get(b.secid)!;
+      const idx = arr.length;
+      arr.push(pt);
+      barBySecidDate.get(b.secid)!.set(b.tradeDate, pt);
+      barIdxMapBySecid.get(b.secid)!.set(b.tradeDate, idx);
+    }
+
+    const allDates = Array.from(dateSet).sort();
+    const dateToIndex = new Map<string, number>();
+    allDates.forEach((d, idx) => dateToIndex.set(d, idx));
+
+    const pitBySecid = new Map<string, PitSnapshot[]>();
+    for (const p of pitRows) {
+      if (!pitBySecid.has(p.secid)) pitBySecid.set(p.secid, []);
+      pitBySecid.get(p.secid)!.push(p);
+    }
+
+    const eventsBySecid = new Map<
+      string,
+      Array<{ eventType: string; exDate: string; valueNumeric: number; description: string }>
+    >();
+    for (const ev of eventRows) {
+      if (!eventsBySecid.has(ev.secid)) eventsBySecid.set(ev.secid, []);
+      eventsBySecid.get(ev.secid)!.push({
+        eventType: ev.eventType,
+        exDate: ev.exDate,
+        valueNumeric: ev.valueNumeric,
+        description: ev.description,
+      });
+    }
+
+    cacheVersion += 1;
+    cacheLoadedAt = new Date().toISOString();
+    cacheLoadDurationMs = Date.now() - startMs;
+    cacheDailyBarsCount = barRows.length;
+
+    const dataset: MarketDataset = {
+      version: cacheVersion,
+      loadedAt: cacheLoadedAt,
+      cacheHit: false,
+      allDates,
+      dateToIndex,
+      instrumentsBySecid,
+      barsBySecid,
+      barBySecidDate,
+      barIdxMapBySecid,
+      keyRateSeries,
+      pitBySecid,
+      eventsBySecid,
+      strategiesList: stratRows,
+    };
+
+    cachedDataset = dataset;
+    return dataset;
+  })();
+
+  inflightLoadPromise = loadPromise;
+  try {
+    return await loadPromise;
+  } finally {
+    if (inflightLoadPromise === loadPromise) {
+      inflightLoadPromise = null;
+    }
+  }
 }

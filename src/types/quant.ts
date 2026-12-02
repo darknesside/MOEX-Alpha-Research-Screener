@@ -1,4 +1,4 @@
-export type AssetType = 'stock' | 'pref' | 'future' | 'index' | 'commodity' | 'fx';
+export type AssetType = 'stock' | 'pref' | 'future' | 'index' | 'commodity' | 'fx' | 'rate';
 
 export type StrategyStatus =
   | 'Research'
@@ -13,6 +13,14 @@ export type SignalDirection = 'Long' | 'Short' | 'Pair / Spread' | 'Neutral';
 
 export type SlippageModel = 'fixed' | 'liquidity' | 'stress';
 
+export type FundingMode = 'cbr_dynamic' | 'fixed';
+
+export type StopLossTakeProfitMode = 'none' | 'atr' | 'pct';
+
+export type PairUniverseMode = 'ord_pref' | 'sector_peers' | 'all';
+
+export type ExitReason = 'HOLDING_EXPIRY' | 'STOP_LOSS' | 'TAKE_PROFIT' | 'GAP_STOP' | 'GAP_TAKE';
+
 export interface StrategyParamSchema {
   lookbackDays: number;
   zScoreThreshold: number;
@@ -20,6 +28,7 @@ export interface StrategyParamSchema {
   minTurnoverRub: number;
   benchmarkMode?: 'sector_index' | 'equal_weight_basket' | 'cap_weight_basket';
   factorCode?: string;
+  pairUniverse?: PairUniverseMode;
   bbPeriod?: number;
   bbStdDev?: number;
   turnoverRatioThreshold?: number;
@@ -28,6 +37,12 @@ export interface StrategyParamSchema {
   skipDividendCutoffDays?: number;
   useRegimeFilter?: boolean;
   maxRviThreshold?: number;
+  stopLossMode?: StopLossTakeProfitMode;
+  stopLossValue?: number;
+  takeProfitMode?: StopLossTakeProfitMode;
+  takeProfitValue?: number;
+  maxAtrPct?: number;
+  volatilitySizing?: boolean;
 }
 
 export interface BacktestRequest {
@@ -41,7 +56,9 @@ export interface BacktestRequest {
   commissionSellBps: number;
   exchangeFeeBps: number;
   futuresContractFeeRub: number;
+  fundingMode?: FundingMode;
   fundingRateAnnualPct?: number;
+  brokerBorrowSpreadPct?: number;
   slippageModel: SlippageModel;
   slippageBps: number;
   runWalkForward?: boolean;
@@ -75,6 +92,12 @@ export interface TradeRecord {
   holdingDays: number;
   entryPrice: number;
   exitPrice: number;
+  pairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+  hedgeRatio?: number | null;
+  exitReason?: ExitReason;
+  atrPctAtEntry?: number | null;
+  appliedFundingRatePct?: number;
   signalStrength: number;
   deviationValue: number;
   grossReturnPct: number;
@@ -182,7 +205,13 @@ export interface BacktestOutput {
     multipleTestingTrials: number;
     regimeFilteredCount: number;
     dividendFilteredCount: number;
+    atrFilteredCount?: number;
+    stopLossExits?: number;
+    takeProfitExits?: number;
     avgFundingCostBps: number;
+    avgAppliedFundingRatePct?: number;
+    fundingMode?: FundingMode;
+    latestKeyRatePct?: number | null;
   };
   confirmationChecklist: ConfirmationChecklist;
   recommendedStatus: StrategyStatus;
@@ -212,10 +241,18 @@ export interface PortfolioSimRequest {
   commissionBuyBps?: number;
   commissionSellBps?: number;
   exchangeFeeBps?: number;
+  fundingMode?: FundingMode;
   fundingRateAnnualPct?: number;
+  brokerBorrowSpreadPct?: number;
   skipDividendCutoffDays?: number;
   useRegimeFilter?: boolean;
   maxRviThreshold?: number;
+  stopLossMode?: StopLossTakeProfitMode;
+  stopLossValue?: number;
+  takeProfitMode?: StopLossTakeProfitMode;
+  takeProfitValue?: number;
+  maxAtrPct?: number;
+  volatilitySizing?: boolean;
   slippageBps: number;
   strategyCodes: string[];
   dateFrom: string;
@@ -296,5 +333,76 @@ export interface AlertConfigRow {
   botTokenConfigured: boolean;
   lastSentAt: string | null;
   lastStatus: string;
+}
+
+export type GridSearchAxisKey =
+  | 'zScoreThreshold'
+  | 'lookbackDays'
+  | 'holdingDays'
+  | 'stopLossValue'
+  | 'takeProfitValue';
+
+export interface GridSearchAxisSpec {
+  key: GridSearchAxisKey;
+  values: number[];
+}
+
+export interface GridSearchRequest {
+  baseRequest: BacktestRequest;
+  xAxis: GridSearchAxisSpec;
+  yAxis: GridSearchAxisSpec;
+}
+
+export interface GridSearchCell {
+  xVal: number;
+  yVal: number;
+  trainSharpe: number;
+  testSharpe: number;
+  trainNetReturnPct: number;
+  testNetReturnPct: number;
+  trainTradesCount: number;
+  testTradesCount: number;
+  totalTradesCount: number;
+  testWinRatePct: number;
+  testMaxDrawdownPct: number;
+  oosRatio: number;
+  isOverfit: boolean;
+  isBest: boolean;
+  params: StrategyParamSchema;
+}
+
+export interface GridSearchOutput {
+  strategyCode: string;
+  xAxis: { key: GridSearchAxisKey; label: string; values: number[] };
+  yAxis: { key: GridSearchAxisKey; label: string; values: number[] };
+  cells: GridSearchCell[];
+  bestCell: GridSearchCell | null;
+  elapsedMs: number;
+  cacheHit: boolean;
+  cacheVersion: number;
+}
+
+export interface CacheStatusInfo {
+  warm: boolean;
+  version: number;
+  loadedAt: string | null;
+  loadDurationMs: number;
+  instrumentsCount: number;
+  dailyBarsCount: number;
+  keyRatePointsCount: number;
+  latestKeyRatePct: number | null;
+  latestKeyRateDate: string | null;
+}
+
+export interface SchedulerStatusRow {
+  enabled: boolean;
+  runTimeMsk: string;
+  lastRunDateMsk: string;
+  lastRunAt: string | null;
+  lastStatus: string;
+  lastSummary: string;
+  isRunningNow: boolean;
+  currentMskTime: string;
+  currentMskDate: string;
 }
 

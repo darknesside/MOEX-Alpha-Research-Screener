@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck, Cpu, Clock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
+import { CacheStatusInfo, SchedulerStatusRow } from '../types/quant.ts';
 
 interface DataOverviewResponse {
   sources: Array<{
@@ -94,12 +95,27 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
     findings: Array<{ secid: string; check: string; severity: string; details: string }>;
   } | null>(null);
   const [subTab, setSubTab] = useState<'sources' | 'universe' | 'events' | 'pit' | 'logs'>('sources');
+  const [cacheStatus, setCacheStatus] = useState<CacheStatusInfo | null>(null);
+  const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatusRow | null>(null);
+  const [schedEnabled, setSchedEnabled] = useState(true);
+  const [schedTimeMsk, setSchedTimeMsk] = useState('19:05');
+  const [cacheRefreshing, setCacheRefreshing] = useState(false);
+  const [schedSaving, setSchedSaving] = useState(false);
+  const [schedRunning, setSchedRunning] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const res = await apiFetch<DataOverviewResponse>('/api/data/overview');
+      const [res, cStat, sStat] = await Promise.all([
+        apiFetch<DataOverviewResponse>('/api/data/overview'),
+        apiFetch<CacheStatusInfo>('/api/data/cache-status'),
+        apiFetch<SchedulerStatusRow>('/api/scheduler/status'),
+      ]);
       setData(res);
+      setCacheStatus(cStat);
+      setSchedulerStatus(sStat);
+      setSchedEnabled(sStat.enabled);
+      setSchedTimeMsk(sStat.runTimeMsk);
     } finally {
       setLoading(false);
     }
@@ -108,6 +124,57 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
   useEffect(() => {
     loadData();
   }, []);
+
+  const handleRefreshCache = async () => {
+    setCacheRefreshing(true);
+    setSyncMsg(null);
+    try {
+      const res = await apiFetch<CacheStatusInfo>('/api/data/cache-refresh', { method: 'POST' });
+      setCacheStatus(res);
+      setSyncMsg(
+        `Кэш в памяти пересобран: v${res.version}, ${res.dailyBarsCount.toLocaleString('ru-RU')} баров за ${res.loadDurationMs} мс.`
+      );
+    } catch (err) {
+      setSyncMsg(err instanceof Error ? err.message : 'Ошибка обновления кэша');
+    } finally {
+      setCacheRefreshing(false);
+    }
+  };
+
+  const handleSaveScheduler = async () => {
+    setSchedSaving(true);
+    setSyncMsg(null);
+    try {
+      const updated = await apiFetch<SchedulerStatusRow>('/api/scheduler/config', {
+        method: 'POST',
+        body: JSON.stringify({ enabled: schedEnabled, runTimeMsk: schedTimeMsk }),
+      });
+      setSchedulerStatus(updated);
+      setSyncMsg(`Настройки ежедневного авто-планировщика сохранены (${updated.runTimeMsk} МСК).`);
+    } catch (err) {
+      setSyncMsg(err instanceof Error ? err.message : 'Ошибка сохранения настроек планировщика');
+    } finally {
+      setSchedSaving(false);
+    }
+  };
+
+  const handleRunSchedulerNow = async () => {
+    setSchedRunning(true);
+    setSyncMsg(null);
+    try {
+      const res = await apiFetch<{ summary: string; status: SchedulerStatusRow }>('/api/scheduler/run-now', {
+        method: 'POST',
+      });
+      setSchedulerStatus(res.status);
+      setSyncMsg(res.summary);
+      await loadData();
+      onDataSynced();
+    } catch (err) {
+      setSyncMsg(err instanceof Error ? err.message : 'Ошибка ручного запуска цикла планировщика');
+    } finally {
+      setSchedRunning(false);
+    }
+  };
 
   const handleSync = async () => {
     setSyncing(true);
@@ -209,6 +276,105 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
         </div>
       )}
 
+      {/* In-Memory Cache & Daily Auto-Scheduler Strip */}
+      <div className="bg-white border border-slate-200 rounded-md grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+        <div className="p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Cpu className="w-4 h-4 text-slate-700" />
+              Кэш MarketDataset в памяти (O(1) Grid-Search)
+            </div>
+            <button
+              type="button"
+              onClick={handleRefreshCache}
+              disabled={cacheRefreshing}
+              className="px-3 py-1 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded hover:bg-slate-50 disabled:opacity-50"
+            >
+              {cacheRefreshing ? 'Загрузка...' : 'Обновить кэш'}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs pt-1">
+            <div>
+              <div className="text-slate-500">Статус / Версия</div>
+              <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                {cacheStatus?.warm ? (
+                  <span className="text-emerald-700">RAM Тёплый · v{cacheStatus.version}</span>
+                ) : (
+                  <span className="text-amber-700">Холодный (загрузится при запросе)</span>
+                )}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Баров / Инструментов</div>
+              <div className="font-mono tabular-nums text-slate-900 mt-0.5">
+                {cacheStatus ? `${cacheStatus.dailyBarsCount.toLocaleString('ru-RU')} / ${cacheStatus.instrumentsCount}` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Ключевая ставка ЦБ РФ</div>
+              <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                {cacheStatus?.latestKeyRatePct != null
+                  ? `${cacheStatus.latestKeyRatePct.toFixed(2)}% (${cacheStatus.latestKeyRateDate ?? '—'})`
+                  : 'Не загружена'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Clock className="w-4 h-4 text-slate-700" />
+              Ежедневный авто-планировщик (будни МСК)
+            </div>
+            <span className="font-mono text-xs text-slate-500">
+              МСК: {schedulerStatus?.currentMskDate ?? '—'} {schedulerStatus?.currentMskTime ?? ''}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs pt-1">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-800">
+              <input
+                type="checkbox"
+                checked={schedEnabled}
+                onChange={(e) => setSchedEnabled(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              Вкл. авто-цикл
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-slate-700">
+              <span>Время (МСК):</span>
+              <input
+                type="time"
+                value={schedTimeMsk}
+                onChange={(e) => setSchedTimeMsk(e.target.value)}
+                className="border border-slate-300 rounded px-2 py-1 font-mono bg-white"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={handleSaveScheduler}
+              disabled={schedSaving}
+              className="px-3 py-1 font-medium border border-slate-300 bg-white text-slate-800 rounded hover:bg-slate-50 disabled:opacity-50"
+            >
+              {schedSaving ? 'Сохр...' : 'Сохранить'}
+            </button>
+            <button
+              type="button"
+              onClick={handleRunSchedulerNow}
+              disabled={schedRunning || schedulerStatus?.isRunningNow}
+              className="px-3 py-1 font-medium bg-slate-900 text-white rounded hover:bg-slate-800 disabled:opacity-50"
+            >
+              {schedRunning ? 'Выполняется...' : 'Запустить цикл сейчас'}
+            </button>
+          </div>
+          {schedulerStatus && (
+            <div className="text-[11px] text-slate-500">
+              Последний авто-запуск: <span className="font-mono text-slate-700">{schedulerStatus.lastRunDateMsk || 'ещё не выполнялся'}</span> · {schedulerStatus.lastSummary}
+            </div>
+          )}
+        </div>
+      </div>
+
       {auditReport && (
         <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -283,7 +449,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
                 {data.instruments.filter((i) => !i.isActive).length}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                Включая POLY и YNDX в истории тестов
+                POLY, YNDX, FIVE, TCSG, HHRU в истории
               </div>
             </div>
           </div>
