@@ -1,3 +1,7 @@
+/**
+ * @file Потокобезопасный кэш рыночных данных в оперативной памяти (in-memory) для ускорения
+ * бэктестов, Grid-Search оптимизации и портфельного симулятора, плюс бинарный поиск ставки ЦБ РФ.
+ */
 import { asc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
@@ -9,6 +13,7 @@ import {
 } from '../db/schema.ts';
 import { CacheStatusInfo } from '../types/quant.ts';
 
+/** Нормализованный дневной бар инструмента в кэше. */
 export interface BarPoint {
   tradeDate: string;
   open: number;
@@ -23,6 +28,7 @@ export interface BarPoint {
   qualityFlag: string;
 }
 
+/** Справочные метаданные инструмента в кэше. */
 export interface InstrumentMeta {
   secid: string;
   name: string;
@@ -39,6 +45,7 @@ export interface InstrumentMeta {
   avgDailyTurnoverRub: number;
 }
 
+/** Снимок фундаментальных показателей Point-in-Time без заглядывания в будущее. */
 export interface PitSnapshot {
   secid: string;
   reportPeriod: string;
@@ -55,11 +62,13 @@ export interface PitSnapshot {
   roe: number;
 }
 
+/** Точка исторического ряда ключевой ставки Банка России. */
 export interface KeyRatePoint {
   date: string;
   ratePct: number;
 }
 
+/** Полный снимок рыночного датасета в памяти для вычислений без повторных обращений к БД. */
 export interface MarketDataset {
   version: number;
   loadedAt: string;
@@ -83,10 +92,15 @@ let cacheLoadDurationMs = 0;
 let cacheDailyBarsCount = 0;
 let inflightLoadPromise: Promise<MarketDataset> | null = null;
 
+/** Сбрасывает закэшированный рыночный датасет (вызывается после синхронизации с MOEX/ЦБ). */
 export function invalidateMarketCache(): void {
   cachedDataset = null;
 }
 
+/**
+ * Бинарным поиском находит официальную ключевую ставку ЦБ РФ на дату `dateStr`.
+ * Если дата попадает между заседаниями/точками ряда, возвращает ставку, действовавшую на тот момент.
+ */
 export function getKeyRateForDate(dataset: MarketDataset, dateStr: string): number | null {
   const series = dataset.keyRateSeries;
   if (!series || series.length === 0) return null;
@@ -105,6 +119,7 @@ export function getKeyRateForDate(dataset: MarketDataset, dateStr: string): numb
   return series[Math.max(0, hi)].ratePct;
 }
 
+/** Возвращает диагностику состояния кэша в памяти для UI и API. */
 export function getMarketCacheStatus(): CacheStatusInfo {
   const keySeries = cachedDataset?.keyRateSeries ?? [];
   const latestKey = keySeries.length > 0 ? keySeries[keySeries.length - 1] : null;
@@ -121,6 +136,10 @@ export function getMarketCacheStatus(): CacheStatusInfo {
   };
 }
 
+/**
+ * Загружает рыночный датасет из PostgreSQL или возвращает тёплый кэш из памяти.
+ * Дедуплицирует параллельные запросы на прогрев через `inflightLoadPromise`.
+ */
 export async function loadMarketDataset(forceReload = false): Promise<MarketDataset> {
   if (!forceReload && cachedDataset) {
     return { ...cachedDataset, cacheHit: true };

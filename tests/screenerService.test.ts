@@ -1,0 +1,67 @@
+/**
+ * @file Модульные тесты форматирования ежедневного Telegram-дайджеста скринера (src/engine/screenerService.ts).
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildTelegramDigestText } from '../src/engine/screenerService.ts';
+
+describe('Формирование Telegram-сводки (screenerService)', () => {
+  const sampleSignals = [
+    {
+      secid: 'SBER',
+      pairSecid: null,
+      strategyCode: 'H2',
+      direction: 'Long',
+      signalStrength: 82,
+      closePrice: 285.4,
+      expectedNetReturnPct: 1.45,
+      verificationStatus: 'OOS Confirmed',
+      signalDate: '2026-11-30',
+      plannedEntryDate: '2026-12-01',
+    },
+    {
+      secid: 'LKOH',
+      pairSecid: 'ROSN',
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      signalStrength: 68,
+      closePrice: 7210.0,
+      expectedNetReturnPct: 0.92,
+      verificationStatus: 'Promising',
+      signalDate: '2026-11-30',
+      plannedEntryDate: '2026-12-01',
+    },
+    {
+      secid: 'GAZP',
+      pairSecid: null,
+      strategyCode: 'H3',
+      direction: 'Short',
+      signalStrength: 45,
+      closePrice: 131.2,
+      expectedNetReturnPct: -0.15,
+      verificationStatus: 'Research',
+      signalDate: '2026-11-30',
+      plannedEntryDate: '2026-12-01',
+    },
+  ];
+
+  it('фильтрует сигналы по минимальной силе, режиму OOS Confirmed и добавляет ставку ЦБ РФ', () => {
+    const full = buildTelegramDigestText(sampleSignals, 60, false, 16.5);
+    assert.ok(full.includes('SBER [H2] Long'));
+    assert.ok(full.includes('LKOH/ROSN [H7] Pair / Spread'));
+    assert.equal(full.includes('GAZP'), false);
+    assert.ok(full.includes('Ключевая ставка ЦБ РФ: 16.50%'));
+    assert.ok(full.includes('всего отобрано: 2'));
+
+    const oosOnly = buildTelegramDigestText(sampleSignals, 50, true, 16.5);
+    assert.ok(oosOnly.includes('SBER [H2] Long'));
+    assert.equal(oosOnly.includes('LKOH/ROSN'), false);
+    assert.ok(oosOnly.includes('всего отобрано: 1'));
+  });
+
+  it('возвращает корректное сообщение при отсутствии подходящих сигналов', () => {
+    const empty = buildTelegramDigestText(sampleSignals, 95, true, 18.0);
+    assert.ok(empty.includes('Сигналов с силой ≥ 95 (OOS Confirmed) не найдено.'));
+    assert.ok(empty.includes('18.00%'));
+  });
+});

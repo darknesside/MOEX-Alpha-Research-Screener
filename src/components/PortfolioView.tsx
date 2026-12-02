@@ -1,3 +1,7 @@
+/**
+ * @file Вкладка «Портфельный симулятор»: моделирование реального распределения капитала между
+ * стратегиями с учётом лимитов концентрации, ликвидности ADV, Stop/Take и ставки ЦБ РФ.
+ */
 import React, { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -17,6 +21,7 @@ interface SavedSimRow {
   createdAt: string;
 }
 
+/** Компонент настройки параметров портфеля, запуска симуляции и просмотра истории запусков. */
 export function PortfolioView() {
   const { apiFetch } = useAuth();
   const [name, setName] = useState('Мультистратегический портфель H1+H2+H7+H3');

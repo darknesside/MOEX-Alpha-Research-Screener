@@ -1,3 +1,7 @@
+/**
+ * @file Вкладка «Данные и аудит качества»: мониторинг источников (MOEX ISS, ЦБ РФ, Smart-Lab, Yahoo),
+ * управление in-memory кэшем, расписанием EOD-планировщика 19:05 МСК, синхронизацией и аудитом БД.
+ */
 import React, { useEffect, useState } from 'react';
 import { RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck, Cpu, Clock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -74,6 +78,7 @@ interface DataOverviewResponse {
   };
 }
 
+/** Панель управления качеством исторических данных, кэшем в памяти и авто-планировщиком. */
 export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) {
   const { apiFetch } = useAuth();
   const [data, setData] = useState<DataOverviewResponse | null>(null);

@@ -1,3 +1,7 @@
+/**
+ * @file Симулятор мультилинейного портфеля с календарным учётом доступного кэша, маржинальных
+ * требований, лимитов на эмитента/стратегию/ликвидность ADV и динамической ставки ЦБ РФ.
+ */
 import {
   PortfolioSimOutput,
   PortfolioSimRequest,
@@ -39,6 +43,10 @@ function resolveThresholdPct(
   return Number((baseAtr * value).toFixed(3));
 }
 
+/**
+ * Проводит пошаговую дневную симуляцию капитала по выбранным стратегиям `H1..H7`,
+ * фиксируя отказы по ликвидности, кэшу и риск-лимитам и формируя кривую доходности и атрибуцию.
+ */
 export function runPortfolioSimulation(
   dataset: MarketDataset,
   req: PortfolioSimRequest

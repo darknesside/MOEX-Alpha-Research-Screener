@@ -1,3 +1,8 @@
+/**
+ * @file HTTP-сервер Express + Vite SSR/SPA на порту 3000:
+ * REST API скринера, бэктестов, 2D Grid-Search оптимизатора, портфельного симулятора,
+ * журнала бумажных сделок, аудита данных, кэша в памяти, планировщика EOD и Telegram-уведомлений.
+ */
 import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
@@ -58,13 +63,14 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
 
-// Health check
+// Проверка доступности сервиса (health check)
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'moex-alpha-research' });
 });
 
 let bootstrapLock: Promise<void> | null = null;
 
+/** Идемпотентная первичная инициализация репозитория данных и сигналов скринера. */
 async function bootstrapIfNeeded() {
   if (bootstrapLock) return bootstrapLock;
   bootstrapLock = (async () => {
@@ -964,6 +970,7 @@ app.post('/api/alerts/send-test', requireAuth, async (_req: AuthRequest, res) =>
   }
 });
 
+/** Инициализирует Vite dev middleware или статическую сборку `dist/` и запускает сервер + планировщик EOD. */
 async function startServer() {
   const port = Number(process.env.PORT ?? 3000);
 
@@ -985,7 +992,7 @@ async function startServer() {
   app.listen(port, '0.0.0.0', () => {
     console.log(`MOEX-Alpha-Research server listening on port ${port}`);
     startDailyScheduler();
-    // Warm up in-memory dataset cache asynchronously after server starts accepting traffic
+    // Асинхронный прогрев in-memory кэша датасета после старта HTTP-сервера
     ensureMarketRepositorySeeded()
       .then(() => loadMarketDataset())
       .catch((err) => console.error('Initial background cache warm-up warning:', err));

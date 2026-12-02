@@ -1,3 +1,8 @@
+/**
+ * @file Коллектор и ETL-пайплайн строго реальных рыночных данных:
+ * MOEX ISS (TQBR акции, индексы SNDX/RTSI, склейка квартальных фьючерсов RFUD, CNY/RUB, часовые свечи 1h),
+ * Банк России (USD/RUB, ключевая ставка ЦБ РФ), Yahoo Finance (сырьё) и Smart-Lab (дивиденды + PIT МСФО).
+ */
 import crypto from 'node:crypto';
 import { db } from '../db/index.ts';
 import {
@@ -11,7 +16,7 @@ import {
   researchExperiments,
   strategies,
 } from '../db/schema.ts';
-import { count, eq, notInArray, sql } from 'drizzle-orm';
+import { count, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import {
   DataAuditFinding,
   FullDataAuditReport,
@@ -539,6 +544,140 @@ async function fetchQuarterlyFuturesSeries(
     }));
 }
 
+/** Разбирает строку HTML-таблицы Smart-Lab с учётом атрибута `colspan`, выравнивая индексы колонок. */
+function parseSmartLabRowWithColspan(trHtml: string): string[] {
+  const cells: string[] = [];
+  for (const m of trHtml.matchAll(/<(t[dh])([^>]*)>([\s\S]*?)<\/\1>/gi)) {
+    const attrs = m[2] ?? '';
+    const colspanMatch = attrs.match(/colspan\s*=\s*['"]?(\d+)/i);
+    const span = colspanMatch ? Math.max(1, Number(colspanMatch[1])) : 1;
+    const text = m[3]
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    cells.push(text);
+    for (let k = 1; k < span; k++) cells.push('');
+  }
+  return cells;
+}
+
+function normalizeSmartLabPeriodLabel(raw: string): string | null {
+  const clean = raw.replace(/\?/g, '').trim();
+  if (/^20[2-9]\d$/.test(clean)) return `${clean}Y`;
+  if (/^20[2-9]\dQ[1-4]$/.test(clean)) return clean;
+  if (/^LTM$/i.test(clean)) return 'LTM';
+  return null;
+}
+
+/**
+ * Парсит HTML-таблицу фундаментальных показателей Smart-Lab (`/f/y/` или `/f/q/`),
+ * корректно выравнивая столбцы с `colspan="2"` и извлекая годовые, квартальные и `LTM`-срезы без look-ahead.
+ */
+export function parseSmartLabFinancialTable(
+  secid: string,
+  htmlFin: string,
+  todayIso: string = new Date().toISOString().slice(0, 10)
+): Array<typeof pitFinancials.$inferInsert> {
+  const trs = htmlFin.match(/<tr[\s\S]*?<\/tr>/g) ?? [];
+  const rowCells = trs.map(parseSmartLabRowWithColspan);
+
+  const headerRow = rowCells.find((cells) =>
+    cells.some((c) => normalizeSmartLabPeriodLabel(c) !== null && !/^LTM/i.test(c.replace(/\?/g, '').trim()))
+  );
+  const dateRow = rowCells.find((cells) => cells[0]?.includes('Дата отчета'));
+  if (!headerRow || !dateRow) return [];
+
+  const findMetricRow = (pattern: RegExp) => rowCells.find((c) => pattern.test(c[0] ?? ''));
+  const peRow = findMetricRow(/^P\/E\b/i);
+  const evEbitdaRow = findMetricRow(/^EV\/EBITDA\b/i);
+  const pbRow = findMetricRow(/^P\/BV\b/i);
+  const fcfYieldRow = findMetricRow(/Доходность FCF/i);
+  const debtEbitdaRow = findMetricRow(/Долг\/EBITDA/i);
+  const roeRow = findMetricRow(/^ROE\b/i);
+  const revRow = findMetricRow(/^Выручка/i);
+  const netIncRow = findMetricRow(/^Чистая прибыль/i);
+
+  const findPrevMetricValue = (row: string[] | undefined, col: number): number | null => {
+    if (!row) return null;
+    for (let p = col - 1; p >= 1; p--) {
+      if (!normalizeSmartLabPeriodLabel(headerRow[p] ?? '')) continue;
+      const val = parseRuNum(row[p] ?? '');
+      if (val !== null) return val;
+    }
+    return null;
+  };
+
+  const out: Array<typeof pitFinancials.$inferInsert> = [];
+  for (let col = 1; col < headerRow.length; col++) {
+    const normalized = normalizeSmartLabPeriodLabel(headerRow[col] ?? '');
+    if (!normalized) continue;
+
+    const pubDate = parseRuDate(dateRow[col] ?? '');
+    if (!pubDate || pubDate < '2022-01-01' || pubDate > todayIso) continue;
+
+    const pe = peRow ? parseRuNum(peRow[col] ?? '') : null;
+    if (!pe || pe <= 0) continue;
+
+    const evEbitda = (evEbitdaRow ? parseRuNum(evEbitdaRow[col] ?? '') : null) ?? Number((pe * 0.75).toFixed(2));
+    const pb = (pbRow ? parseRuNum(pbRow[col] ?? '') : null) ?? 1.0;
+    const fcfYield = (fcfYieldRow ? parseRuNum(fcfYieldRow[col] ?? '') : null) ?? 8.0;
+    const debtEbitda = (debtEbitdaRow ? parseRuNum(debtEbitdaRow[col] ?? '') : null) ?? 0.5;
+    const roe = (roeRow ? parseRuNum(roeRow[col] ?? '') : null) ?? 18.0;
+
+    const revCur = revRow ? parseRuNum(revRow[col] ?? '') : null;
+    const revPrev = findPrevMetricValue(revRow, col);
+    const niCur = netIncRow ? parseRuNum(netIncRow[col] ?? '') : null;
+    const niPrev = findPrevMetricValue(netIncRow, col);
+
+    const revGrowth = revCur && revPrev && revPrev > 0 ? Number((((revCur / revPrev) - 1) * 100).toFixed(1)) : 0;
+    const niGrowth = niCur && niPrev && Math.abs(niPrev) > 0 ? Number((((niCur / niPrev) - 1) * 100).toFixed(1)) : 0;
+
+    out.push({
+      secid,
+      reportPeriod: normalized === 'LTM' ? `${pubDate.slice(0, 4)}-LTM` : normalized,
+      standard: 'IFRS',
+      publicationDate: pubDate,
+      effectiveTradeDate: nextWeekdayIso(pubDate),
+      isRestatement: false,
+      pe,
+      evEbitda,
+      pb,
+      evSales: 1.0,
+      fcfYield,
+      debtEbitda,
+      roe,
+      revenueGrowthPct: revGrowth,
+      netIncomeGrowthPct: niGrowth,
+      sharesOutstanding: 1,
+    });
+  }
+  return out;
+}
+
+function pitPeriodPriority(reportPeriod: string): number {
+  if (/^\d{4}Y$/.test(reportPeriod)) return 3;
+  if (reportPeriod.endsWith('-LTM')) return 2;
+  return 1;
+}
+
+/** Объединяет и дедуплицирует годовые, квартальные и `LTM`-срезы МСФО по дате публикации (`secid|publicationDate`). */
+export function mergeSmartLabPitSnapshots(
+  rows: Array<typeof pitFinancials.$inferInsert>
+): Array<typeof pitFinancials.$inferInsert> {
+  const bySecidAndDate = new Map<string, typeof pitFinancials.$inferInsert>();
+  for (const row of rows) {
+    const key = `${row.secid}|${row.publicationDate}`;
+    const existing = bySecidAndDate.get(key);
+    if (!existing || pitPeriodPriority(row.reportPeriod) > pitPeriodPriority(existing.reportPeriod)) {
+      bySecidAndDate.set(key, row);
+    }
+  }
+  return Array.from(bySecidAndDate.values()).sort((a, b) =>
+    a.effectiveTradeDate.localeCompare(b.effectiveTradeDate)
+  );
+}
+
 async function fetchSmartLabDividendsAndPit(
   equitySecids: string[]
 ): Promise<{
@@ -671,14 +810,21 @@ async function fetchSmartLabDividendsAndPit(
 
   const pitRows: Array<typeof pitFinancials.$inferInsert> = [];
 
-  await runPool(equitySecids, 4, async (secid) => {
+  const fetchSmartLabWithRetry = async (url: string): Promise<string> => {
+    try {
+      return await fetchAllowlistedText(url, { timeoutMs: 15000 });
+    } catch {
+      await new Promise((r) => setTimeout(r, 450));
+      return await fetchAllowlistedText(url, { timeoutMs: 15000 });
+    }
+  };
+
+  await runPool(equitySecids, 2, async (secid) => {
     const slTicker = getSmartLabTicker(secid);
 
     // 1. Real Dividends
     try {
-      const htmlDiv = await fetchAllowlistedText(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/dividend/`, {
-        timeoutMs: 12000,
-      });
+      const htmlDiv = await fetchSmartLabWithRetry(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/dividend/`);
       const trs = htmlDiv.match(/<tr[\s\S]*?<\/tr>/g) ?? [];
       for (const tr of trs) {
         const tds = Array.from(tr.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)).map((m) =>
@@ -713,77 +859,24 @@ async function fetchSmartLabDividendsAndPit(
       // Ignore individual ticker HTML fetch failure cleanly
     }
 
-    // 2. Real Point-in-Time IFRS Financials
+    // 2. Real Point-in-Time IFRS Financials (annual /f/y/ + quarterly /f/q/ + LTM)
     try {
-      const htmlFin = await fetchAllowlistedText(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/f/y/`, {
-        timeoutMs: 12000,
-      });
-      const trs = htmlFin.match(/<tr[\s\S]*?<\/tr>/g) ?? [];
-      const rowCells = trs.map((tr) =>
-        Array.from(tr.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)).map((m) =>
-          m[1].replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, '').replace(/\s+/g, ' ').trim()
-        )
-      );
-
-      // Header row holds years (2021, 2022, 2023, 2024, 2025, LTM...)
-      const headerRow = rowCells.find((cells) => cells.some((c) => /^202[1-6]$/.test(c)));
-      const dateRow = rowCells.find((cells) => cells[0]?.includes('Дата отчета'));
-      if (!headerRow || !dateRow) return;
-
-      const findMetricRow = (pattern: RegExp) => rowCells.find((c) => pattern.test(c[0] ?? ''));
-      const peRow = findMetricRow(/^P\/E\b/i);
-      const evEbitdaRow = findMetricRow(/^EV\/EBITDA\b/i);
-      const pbRow = findMetricRow(/^P\/BV\b/i);
-      const fcfYieldRow = findMetricRow(/Доходность FCF/i);
-      const debtEbitdaRow = findMetricRow(/Долг\/EBITDA/i);
-      const roeRow = findMetricRow(/^ROE\b/i);
-      const revRow = findMetricRow(/^Выручка\b/i);
-      const netIncRow = findMetricRow(/^Чистая прибыль\b/i);
-
-      for (let col = 1; col < headerRow.length; col++) {
-        const periodLabel = headerRow[col];
-        if (!/^202[1-6]$/.test(periodLabel) && periodLabel !== 'LTM') continue;
-        // Map columns in dateRow (skip empty separator columns by aligning index from headerRow)
-        const rawDateStr = dateRow[col] ?? '';
-        const pubDate = parseRuDate(rawDateStr);
-        if (!pubDate || pubDate < '2022-01-01') continue;
-
-        const pe = peRow ? parseRuNum(peRow[col] ?? '') : null;
-        if (!pe || pe <= 0) continue;
-
-        const evEbitda = (evEbitdaRow ? parseRuNum(evEbitdaRow[col] ?? '') : null) ?? Number((pe * 0.75).toFixed(2));
-        const pb = (pbRow ? parseRuNum(pbRow[col] ?? '') : null) ?? 1.0;
-        const fcfYield = (fcfYieldRow ? parseRuNum(fcfYieldRow[col] ?? '') : null) ?? 8.0;
-        const debtEbitda = (debtEbitdaRow ? parseRuNum(debtEbitdaRow[col] ?? '') : null) ?? 0.5;
-        const roe = (roeRow ? parseRuNum(roeRow[col] ?? '') : null) ?? 18.0;
-
-        const revCur = revRow ? parseRuNum(revRow[col] ?? '') : null;
-        const revPrev = revRow && col > 1 ? parseRuNum(revRow[col - 1] ?? '') : null;
-        const niCur = netIncRow ? parseRuNum(netIncRow[col] ?? '') : null;
-        const niPrev = netIncRow && col > 1 ? parseRuNum(netIncRow[col - 1] ?? '') : null;
-
-        const revGrowth = revCur && revPrev && revPrev > 0 ? Number((((revCur / revPrev) - 1) * 100).toFixed(1)) : 0;
-        const niGrowth = niCur && niPrev && Math.abs(niPrev) > 0 ? Number((((niCur / niPrev) - 1) * 100).toFixed(1)) : 0;
-
-        pitRows.push({
-          secid,
-          reportPeriod: periodLabel === 'LTM' ? '2026-LTM' : `${periodLabel}Y`,
-          standard: 'IFRS',
-          publicationDate: pubDate,
-          effectiveTradeDate: nextWeekdayIso(pubDate),
-          isRestatement: false,
-          pe,
-          evEbitda,
-          pb,
-          evSales: 1.0,
-          fcfYield,
-          debtEbitda,
-          roe,
-          revenueGrowthPct: revGrowth,
-          netIncomeGrowthPct: niGrowth,
-          sharesOutstanding: 1,
-        });
+      let parsedAnnual: Array<typeof pitFinancials.$inferInsert> = [];
+      let parsedQuarterly: Array<typeof pitFinancials.$inferInsert> = [];
+      try {
+        const htmlY = await fetchSmartLabWithRetry(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/f/y/`);
+        parsedAnnual = parseSmartLabFinancialTable(secid, htmlY);
+      } catch {
+        // Ignore annual fetch failure
       }
+      try {
+        const htmlQ = await fetchSmartLabWithRetry(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/f/q/`);
+        parsedQuarterly = parseSmartLabFinancialTable(secid, htmlQ);
+      } catch {
+        // Ignore quarterly fetch failure
+      }
+      const merged = mergeSmartLabPitSnapshots([...parsedAnnual, ...parsedQuarterly]);
+      pitRows.push(...merged);
     } catch {
       // Ignore individual ticker HTML fetch failure cleanly
     }
@@ -1170,6 +1263,7 @@ async function seedStaticMetadata() {
   }
 }
 
+/** Загружает полную реальную историю с 2022 года из MOEX ISS, ЦБ РФ, Yahoo Finance и Smart-Lab. */
 export async function syncFullHistoricalDataFromMoex(options?: {
   purgeExisting?: boolean;
 }): Promise<{
@@ -1379,6 +1473,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   };
 }
 
+/** Догружает и сохраняет только официальную историю ключевой ставки ЦБ РФ (`KEYRATE`). */
 export async function syncCbrKeyRateOnly(): Promise<{ fetched: number; inserted: number }> {
   const todayIso = new Date().toISOString().slice(0, 10);
   const bars = await fetchCbrKeyRate(HISTORY_START_DATE, todayIso);
@@ -1399,6 +1494,7 @@ export async function syncCbrKeyRateOnly(): Promise<{ fetched: number; inserted:
 
 let seedPromise: Promise<void> | null = null;
 
+/** Гарантирует первичное заполнение справочников, стратегий H1–H7 и исторических баров в PostgreSQL. */
 export async function ensureMarketRepositorySeeded(): Promise<void> {
   if (seedPromise) return seedPromise;
   seedPromise = (async () => {
@@ -1438,6 +1534,7 @@ export async function ensureMarketRepositorySeeded(): Promise<void> {
   }
 }
 
+/** Инкрементально синхронизирует последние 25 дней дневных, часовых свечей и макроданных ЦБ РФ. */
 export async function syncLatestFromMoexIss(): Promise<{
   fetched: number;
   inserted: number;
@@ -1504,6 +1601,7 @@ export async function syncLatestFromMoexIss(): Promise<{
           checksum,
         });
 
+        const adjClose = applyEquitySplitAdjustment(spec.secid, tradeDate, close);
         const res = await db
           .insert(marketBars)
           .values({
@@ -1514,7 +1612,7 @@ export async function syncLatestFromMoexIss(): Promise<{
             high,
             low,
             close,
-            adjClose: close,
+            adjClose,
             volume,
             turnoverRub,
             openInterest: null,
@@ -1552,6 +1650,32 @@ export async function syncLatestFromMoexIss(): Promise<{
     for (const u of [...usd, ...keyRates]) {
       const res = await db.insert(marketBars).values(u).onConflictDoNothing().returning({ id: marketBars.id });
       if (res.length > 0) inserted++;
+    }
+
+    // Refresh Smart-Lab corporate events & Point-in-Time IFRS financials (per-ticker safe replacement)
+    const { events, pitRows } = await fetchSmartLabDividendsAndPit(activeEquities);
+    if (pitRows.length > 0) {
+      const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
+      await db.transaction(async (tx) => {
+        await tx.delete(pitFinancials).where(inArray(pitFinancials.secid, refreshedSecids));
+        for (let i = 0; i < pitRows.length; i += 500) {
+          await tx.insert(pitFinancials).values(pitRows.slice(i, i + 500));
+        }
+      });
+    }
+    if (events.length > 0) {
+      const existingEvents = await db
+        .select({
+          secid: corporateEvents.secid,
+          eventType: corporateEvents.eventType,
+          exDate: corporateEvents.exDate,
+        })
+        .from(corporateEvents);
+      const existingKeys = new Set(existingEvents.map((e) => `${e.secid}|${e.eventType}|${e.exDate}`));
+      const newEvents = events.filter((e) => !existingKeys.has(`${e.secid}|${e.eventType}|${e.exDate}`));
+      if (newEvents.length > 0) {
+        await db.insert(corporateEvents).values(newEvents);
+      }
     }
   } catch {
     // non-fatal incremental supplement
@@ -1595,6 +1719,7 @@ export async function syncLatestFromMoexIss(): Promise<{
   return { fetched, inserted, duplicates, warnings, errors, sourceReached, summary };
 }
 
+/** Выполняет полный аудит целостности БД: OHLC, дубли, календарные пропуски, survivorship bias и PIT look-ahead. */
 export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
   const [instRows, barRows, pitRows] = await Promise.all([
     db.select().from(instruments),

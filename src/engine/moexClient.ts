@@ -1,8 +1,12 @@
+/**
+ * @file Безопасный HTTPS-клиент для внешних источников данных (MOEX ISS, ЦБ РФ, Smart-Lab, Yahoo Finance, Telegram)
+ * со строгим белым списком хостов, проверкой TLS (включая корневые сертификаты НУЦ Минцифры) и декодированием Windows-1251.
+ */
 import https from 'node:https';
 import tls from 'node:tls';
 
-// Official public X.509 certificates for Russian Trusted Root CA & Sub CA (used by iss.moex.com).
-// Strict certificate verification remains enabled (rejectUnauthorized: true) using this extended trust store.
+// Официальные публичные X.509-сертификаты Russian Trusted Root CA и Sub CA (используются iss.moex.com).
+// Строгая проверка подлинности сертификата (rejectUnauthorized: true) остаётся включённой.
 const RUSSIAN_TRUSTED_CA_PEM = [
   `-----BEGIN CERTIFICATE-----
 MIIFwjCCA6qgAwIBAgICEAAwDQYJKoZIhvcNAQELBQAwcDELMAkGA1UEBhMCUlUx
@@ -93,6 +97,7 @@ const ALLOWED_HOSTS = new Set([
   'api.telegram.org',
 ]);
 
+/** Проверяет, что URL использует протокол HTTPS и принадлежит разрешённому списку доменов. */
 export function assertAllowlistedHttpsUrl(rawUrl: string): URL {
   const parsed = new URL(rawUrl);
   if (parsed.protocol !== 'https:') {
@@ -104,6 +109,7 @@ export function assertAllowlistedHttpsUrl(rawUrl: string): URL {
   return parsed;
 }
 
+/** Выполняет HTTP(S)-запрос к разрешённому домену и возвращает ответ в виде строки с учётом кодировки. */
 export function fetchAllowlistedText(
   rawUrl: string,
   options?: { timeoutMs?: number; headers?: Record<string, string>; method?: 'GET' | 'POST'; body?: string }
@@ -157,6 +163,7 @@ export function fetchAllowlistedText(
   });
 }
 
+/** Выполняет GET-запрос к разрешённому домену и парсит JSON-ответ. */
 export async function fetchAllowlistedJson<T>(rawUrl: string, timeoutMs = 12000): Promise<T> {
   const txt = await fetchAllowlistedText(rawUrl, { timeoutMs });
   return JSON.parse(txt) as T;

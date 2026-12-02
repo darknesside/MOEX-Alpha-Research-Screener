@@ -1,0 +1,100 @@
+/**
+ * @file Модульные тесты валидатора исторических баров OHLCV и фильтра листинга (src/engine/dataValidator.ts).
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { isTradingWeekday, validateMarketBar } from '../src/engine/dataValidator.ts';
+
+describe('Валидатор рыночных данных (dataValidator)', () => {
+  it('корректно определяет будние торговые дни и отсекает выходные/невалидные даты', () => {
+    assert.equal(isTradingWeekday('2024-01-03'), true); // Среда
+    assert.equal(isTradingWeekday('2024-01-06'), false); // Суббота
+    assert.equal(isTradingWeekday('2024-01-07'), false); // Воскресенье
+    assert.equal(isTradingWeekday('2024-13-45'), false); // Несуществующий месяц/день
+    assert.equal(isTradingWeekday('2024-02-30'), false); // Несуществующий день февраля
+    assert.equal(isTradingWeekday('invalid-date'), false);
+  });
+
+  it('возвращает OK для корректного бара без аномалий', () => {
+    const res = validateMarketBar(
+      {
+        secid: 'SBER',
+        tradeDate: '2024-03-14',
+        open: 290,
+        high: 295,
+        low: 288,
+        close: 293,
+        volume: 10_000_000,
+        turnoverRub: 2_930_000_000,
+      },
+      290,
+      { secid: 'SBER', listingStartDate: '2022-01-03', delistingDate: null }
+    );
+    assert.equal(res.isValid, true);
+    assert.equal(res.qualityFlag, 'OK');
+    assert.equal(res.errors.length, 0);
+    assert.equal(res.warnings.length, 0);
+  });
+
+  it('помечает бар флагом EXCLUDED при выходном дне, неположительных ценах, отрицательном объёме и нарушении дат листинга', () => {
+    const weekend = validateMarketBar(
+      { secid: 'SBER', tradeDate: '2024-03-16', open: 290, high: 295, low: 288, close: 293, volume: 100, turnoverRub: 29300 },
+      290
+    );
+    assert.equal(weekend.isValid, false);
+    assert.equal(weekend.qualityFlag, 'EXCLUDED');
+
+    const badPrice = validateMarketBar(
+      { secid: 'SBER', tradeDate: '2024-03-14', open: 0, high: 295, low: 288, close: 293, volume: 100, turnoverRub: 29300 },
+      290
+    );
+    assert.equal(badPrice.isValid, false);
+    assert.equal(badPrice.qualityFlag, 'EXCLUDED');
+
+    const preListing = validateMarketBar(
+      { secid: 'YDEX', tradeDate: '2024-03-14', open: 3800, high: 3850, low: 3750, close: 3820, volume: 100, turnoverRub: 382000 },
+      null,
+      { secid: 'YDEX', listingStartDate: '2024-07-24', delistingDate: null }
+    );
+    assert.equal(preListing.isValid, false);
+    assert.equal(preListing.qualityFlag, 'EXCLUDED');
+
+    const postDelisting = validateMarketBar(
+      { secid: 'TCSG', tradeDate: '2024-12-02', open: 2600, high: 2650, low: 2580, close: 2610, volume: 100, turnoverRub: 261000 },
+      null,
+      { secid: 'TCSG', listingStartDate: '2022-01-03', delistingDate: '2024-11-27' }
+    );
+    assert.equal(postDelisting.isValid, false);
+    assert.equal(postDelisting.qualityFlag, 'EXCLUDED');
+
+    const negVol = validateMarketBar(
+      { secid: 'SBER', tradeDate: '2024-03-14', open: 290, high: 295, low: 288, close: 293, volume: -10, turnoverRub: 1000 },
+      290
+    );
+    assert.equal(negVol.isValid, false);
+    assert.equal(negVol.qualityFlag, 'EXCLUDED');
+  });
+
+  it('помечает бар флагом DATA_WARNING при нулевом обороте, скачке > 42% или несоответствии OHLC', () => {
+    const zeroTurn = validateMarketBar(
+      { secid: 'RVI', tradeDate: '2024-03-14', open: 22, high: 23, low: 21, close: 22.5, volume: 0, turnoverRub: 0 },
+      22
+    );
+    assert.equal(zeroTurn.isValid, true);
+    assert.equal(zeroTurn.qualityFlag, 'DATA_WARNING');
+
+    const bigJump = validateMarketBar(
+      { secid: 'SBER', tradeDate: '2024-03-14', open: 420, high: 430, low: 415, close: 425, volume: 1000, turnoverRub: 425000 },
+      250 // скачок +70%
+    );
+    assert.equal(bigJump.isValid, true);
+    assert.equal(bigJump.qualityFlag, 'DATA_WARNING');
+
+    const badOhlc = validateMarketBar(
+      { secid: 'SBER', tradeDate: '2024-03-14', open: 290, high: 285, low: 288, close: 293, volume: 1000, turnoverRub: 293000 },
+      290
+    );
+    assert.equal(badOhlc.isValid, true);
+    assert.equal(badOhlc.qualityFlag, 'DATA_WARNING');
+  });
+});

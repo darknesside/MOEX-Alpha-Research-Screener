@@ -1,7 +1,12 @@
+/**
+ * @file Вкладка «Реестр исследований»: неизменяемый журнал всех проведённых бэктестов
+ * (включая отрицательные и архивные H5/H6) для предотвращения data-snooping и повторного подбора.
+ */
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { BacktestMetrics, CostStressPoint, YearlyStat } from '../types/quant.ts';
 
+/** Запись исторического эксперимента в реестре исследований. */
 export interface ExperimentRow {
   id: number;
   experimentCode: string;
@@ -27,6 +32,7 @@ export interface ExperimentRow {
   createdAt: string;
 }
 
+/** Таблица реестра экспериментов с фильтрацией по стратегии/результату и раскрытием параметров. */
 export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) {
   const [strategyFilter, setStrategyFilter] = useState('ALL');
   const [onlyNegative, setOnlyNegative] = useState<'ALL' | 'POSITIVE' | 'NEGATIVE'>('ALL');

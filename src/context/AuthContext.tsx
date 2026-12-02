@@ -1,3 +1,6 @@
+/**
+ * @file React-контекст единой обёртки HTTP-запросов (`apiFetch`) к серверному API.
+ */
 import React, { createContext, useCallback, useContext } from 'react';
 
 interface ApiContextValue {
@@ -6,6 +9,7 @@ interface ApiContextValue {
 
 const AuthContext = createContext<ApiContextValue | null>(null);
 
+/** Провайдер контекста API-запросов с автоматической установкой Content-Type и обработкой HTTP-ошибок. */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const apiFetch = useCallback(async <T,>(url: string, options: RequestInit = {}): Promise<T> => {
     const headers = new Headers(options.headers);

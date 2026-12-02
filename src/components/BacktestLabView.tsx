@@ -1,3 +1,7 @@
+/**
+ * @file Вкладка «Лаборатория бэктестинга»: настройка параметров гипотез H1–H7, выбор тарифа брокера
+ * и режима ставки ЦБ РФ, запуск OOS-тестирования, Walk-Forward валидации, 2D Grid-Search и анализ результатов.
+ */
 import React, { useEffect, useState } from 'react';
 import { Play, AlertTriangle, CheckCircle2, XCircle, Lock, Grid3X3 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -16,6 +20,7 @@ import {
 import { DualEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
 
+/** Метаданные исследовательской стратегии из базы данных. */
 export interface StrategyMeta {
   id: number;
   code: string;
@@ -30,6 +35,7 @@ export interface StrategyMeta {
   allowedDirections: string[];
 }
 
+/** Интерактивная лаборатория тестирования стратегий, оптимизации сетки параметров и проверки устойчивости. */
 export function BacktestLabView({
   strategies,
   onExperimentSaved,

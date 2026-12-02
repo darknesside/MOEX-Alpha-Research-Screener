@@ -1,3 +1,8 @@
+/**
+ * @file Движок исторического бэктестинга (Out-of-Sample, Purge/Embargo, Walk-Forward),
+ * расчёт статистических тестов (Deflated Sharpe Ratio, p-value перестановок),
+ * стресс-сценариев издержек/брокеров и 2D Grid-Search оптимизатора параметров.
+ */
 import crypto from 'node:crypto';
 import {
   BacktestMetrics,
@@ -25,6 +30,7 @@ interface InternalTrade extends TradeRecord {
   slotWeight: number;
 }
 
+/** Рассчитывает проскальзывание на одну сторону сделки (б.п.) по модели (`fixed`, `liquidity`, `stress`). */
 export function computeSlippageBpsPerSide(
   model: 'fixed' | 'liquidity' | 'stress',
   baseBps: number,
@@ -37,6 +43,10 @@ export function computeSlippageBpsPerSide(
   return Number((baseBps * mult).toFixed(2));
 }
 
+/**
+ * Определяет годовую ставку фондирования (РЕПО для шортов/короткой ноги) на дату `dateStr`:
+ * в режиме `cbr_dynamic` складывает историческую ключевую ставку ЦБ РФ и спред брокера.
+ */
 export function resolveEffectiveFundingRatePct(
   dataset: MarketDataset,
   dateStr: string,
@@ -298,6 +308,7 @@ function calcMetrics(trades: InternalTrade[], totalSessionCount: number): Backte
   };
 }
 
+/** Вычисляет детерминированный SHA-256 хэш конфигурации бэктеста для защиты от повторных прогонов. */
 export function hashBacktestParams(req: BacktestRequest): string {
   const canonical = JSON.stringify({
     strategyCode: req.strategyCode,
@@ -656,6 +667,10 @@ function executeTradeCore(
   };
 }
 
+/**
+ * Выполняет полный исторический бэктест стратегии на загруженном датасете:
+ * разделение TRAIN/TEST с правилом Purge/Embargo, контроль Stop-Loss/Take-Profit, расчёт всех метрик и чеклиста подтверждения.
+ */
 export function runBacktestOnDataset(
   dataset: MarketDataset,
   req: BacktestRequest
@@ -976,6 +991,10 @@ function applyAxisValue(params: StrategyParamSchema, key: GridSearchAxisKey, val
   return next;
 }
 
+/**
+ * Запускает двухмерный Grid-Search оптимизатор по двум параметрам (до 6x6 = 36 ячеек),
+ * оценивает OOS-соотношение Sharpe TEST/TRAIN, выявляет переобучение и выбирает лучшую устойчивую ячейку.
+ */
 export function runGridSearchOptimization(
   dataset: MarketDataset,
   req: GridSearchRequest

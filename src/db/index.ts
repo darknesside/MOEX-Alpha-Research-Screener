@@ -1,3 +1,7 @@
+/**
+ * @file Конфигурация подключения к PostgreSQL (Cloud SQL) и инстанс Drizzle ORM.
+ * Использует глобальный singleton-пул подключений, чтобы не плодить соединения при перезагрузке модулей.
+ */
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
@@ -6,6 +10,7 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
+/** Создаёт или возвращает существующий пул соединений PostgreSQL. */
 export const createPool = () => {
   if (!global._postgresPool) {
     global._postgresPool = new Pool({

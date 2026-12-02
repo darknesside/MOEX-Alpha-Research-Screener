@@ -1,3 +1,9 @@
+/**
+ * @file Схема базы данных PostgreSQL (Drizzle ORM) для MOEX-Alpha-Research.
+ * Описывает таблицы инструментов, сырых и валидированных баров OHLCV,
+ * корпоративных событий, Point-in-Time отчётности МСФО, гипотез, бэктестов,
+ * сигналов скринера, портфельных симуляций, бумажных сделок и настроек уведомлений.
+ */
 import {
   boolean,
   doublePrecision,
@@ -11,6 +17,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
+/** Пользователи рабочего пространства. */
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').notNull().unique(),
@@ -19,6 +26,7 @@ export const users = pgTable('users', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+/** Справочник подключённых рыночных и макроэкономических источников данных. */
 export const dataSources = pgTable('data_sources', {
   id: serial('id').primaryKey(),
   code: text('code').notNull().unique(),
@@ -34,12 +42,13 @@ export const dataSources = pgTable('data_sources', {
   status: text('status').notNull().default('Active'),
 });
 
+/** Справочник торгуемых и архивных инструментов (акции, префы, фьючерсы, индексы, сырьё, валюты, ключевая ставка). */
 export const instruments = pgTable('instruments', {
   id: serial('id').primaryKey(),
   secid: text('secid').notNull().unique(),
   name: text('name').notNull(),
   shortName: text('short_name').notNull(),
-  assetType: text('asset_type').notNull(), // stock | pref | future | index | commodity | fx
+  assetType: text('asset_type').notNull(), // stock | pref | future | index | commodity | fx | rate
   sector: text('sector').notNull(),
   currency: text('currency').notNull().default('RUB'),
   lotSize: integer('lot_size').notNull().default(1),
@@ -52,6 +61,7 @@ export const instruments = pgTable('instruments', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+/** Сырые неизменяемые ответы биржевых и внешних API для аудита воспроизводимости. */
 export const rawMarketData = pgTable(
   'raw_market_data',
   {
@@ -68,6 +78,7 @@ export const rawMarketData = pgTable(
   ]
 );
 
+/** Валидированные свечи OHLCV (1d и 1h), с учётом сплитов в adjClose и флагов качества. */
 export const marketBars = pgTable(
   'market_bars',
   {
@@ -93,10 +104,11 @@ export const marketBars = pgTable(
   ]
 );
 
+/** Корпоративные события: дивидендные отсечки, дробления/консолидации и делистинги. */
 export const corporateEvents = pgTable('corporate_events', {
   id: serial('id').primaryKey(),
   secid: text('secid').notNull(),
-  eventType: text('event_type').notNull(), // dividend | split | consolidation | spo | buyback | expiry
+  eventType: text('event_type').notNull(), // dividend | split | consolidation | spo | buyback | expiry | delisting
   exDate: text('ex_date').notNull(),
   recordDate: text('record_date'),
   announcementDate: text('announcement_date').notNull(),
@@ -106,6 +118,7 @@ export const corporateEvents = pgTable('corporate_events', {
   adjustmentFactor: doublePrecision('adjustment_factor').notNull().default(1),
 });
 
+/** Point-in-Time финансовая отчётность МСФО строго по датам публичного раскрытия (без look-ahead). */
 export const pitFinancials = pgTable(
   'pit_financials',
   {
@@ -132,6 +145,7 @@ export const pitFinancials = pgTable(
   ]
 );
 
+/** Журнал загрузок, синхронизаций MOEX/ЦБ, проверок качества и циклов планировщика. */
 export const ingestionLogs = pgTable('ingestion_logs', {
   id: serial('id').primaryKey(),
   sourceCode: text('source_code').notNull(),
@@ -148,9 +162,10 @@ export const ingestionLogs = pgTable('ingestion_logs', {
   errorDetails: jsonb('error_details').notNull().default([]),
 });
 
+/** Реестр торговых стратегий и гипотез (H1–H7). */
 export const strategies = pgTable('strategies', {
   id: serial('id').primaryKey(),
-  code: text('code').notNull().unique(), // H1, H2, H3, H4, H5, H6
+  code: text('code').notNull().unique(), // H1..H7
   name: text('name').notNull(),
   hypothesisType: text('hypothesis_type').notNull(),
   version: text('version').notNull(),
@@ -163,6 +178,7 @@ export const strategies = pgTable('strategies', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+/** Журнал всех проведённых исследовательских бэктестов (включая отрицательные результаты). */
 export const researchExperiments = pgTable('research_experiments', {
   id: serial('id').primaryKey(),
   experimentCode: text('experiment_code').notNull().unique(),
@@ -191,6 +207,7 @@ export const researchExperiments = pgTable('research_experiments', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+/** Активные и исторические сигналы ежедневного скринера по закрытию сессии. */
 export const screenerSignals = pgTable('screener_signals', {
   id: serial('id').primaryKey(),
   signalDate: text('signal_date').notNull(),
@@ -221,6 +238,7 @@ export const screenerSignals = pgTable('screener_signals', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+/** Сохранённые результаты мультистратегического симулятора портфеля. */
 export const portfolioSimulations = pgTable('portfolio_simulations', {
   id: serial('id').primaryKey(),
   name: text('name').notNull(),
@@ -244,6 +262,7 @@ export const portfolioSimulations = pgTable('portfolio_simulations', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+/** Дневник бумажных сделок (Paper Trading) с учётом фактического проскальзывания и РЕПО. */
 export const paperTrades = pgTable('paper_trades', {
   id: serial('id').primaryKey(),
   signalId: integer('signal_id'),
@@ -272,9 +291,10 @@ export const paperTrades = pgTable('paper_trades', {
   closedAt: timestamp('closed_at'),
 });
 
+/** Настройки Telegram-оповещений и состояния ежедневного авто-планировщика. */
 export const alertSettings = pgTable('alert_settings', {
   id: serial('id').primaryKey(),
-  channelType: text('channel_type').notNull().unique(), // telegram
+  channelType: text('channel_type').notNull().unique(), // telegram | scheduler
   chatId: text('chat_id').notNull().default(''),
   enabled: boolean('enabled').notNull().default(false),
   minSignalStrength: doublePrecision('min_signal_strength').notNull().default(60),

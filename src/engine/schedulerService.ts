@@ -1,3 +1,7 @@
+/**
+ * @file Ежедневный фоновый планировщик EOD-обновления (после 19:05 МСК по будням):
+ * догружает свежие бары MOEX ISS и ЦБ РФ, прогревает кэш, пересчитывает скринер и отправляет сводку в Telegram.
+ */
 import { desc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { alertSettings, ingestionLogs, screenerSignals } from '../db/schema.ts';
@@ -14,6 +18,7 @@ let schedulerStarted = false;
 let schedulerRunningNow = false;
 let schedulerTimer: ReturnType<typeof setInterval> | null = null;
 
+/** Возвращает текущие дату, время и признак буднего дня в часовом поясе Москвы (Europe/Moscow). */
 function getMskClock(): { dateStr: string; timeStr: string; weekdayShort: string; isWeekday: boolean } {
   const now = new Date();
   const dateParts = new Intl.DateTimeFormat('en-CA', {
@@ -84,6 +89,7 @@ async function ensureSchedulerRow() {
   return retry;
 }
 
+/** Возвращает текущее состояние планировщика и московское время. */
 export async function getSchedulerStatus(): Promise<SchedulerStatusRow> {
   const row = await ensureSchedulerRow();
   const clock = getMskClock();
@@ -100,6 +106,7 @@ export async function getSchedulerStatus(): Promise<SchedulerStatusRow> {
   };
 }
 
+/** Обновляет флаг активности и время ежедневного авто-запуска (МСК). */
 export async function updateSchedulerConfig(input: {
   enabled: boolean;
   runTimeMsk: string;
@@ -124,6 +131,10 @@ export async function updateSchedulerConfig(input: {
   return getSchedulerStatus();
 }
 
+/**
+ * Выполняет полный EOD-цикл синхронизации: MOEX ISS + ЦБ РФ -> прогрев кэша ->
+ * пересчёт сигналов скринера -> опциональная отправка Telegram-дайджеста.
+ */
 export async function runSchedulerCycleNow(sendTelegram = true): Promise<{
   ok: boolean;
   summary: string;
@@ -286,11 +297,12 @@ async function tickScheduler() {
   }
 }
 
+/** Запускает минутный таймер проверки расписания авто-синхронизации (с unref). */
 export function startDailyScheduler(): void {
   if (schedulerStarted) return;
   schedulerStarted = true;
   ensureSchedulerRow().catch(() => {
-    // ignore startup race before DB seed
+    // Игнорируем гонку при старте до первичной инициализации БД
   });
   schedulerTimer = setInterval(() => {
     void tickScheduler();

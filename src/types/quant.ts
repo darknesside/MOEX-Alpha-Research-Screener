@@ -1,5 +1,13 @@
+/**
+ * @file Общие TypeScript-типы и контракты данных платформы MOEX-Alpha-Research.
+ * Содержит описания стратегий, параметров бэктестинга, портфельной симуляции,
+ * 2D Grid-Search оптимизатора, дневника бумажных сделок, кэша и планировщика.
+ */
+
+/** Тип финансового инструмента в рыночном справочнике. */
 export type AssetType = 'stock' | 'pref' | 'future' | 'index' | 'commodity' | 'fx' | 'rate';
 
+/** Исследовательский статус торговой гипотезы. */
 export type StrategyStatus =
   | 'Research'
   | 'Data Blocked'
@@ -9,18 +17,25 @@ export type StrategyStatus =
   | 'Monitoring'
   | 'Archived';
 
+/** Направление торгового сигнала или позиции. */
 export type SignalDirection = 'Long' | 'Short' | 'Pair / Spread' | 'Neutral';
 
+/** Модель расчёта рыночного проскальзывания. */
 export type SlippageModel = 'fixed' | 'liquidity' | 'stress';
 
+/** Режим учёта стоимости фондирования / маржинального РЕПО. */
 export type FundingMode = 'cbr_dynamic' | 'fixed';
 
+/** Режим расчёта порогов Stop-Loss и Take-Profit. */
 export type StopLossTakeProfitMode = 'none' | 'atr' | 'pct';
 
+/** Режим фильтрации вселенной пар для стратегии H7. */
 export type PairUniverseMode = 'ord_pref' | 'sector_peers' | 'all';
 
+/** Причина закрытия позиции в историческом тесте. */
 export type ExitReason = 'HOLDING_EXPIRY' | 'STOP_LOSS' | 'TAKE_PROFIT' | 'GAP_STOP' | 'GAP_TAKE';
 
+/** Параметры расчёта сигналов и риск-фильтров торговой стратегии. */
 export interface StrategyParamSchema {
   lookbackDays: number;
   zScoreThreshold: number;
@@ -45,6 +60,7 @@ export interface StrategyParamSchema {
   volatilitySizing?: boolean;
 }
 
+/** Входной запрос на запуск исторического бэктеста (TRAIN / TEST). */
 export interface BacktestRequest {
   strategyCode: string;
   params: StrategyParamSchema;
@@ -157,6 +173,7 @@ export interface ConfirmationChecklist {
   noOverfittingGap: boolean;
 }
 
+/** Полный результат исторического бэктеста с разбивкой TRAIN/TEST и тестами устойчивости. */
 export interface BacktestOutput {
   experimentCode: string;
   strategyCode: string;
@@ -228,6 +245,7 @@ export interface BacktestOutput {
   };
 }
 
+/** Параметры запуска портфельного симулятора с ограничениями капитала и ликвидности. */
 export interface PortfolioSimRequest {
   name: string;
   initialCapitalRub: number;
@@ -347,12 +365,14 @@ export interface GridSearchAxisSpec {
   values: number[];
 }
 
+/** Запрос на 2D Grid-Search оптимизацию параметров на выборке OOS. */
 export interface GridSearchRequest {
   baseRequest: BacktestRequest;
   xAxis: GridSearchAxisSpec;
   yAxis: GridSearchAxisSpec;
 }
 
+/** Ячейка матрицы результатов 2D Grid-Search (сравнение TRAIN и TEST). */
 export interface GridSearchCell {
   xVal: number;
   yVal: number;
@@ -371,6 +391,7 @@ export interface GridSearchCell {
   params: StrategyParamSchema;
 }
 
+/** Полный результат 2D Grid-Search оптимизации с лучшей комбинацией параметров. */
 export interface GridSearchOutput {
   strategyCode: string;
   xAxis: { key: GridSearchAxisKey; label: string; values: number[] };
@@ -382,6 +403,7 @@ export interface GridSearchOutput {
   cacheVersion: number;
 }
 
+/** Состояние in-memory кэша рыночных данных MarketDataset. */
 export interface CacheStatusInfo {
   warm: boolean;
   version: number;
@@ -394,6 +416,7 @@ export interface CacheStatusInfo {
   latestKeyRateDate: string | null;
 }
 
+/** Статус ежедневного автоматического планировщика синхронизации и рассылки. */
 export interface SchedulerStatusRow {
   enabled: boolean;
   runTimeMsk: string;

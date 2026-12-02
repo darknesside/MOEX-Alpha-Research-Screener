@@ -1,3 +1,8 @@
+/**
+ * @file Корневой компонент пользовательского интерфейса MOEX-Alpha-Research.
+ * Реализует боковую навигацию (6 модулей), синхронизацию с MOEX ISS,
+ * глобальное состояние активных сигналов, гипотез и выбранного брокерского тарифа.
+ */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
@@ -6,6 +11,7 @@ import {
   Briefcase,
   Database,
   FileSpreadsheet,
+  HelpCircle,
   Menu,
   RefreshCw,
   X,
@@ -18,8 +24,9 @@ import { PortfolioView } from './components/PortfolioView.tsx';
 import { ExperimentRow, RegistryView } from './components/RegistryView.tsx';
 import { DataQualityView } from './components/DataQualityView.tsx';
 import { PaperTradingView } from './components/PaperTradingView.tsx';
+import { HelpGuideView } from './components/HelpGuideView.tsx';
 
-type NavTab = 'screener' | 'backtest' | 'portfolio' | 'registry' | 'paper' | 'data';
+type NavTab = 'screener' | 'backtest' | 'portfolio' | 'registry' | 'paper' | 'data' | 'help';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'screener', label: 'Скринер сигналов', icon: Activity },
@@ -28,8 +35,10 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
   { id: 'registry', label: 'Реестр экспериментов', icon: FileSpreadsheet },
   { id: 'paper', label: 'Дневник сделок', icon: BookOpen },
   { id: 'data', label: 'Данные и качество', icon: Database },
+  { id: 'help', label: 'Справка и инструкция', icon: HelpCircle },
 ];
 
+/** Основная рабочая оболочка с навигацией по разделам и загрузкой данных скринера. */
 function WorkspaceShell() {
   const { apiFetch } = useAuth();
   const [activeTab, setActiveTab] = useState<NavTab>('screener');
@@ -213,6 +222,18 @@ function WorkspaceShell() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setActiveTab('help')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'help'
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              Справка
+            </button>
+            <button
+              type="button"
               onClick={handleSyncMoex}
               disabled={syncingMoex}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -265,6 +286,8 @@ function WorkspaceShell() {
           {activeTab === 'paper' && <PaperTradingView brokerTariffId={brokerTariffId} />}
 
           {activeTab === 'data' && <DataQualityView onDataSynced={loadWorkspaceData} />}
+
+          {activeTab === 'help' && <HelpGuideView onNavigateTab={(tab) => setActiveTab(tab)} />}
         </main>
       </div>
 
@@ -277,6 +300,7 @@ function WorkspaceShell() {
   );
 }
 
+/** Корневой компонент приложения, оборачивающий интерфейс в провайдер API-контекста. */
 export default function App() {
   return (
     <AuthProvider>

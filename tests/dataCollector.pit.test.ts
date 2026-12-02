@@ -1,0 +1,107 @@
+/**
+ * @file Модульные тесты парсера МСФО-отчётности Smart-Lab с учётом colspan="2", квартальных отчётов /f/q/ и LTM.
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  mergeSmartLabPitSnapshots,
+  parseSmartLabFinancialTable,
+} from '../src/engine/dataCollector.ts';
+
+const MOCK_ANNUAL_HTML = `
+<table>
+  <tr class="header_row">
+    <th colspan="2">Роснефть<span>smart-lab.ru</span></th>
+    <td class="chartrow">&nbsp;</td>
+    <td><strong>2024</strong></td>
+    <td><strong>2025</strong></td>
+    <td class="ltm_spc">&nbsp;</td>
+    <td><strong>LTM</strong> <span title="LTM">?</span></td>
+  </tr>
+  <tr field="date">
+    <th>Дата отчета</th><th></th><td class="chartrow"></td>
+    <td>20.03.2025</td><td>31.03.2026</td><td class="ltm_spc">&nbsp;</td><td>30.11.2026</td>
+  </tr>
+  <tr field="p_e">
+    <th>P/E</th><th><span>?</span></th><td class="chartrow"></td>
+    <td>5.92</td><td>14.8</td><td class="ltm_spc">&nbsp;</td><td>6.99</td>
+  </tr>
+  <tr field="fcf_yield">
+    <th>Доходность FCF, %</th><th><span>?</span></th><td class="chartrow"></td>
+    <td>20.2%</td><td>16.2%</td><td class="ltm_spc">&nbsp;</td><td>24.6%</td>
+  </tr>
+  <tr field="revenue">
+    <th>Выручка</th><th><span>?</span></th><td class="chartrow"></td>
+    <td>1000</td><td>1100</td><td class="ltm_spc">&nbsp;</td><td>1210</td>
+  </tr>
+</table>
+`;
+
+const MOCK_QUARTERLY_HTML = `
+<table>
+  <tr class="header_row">
+    <th colspan="2">Роснефть<span>smart-lab.ru</span></th>
+    <td class="chartrow">&nbsp;</td>
+    <td><strong>2025Q3</strong></td>
+    <td><strong>2025Q4</strong></td>
+    <td><strong>2026Q1</strong></td>
+    <td><strong>2026Q2</strong></td>
+    <td><strong>2026Q3</strong></td>
+    <td class="ltm_spc">&nbsp;</td>
+    <td><strong>LTM</strong> <span>?</span></td>
+  </tr>
+  <tr field="date">
+    <th>Дата отчета</th><th></th><td class="chartrow"></td>
+    <td>28.11.2025</td><td>31.03.2026</td><td>02.06.2026</td><td>31.08.2026</td><td>30.11.2026</td><td class="ltm_spc">&nbsp;</td><td>30.11.2026</td>
+  </tr>
+  <tr field="p_e">
+    <th>P/E</th><th><span>?</span></th><td class="chartrow"></td>
+    <td>10.2</td><td>14.8</td><td>21.7</td><td>14.1</td><td>7.48</td><td class="ltm_spc">&nbsp;</td><td>6.99</td>
+  </tr>
+</table>
+`;
+
+describe('Парсер Point-in-Time МСФО Smart-Lab (dataCollector)', () => {
+  it('корректно выравнивает столбцы с colspan="2", считывает 2025Y и LTM ? без сдвига', () => {
+    const rows = parseSmartLabFinancialTable('ROSN', MOCK_ANNUAL_HTML, '2026-12-02');
+    assert.equal(rows.length, 3);
+
+    assert.equal(rows[0].reportPeriod, '2024Y');
+    assert.equal(rows[0].publicationDate, '2025-03-20');
+    assert.equal(rows[0].effectiveTradeDate, '2025-03-21');
+    assert.equal(rows[0].pe, 5.92);
+    assert.equal(rows[0].fcfYield, 20.2);
+
+    assert.equal(rows[1].reportPeriod, '2025Y');
+    assert.equal(rows[1].publicationDate, '2026-03-31');
+    assert.equal(rows[1].effectiveTradeDate, '2026-04-01');
+    assert.equal(rows[1].pe, 14.8);
+    assert.equal(rows[1].fcfYield, 16.2);
+    assert.equal(rows[1].revenueGrowthPct, 10);
+
+    assert.equal(rows[2].reportPeriod, '2026-LTM');
+    assert.equal(rows[2].publicationDate, '2026-11-30');
+    assert.equal(rows[2].effectiveTradeDate, '2026-12-01');
+    assert.equal(rows[2].pe, 6.99);
+    assert.equal(rows[2].fcfYield, 24.6);
+    assert.equal(rows[2].revenueGrowthPct, 10);
+  });
+
+  it('разбирает квартальные отчёты /f/q/ и дедуплицирует дубли дат публикации с приоритетом Y > LTM > Q', () => {
+    const annual = parseSmartLabFinancialTable('ROSN', MOCK_ANNUAL_HTML, '2026-12-02');
+    const quarterly = parseSmartLabFinancialTable('ROSN', MOCK_QUARTERLY_HTML, '2026-12-02');
+    const merged = mergeSmartLabPitSnapshots([...annual, ...quarterly]);
+
+    assert.deepEqual(
+      merged.map((m) => [m.reportPeriod, m.publicationDate, m.pe]),
+      [
+        ['2024Y', '2025-03-20', 5.92],
+        ['2025Q3', '2025-11-28', 10.2],
+        ['2025Y', '2026-03-31', 14.8],
+        ['2026Q1', '2026-06-02', 21.7],
+        ['2026Q2', '2026-08-31', 14.1],
+        ['2026-LTM', '2026-11-30', 6.99],
+      ]
+    );
+  });
+});

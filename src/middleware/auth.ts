@@ -1,5 +1,9 @@
+/**
+ * @file Middleware контекста рабочего пространства (единый пользовательский профиль исследования).
+ */
 import { Request, Response, NextFunction } from 'express';
 
+/** Расширенный Express-запрос с прикреплённым профилем рабочего пространства. */
 export interface AuthRequest extends Request {
   user?: {
     uid: string;
@@ -8,6 +12,7 @@ export interface AuthRequest extends Request {
   };
 }
 
+/** Прикрепляет идентификатор исследовательского рабочего пространства к входящему запросу. */
 export const requireAuth = (
   req: AuthRequest,
   _res: Response,

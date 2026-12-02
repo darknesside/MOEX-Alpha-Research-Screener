@@ -1,3 +1,7 @@
+/**
+ * @file Модальная карточка сигнала: 90-дневный график, метрики TRAIN/TEST, аналогичные исторические сделки,
+ * часовой VWAP первого часа, корпоративные события, PIT МСФО и быстрая запись в журнал бумажных сделок.
+ */
 import React, { useEffect, useState } from 'react';
 import { X, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -128,6 +132,7 @@ interface SignalDetailData {
   };
 }
 
+/** Модальное окно детального анализа выбранного торгового сигнала. */
 export function SignalCardModal({
   signalId,
   brokerTariffId = 'bcs_trader',

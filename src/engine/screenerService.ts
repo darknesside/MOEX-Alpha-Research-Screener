@@ -1,3 +1,7 @@
+/**
+ * @file Сервис ежедневного скринера торговых сигналов: расчёт сигналов по закрытию последней сессии,
+ * оценка ожидаемых издержек (комиссия, ликвидность, РЕПО ЦБ РФ), сбор карточки сигнала и форматирование дайджеста Telegram.
+ */
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
@@ -16,6 +20,7 @@ import {
 import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
 import { evaluateSignalsForDate } from './signalEngine.ts';
 
+/** Вычисляет следующий рабочий день (пн–пт) после даты сигнала для планового входа на открытии. */
 function getNextBusinessDate(dateStr: string): string {
   const dt = new Date(`${dateStr}T00:00:00Z`);
   do {
@@ -26,6 +31,10 @@ function getNextBusinessDate(dateStr: string): string {
 
 let refreshLock: Promise<{ signalDate: string; signalsGenerated: number }> | null = null;
 
+/**
+ * Пересчитывает активные сигналы скринера на последнюю полноценную торговую дату и
+ * гарантирует наличие эталонных прогонов H1..H7 в реестре экспериментов.
+ */
 export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
   signalDate: string;
   signalsGenerated: number;
@@ -235,6 +244,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
   }
 }
 
+/** Собирает детальную карточку сигнала: 90-дневную историю, аналогичные сделки, статистику, PIT МСФО и часовой VWAP. */
 export async function getSignalDetailPayload(dataset: MarketDataset, signalId: number) {
   const [signal] = await db
     .select()
@@ -351,6 +361,10 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
   };
 }
 
+/**
+ * Формирует текст ежедневной сводки сигналов для отправки в Telegram-канал
+ * с фильтрацией по минимальной силе сигнала, статусу OOS Confirmed и указанием текущей ставки ЦБ РФ.
+ */
 export function buildTelegramDigestText(
   signals: Array<{
     secid: string;

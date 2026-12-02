@@ -1,3 +1,9 @@
+/**
+ * @file Валидатор исторических баров OHLCV: проверка торговых будней, границ листинга,
+ * корректности OHLC, нулевого оборота и аномальных скачков цены.
+ */
+
+/** Входной рыночный бар перед сохранением и маркировкой качества. */
 export interface RawBarInput {
   secid: string;
   tradeDate: string;
@@ -12,6 +18,7 @@ export interface RawBarInput {
   openInterest?: number | null;
 }
 
+/** Результат проверки бара с флагом качества (`OK`, `DATA_WARNING`, `EXCLUDED`). */
 export interface ValidationOutcome {
   isValid: boolean;
   qualityFlag: 'OK' | 'DATA_WARNING' | 'EXCLUDED';
@@ -19,6 +26,7 @@ export interface ValidationOutcome {
   errors: string[];
 }
 
+/** Период обращения инструмента для защиты от survivorship bias. */
 export interface InstrumentPeriodMeta {
   secid: string;
   listingStartDate: string;
@@ -27,15 +35,27 @@ export interface InstrumentPeriodMeta {
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Проверяет, что дата в формате YYYY-MM-DD является корректным календарным будним днём (пн–пт). */
 export function isTradingWeekday(dateStr: string): boolean {
   if (!DATE_REGEX.test(dateStr)) return false;
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
-  if (Number.isNaN(dt.getTime())) return false;
+  if (
+    Number.isNaN(dt.getTime()) ||
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return false;
+  }
   const day = dt.getUTCDay();
   return day !== 0 && day !== 6;
 }
 
+/**
+ * Валидирует рыночный бар: критические ошибки переводят бар в `EXCLUDED`,
+ * некритичные аномалии (нулевой оборот, скачок >42%, нарушение High/Low) — в `DATA_WARNING`.
+ */
 export function validateMarketBar(
   bar: RawBarInput,
   prevClose: number | null,
@@ -115,6 +135,7 @@ export function validateMarketBar(
   };
 }
 
+/** Единичное замечание или подтверждение по итогам аудита качества данных. */
 export interface DataAuditFinding {
   secid: string;
   check: string;
@@ -122,6 +143,7 @@ export interface DataAuditFinding {
   details: string;
 }
 
+/** Сводный отчёт полного аудита репозитория исторических данных. */
 export interface FullDataAuditReport {
   checkedAt: string;
   totalBarsChecked: number;

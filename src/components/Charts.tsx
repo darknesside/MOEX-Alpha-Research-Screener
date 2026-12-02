@@ -1,3 +1,7 @@
+/**
+ * @file SVG-компоненты визуализации: график цены и маркеров сигналов, двойная кривая капитала (Gross/Net, TRAIN/TEST)
+ * и график ежедневной оценки стоимости портфеля.
+ */
 import React, { useState } from 'react';
 
 interface PricePoint {
@@ -15,6 +19,7 @@ interface SignalMarker {
   netReturnPct: number;
 }
 
+/** Интерактивный линейный SVG-график цены закрытия за 90 сессий с маркерами исторических сигналов. */
 export function PriceSignalChart({
   bars,
   markers = [],
@@ -160,6 +165,7 @@ export function PriceSignalChart({
   );
 }
 
+/** Сравнительная кривая капитала (база = 100) до и после издержек с границей разделения TRAIN и TEST/OOS. */
 export function DualEquityChart({
   points,
   trainEndDate,
@@ -264,6 +270,7 @@ export function DualEquityChart({
   );
 }
 
+/** График динамики стоимости мультилинейного портфеля в рублях. */
 export function PortfolioEquityChart({
   points,
 }: {

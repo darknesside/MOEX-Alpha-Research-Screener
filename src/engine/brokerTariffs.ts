@@ -1,16 +1,23 @@
+/**
+ * @file Пресеты тарифов российских брокеров (БКС, ВТБ, Т-Инвестиции, Финам, эталон ТЗ)
+ * и функции расчёта суммарной комиссии с учётом биржевых сборов и фьючерсов FORTS.
+ */
+
+/** Описание тарифного плана брокера для моделирования издержек в бэктесте и дневнике. */
 export interface BrokerTariffPreset {
   id: string;
   broker: 'БКС' | 'ВТБ' | 'Т-Инвестиции' | 'Финам' | 'Эталон';
   tariffName: string;
   label: string;
-  commissionBuyBps: number; // % * 100 (e.g. 0.05% = 5.0 bps)
+  commissionBuyBps: number; // % * 100 (например, 0.05% = 5.0 б.п.)
   commissionSellBps: number;
-  exchangeFeeBps: number; // MOEX taker clearing+exchange fee when billed on top (~3.0 bps = 0.03%)
-  futuresContractFeeRub: number; // Fixed fee per FORTS contract + exchange fee
+  exchangeFeeBps: number; // Биржевой + клиринговый сбор MOEX тейкера (~3.0 б.п. = 0.03%), если не включён
+  futuresContractFeeRub: number; // Фиксированный сбор за 1 контракт FORTS (брокер + биржа)
   monthlyFeeNote: string;
   description: string;
 }
 
+/** Справочник поддерживаемых брокерских тарифов. */
 export const BROKER_TARIFFS: BrokerTariffPreset[] = [
   {
     id: 'tz_base_345',
@@ -134,10 +141,15 @@ export const BROKER_TARIFFS: BrokerTariffPreset[] = [
   },
 ];
 
+/** Возвращает тариф брокера по идентификатору или эталонный тариф по умолчанию. */
 export function getBrokerTariff(id?: string): BrokerTariffPreset {
   return BROKER_TARIFFS.find((t) => t.id === id) ?? BROKER_TARIFFS[0];
 }
 
+/**
+ * Рассчитывает полную round-trip комиссию (вход + выход) в базисных пунктах (б.п.).
+ * Для парных/спредовых сделок учитываются обе ноги и ориентировочный сбор FORTS.
+ */
 export function calcBrokerRoundTripCommissionBps(
   tariff: Pick<BrokerTariffPreset, 'commissionBuyBps' | 'commissionSellBps' | 'exchangeFeeBps' | 'futuresContractFeeRub'>,
   isPairOrSpread: boolean

@@ -1,3 +1,7 @@
+/**
+ * @file Вкладка «Скринер сигналов»: таблица актуальных сигналов по закрытию последней сессии,
+ * фильтры по стратегии/сектору/силе/обороту, пересчёт издержек под тариф брокера и экспорт в CSV.
+ */
 import React, { useMemo, useState } from 'react';
 import { RefreshCw, Search, ArrowUpDown, AlertTriangle, Download } from 'lucide-react';
 import {
@@ -6,6 +10,7 @@ import {
   getBrokerTariff,
 } from '../engine/brokerTariffs.ts';
 
+/** Строка активного сигнала скринера, обогащённая данными эмитента и стратегии. */
 export interface ScreenerSignalRow {
   id: number;
   signalDate: string;
@@ -35,6 +40,7 @@ export interface ScreenerSignalRow {
   reasonSummary: string;
 }
 
+/** Представление ежедневного скринера с пересчётом чистой доходности под выбранный брокерский тариф. */
 export function ScreenerView({
   signals,
   signalDate,

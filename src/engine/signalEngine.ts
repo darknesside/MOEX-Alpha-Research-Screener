@@ -1,13 +1,19 @@
+/**
+ * @file Движок генерации торговых сигналов по стратегиям H1–H7:
+ * базис акция/фьючерс (H1), секторная реверсия (H2), сырьевые/валютные факторы (H3),
+ * Point-in-Time оценка P/E (H4), закрытые гипотезы (H5/H6) и парный трейдинг (H7).
+ */
 import { PairUniverseMode, SignalDirection, StrategyParamSchema } from '../types/quant.ts';
 import { BarPoint, MarketDataset, getKeyRateForDate } from './marketCache.ts';
 
+/** Оценённый сигнал, сформированный по закрытию торговой сессии `signalDate`. */
 export interface EvaluatedSignal {
   secid: string;
   pairSecid: string | null;
   strategyCode: string;
   direction: SignalDirection;
   signalDate: string;
-  signalStrength: number; // 0..100 normalized score (never labeled as probability)
+  signalStrength: number; // Нормализованная оценка 0..100 (не является вероятностью)
   deviationMetricName: string;
   deviationValue: number;
   closePrice: number;
@@ -59,6 +65,7 @@ const COMMODITY_FACTOR_MAP: Record<string, string> = {
   ALRS: 'GOLD',
 };
 
+/** Описание торговой пары для стратегии парного арбитража H7. */
 export interface PairDefinition {
   legA: string;
   legB: string;
@@ -66,6 +73,7 @@ export interface PairDefinition {
   label: string;
 }
 
+/** Справочник пар ао/ап и фундаментальных отраслевых аналогов на Московской бирже для H7. */
 export const H7_PAIR_DEFINITIONS: PairDefinition[] = [
   { legA: 'SBER', legB: 'SBERP', kind: 'ord_pref', label: 'Сбербанк ао / ап' },
   { legA: 'SNGS', legB: 'SNGSP', kind: 'ord_pref', label: 'Сургутнефтегаз ао / ап' },
@@ -165,6 +173,7 @@ function getAvgTurnover(bars: BarPoint[], idx: number, window = 20): number {
   return cnt > 0 ? sum / cnt : 0;
 }
 
+/** Отношение текущего дневного оборота к среднему обороту за предыдущие 40 сессий. */
 export function getTurnoverRatio40d(bars: BarPoint[], idx: number): number {
   if (idx < 40) return 1.0;
   let sum = 0;
@@ -175,6 +184,7 @@ export function getTurnoverRatio40d(bars: BarPoint[], idx: number): number {
   return avg > 0 ? bars[idx].turnoverRub / avg : 1.0;
 }
 
+/** Средний истинный диапазон ATR(period) в процентах от скорректированной цены закрытия. */
 export function computeAtrPct(bars: BarPoint[], idx: number, period = 14): number | null {
   if (idx < period) return null;
   let trSum = 0;
@@ -197,6 +207,7 @@ export function computeAtrPct(bars: BarPoint[], idx: number, period = 14): numbe
   return Number(((atr / curClose) * 100).toFixed(2));
 }
 
+/** Результат оценки сигналов за сессию со статистикой отсева защитных фильтров. */
 export interface SignalEvaluationResult {
   signals: EvaluatedSignal[];
   regimeFilteredCount: number;
@@ -204,6 +215,10 @@ export interface SignalEvaluationResult {
   atrFilteredCount: number;
 }
 
+/**
+ * Рассчитывает сигналы выбранной стратегии на дату `dateStr` с учётом рыночного режима (RVI),
+ * дивидендной отсечки, фильтра волатильности ATR и ликвидности.
+ */
 export function evaluateSignalsWithStats(
   dataset: MarketDataset,
   strategyCode: string,
@@ -445,10 +460,19 @@ export function evaluateSignalsWithStats(
         if (snapshots.length < 2) continue;
 
         const latestPit = snapshots[snapshots.length - 1];
-        const pubBar = dataset.barBySecidDate.get(inst.secid)?.get(latestPit.effectiveTradeDate);
-        if (!pubBar || pubBar.close <= 0) continue;
+        let pubBar = dataset.barBySecidDate.get(inst.secid)?.get(latestPit.effectiveTradeDate);
+        if (!pubBar) {
+          for (let k = 0; k <= barIdx; k++) {
+            const cand = stockBars[k];
+            if (cand.tradeDate >= latestPit.effectiveTradeDate && cand.adjClose > 0) {
+              pubBar = cand;
+              break;
+            }
+          }
+        }
+        if (!pubBar || pubBar.adjClose <= 0) continue;
 
-        const impliedPeToday = latestPit.pe * (barToday.close / pubBar.close);
+        const impliedPeToday = latestPit.pe * (barToday.adjClose / pubBar.adjClose);
         const histPeValues = snapshots.map((s) => s.pe);
         const meanPe = mean(histPeValues);
         const sdPe = Math.max(0.4, stdDev(histPeValues));
@@ -799,6 +823,7 @@ export function evaluateSignalsWithStats(
   };
 }
 
+/** Упрощённая обёртка над `evaluateSignalsWithStats`, возвращающая только массив сигналов. */
 export function evaluateSignalsForDate(
   dataset: MarketDataset,
   strategyCode: string,
