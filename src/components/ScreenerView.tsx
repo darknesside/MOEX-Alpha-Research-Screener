@@ -1,0 +1,512 @@
+import React, { useMemo, useState } from 'react';
+import { RefreshCw, Search, ArrowUpDown, AlertTriangle } from 'lucide-react';
+import {
+  BROKER_TARIFFS,
+  calcBrokerRoundTripCommissionBps,
+  getBrokerTariff,
+} from '../engine/brokerTariffs.ts';
+
+export interface ScreenerSignalRow {
+  id: number;
+  signalDate: string;
+  plannedEntryDate: string;
+  secid: string;
+  pairSecid: string | null;
+  instrumentName: string;
+  sector: string;
+  avgDailyTurnoverRub: number;
+  strategyCode: string;
+  strategyName: string;
+  direction: string;
+  signalStrength: number;
+  deviationMetricName: string;
+  deviationValue: number;
+  closePrice: number;
+  plannedEntryPrice: number;
+  holdingDays: number;
+  expectedGrossReturnPct: number;
+  expectedCostBps: number;
+  expectedNetReturnPct: number;
+  histMeanNetReturnPct: number;
+  histWinRatePct: number;
+  sampleSize: number;
+  verificationStatus: string;
+  dataQualityFlag: string;
+  reasonSummary: string;
+}
+
+export function ScreenerView({
+  signals,
+  signalDate,
+  plannedEntryDate,
+  loading,
+  refreshing,
+  onRefresh,
+  onSelectSignal,
+  brokerTariffId: controlledBrokerTariffId,
+  onChangeBrokerTariff,
+}: {
+  signals: ScreenerSignalRow[];
+  signalDate: string;
+  plannedEntryDate: string;
+  loading: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onSelectSignal: (id: number) => void;
+  brokerTariffId?: string;
+  onChangeBrokerTariff?: (id: string) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [strategyFilter, setStrategyFilter] = useState('ALL');
+  const [sectorFilter, setSectorFilter] = useState('ALL');
+  const [directionFilter, setDirectionFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [minStrength, setMinStrength] = useState(0);
+  const [minTurnoverBln, setMinTurnoverBln] = useState(0);
+  const [maxHoldDays, setMaxHoldDays] = useState(30);
+  const [sortBy, setSortBy] = useState<'strength' | 'netReturn' | 'sampleSize'>('strength');
+  const [internalBrokerTariffId, setInternalBrokerTariffId] = useState<string>('bcs_trader');
+  const brokerTariffId = controlledBrokerTariffId ?? internalBrokerTariffId;
+  const setBrokerTariffId = (id: string) => {
+    setInternalBrokerTariffId(id);
+    onChangeBrokerTariff?.(id);
+  };
+
+  const selectedTariff = useMemo(() => getBrokerTariff(brokerTariffId), [brokerTariffId]);
+
+  const adjustedSignals = useMemo(() => {
+    return signals.map((s) => {
+      const isPair = s.direction === 'Pair / Spread';
+      const baseCommBps = 3.45 * 2 * (isPair ? 2 : 1) + (isPair ? 0.5 : 0);
+      const brokerCommBps = calcBrokerRoundTripCommissionBps(selectedTariff, isPair);
+      const deltaBps = brokerCommBps - baseCommBps;
+      return {
+        ...s,
+        displayCostBps: Number(Math.max(0, s.expectedCostBps + deltaBps).toFixed(1)),
+        displayNetReturnPct: Number((s.histMeanNetReturnPct - deltaBps / 100).toFixed(2)),
+      };
+    });
+  }, [signals, selectedTariff]);
+
+  const sectors = useMemo(
+    () => ['ALL', ...Array.from(new Set(signals.map((s) => s.sector)))],
+    [signals]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toUpperCase();
+    const list = adjustedSignals.filter((s) => {
+      if (
+        q &&
+        !s.secid.toUpperCase().includes(q) &&
+        !s.instrumentName.toUpperCase().includes(q)
+      ) {
+        return false;
+      }
+      if (strategyFilter !== 'ALL' && s.strategyCode !== strategyFilter) return false;
+      if (sectorFilter !== 'ALL' && s.sector !== sectorFilter) return false;
+      if (directionFilter !== 'ALL' && s.direction !== directionFilter) return false;
+      if (statusFilter !== 'ALL' && s.verificationStatus !== statusFilter) return false;
+      if (s.signalStrength < minStrength) return false;
+      if (s.avgDailyTurnoverRub < minTurnoverBln * 1e9) return false;
+      if (s.holdingDays > maxHoldDays) return false;
+      return true;
+    });
+
+    const rankStatus: Record<string, number> = {
+      'OOS Confirmed': 4,
+      Promising: 3,
+      Monitoring: 2,
+      Research: 1,
+    };
+
+    return list.sort((a, b) => {
+      if (sortBy === 'netReturn') return b.displayNetReturnPct - a.displayNetReturnPct;
+      if (sortBy === 'sampleSize') return b.sampleSize - a.sampleSize;
+      const diffStrength = b.signalStrength - a.signalStrength;
+      if (Math.abs(diffStrength) >= 5) return diffStrength;
+      return (rankStatus[b.verificationStatus] ?? 0) - (rankStatus[a.verificationStatus] ?? 0);
+    });
+  }, [
+    adjustedSignals,
+    search,
+    strategyFilter,
+    sectorFilter,
+    directionFilter,
+    statusFilter,
+    minStrength,
+    minTurnoverBln,
+    maxHoldDays,
+    sortBy,
+  ]);
+
+  const oosCount = adjustedSignals.filter((s) => s.verificationStatus === 'OOS Confirmed').length;
+  const avgNet =
+    adjustedSignals.length > 0
+      ? adjustedSignals.reduce((acc, s) => acc + s.displayNetReturnPct, 0) / adjustedSignals.length
+      : 0;
+
+  return (
+    <div className="space-y-6">
+      {/* KPI Strip — single clean container with hairline dividers */}
+      <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+        <div className="p-4">
+          <div className="text-xs text-slate-500">Активных сигналов</div>
+          <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+            {signals.length}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            Отфильтровано: {filtered.length} · Закрытие {signalDate}
+          </div>
+        </div>
+
+        <div className="p-4">
+          <div className="text-xs text-slate-500">Подтверждено OOS</div>
+          <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-emerald-700">
+            {oosCount}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            По статусу OOS Confirmed
+          </div>
+        </div>
+
+        <div className="p-4">
+          <div className="text-xs text-slate-500">Средняя ист. сделка (нетто)</div>
+          <div
+            className={`mt-1 font-mono tabular-nums text-2xl font-semibold ${
+              avgNet >= 0 ? 'text-slate-900' : 'text-rose-700'
+            }`}
+          >
+            {avgNet >= 0 ? '+' : ''}
+            {avgNet.toFixed(2)}%
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            Тариф: {selectedTariff.broker} «{selectedTariff.tariffName}» + проскальзывание
+          </div>
+        </div>
+
+        <div className="p-4">
+          <div className="text-xs text-slate-500">Планируемый вход</div>
+          <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+            {plannedEntryDate}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            На открытии следующей торговой сессии
+          </div>
+        </div>
+      </div>
+
+      {/* Filters Toolbar */}
+      <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+            <div className="relative flex-1 max-w-xs">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Тикер или эмитент..."
+                className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
+              {['ALL', 'H2', 'H3', 'H1', 'H4'].map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setStrategyFilter(code)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                    strategyFilter === code
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {code === 'ALL' ? 'Все гипотезы' : code}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={refreshing}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Пересчёт...' : 'Пересчитать сигналы'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 pt-2 border-t border-slate-100 text-xs">
+          <label className="block lg:col-span-2">
+            <span className="text-slate-500 block mb-1">Брокер (расчёт издержек)</span>
+            <select
+              value={brokerTariffId}
+              onChange={(e) => setBrokerTariffId(e.target.value)}
+              className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-900 font-medium"
+            >
+              {BROKER_TARIFFS.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block">
+            <span className="text-slate-500 block mb-1">Сектор</span>
+            <select
+              value={sectorFilter}
+              onChange={(e) => setSectorFilter(e.target.value)}
+              className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-800"
+            >
+              {sectors.map((sec) => (
+                <option key={sec} value={sec}>
+                  {sec === 'ALL' ? 'Все сектора' : sec}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block">
+            <span className="text-slate-500 block mb-1">Направление</span>
+            <select
+              value={directionFilter}
+              onChange={(e) => setDirectionFilter(e.target.value)}
+              className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-800"
+            >
+              <option value="ALL">Все</option>
+              <option value="Long">Long</option>
+              <option value="Short">Short</option>
+              <option value="Pair / Spread">Pair / Spread</option>
+            </select>
+          </label>
+
+          <label className="block">
+            <span className="text-slate-500 block mb-1">Статус проверки</span>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-800"
+            >
+              <option value="ALL">Любой статус</option>
+              <option value="OOS Confirmed">OOS Confirmed</option>
+              <option value="Promising">Promising</option>
+              <option value="Monitoring">Monitoring</option>
+              <option value="Research">Research</option>
+            </select>
+          </label>
+
+          <label className="block">
+            <span className="text-slate-500 block mb-1">Мин. ликвидность</span>
+            <select
+              value={minTurnoverBln}
+              onChange={(e) => setMinTurnoverBln(Number(e.target.value))}
+              className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-800 font-mono"
+            >
+              <option value={0}>Любая</option>
+              <option value={1}>≥ 1.0 млрд ₽</option>
+              <option value={2}>≥ 2.0 млрд ₽</option>
+              <option value={4}>≥ 4.0 млрд ₽</option>
+            </select>
+          </label>
+
+          <label className="block">
+            <span className="text-slate-500 block mb-1">Сила / Горизонт</span>
+            <div className="flex gap-1">
+              <select
+                value={minStrength}
+                onChange={(e) => setMinStrength(Number(e.target.value))}
+                className="w-1/2 border border-slate-300 rounded px-1.5 py-1.5 bg-white text-slate-800 font-mono"
+              >
+                <option value={0}>Сила ≥0</option>
+                <option value={55}>≥55</option>
+                <option value={65}>≥65</option>
+                <option value={75}>≥75</option>
+              </select>
+              <select
+                value={maxHoldDays}
+                onChange={(e) => setMaxHoldDays(Number(e.target.value))}
+                className="w-1/2 border border-slate-300 rounded px-1.5 py-1.5 bg-white text-slate-800 font-mono"
+              >
+                <option value={30}>≤30д</option>
+                <option value={10}>≤10д</option>
+                <option value={5}>≤5д</option>
+              </select>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      {/* Main Screener Table */}
+      <div className="bg-white border border-slate-200 rounded-md overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs text-slate-600">
+            Нажмите на строку для открытия карточки сигнала, графика и истории OOS
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+            <span className="text-slate-500">Сортировка:</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'strength' | 'netReturn' | 'sampleSize')}
+              className="border border-slate-300 rounded px-2 py-1 bg-white text-slate-800"
+            >
+              <option value="strength">Сила и надёжность</option>
+              <option value="netReturn">Ист. доходность (нетто)</option>
+              <option value="sampleSize">Размер выборки</option>
+            </select>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="p-6 space-y-2">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="h-10 bg-slate-100 animate-pulse rounded" />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center space-y-3">
+            <p className="text-sm text-slate-600">
+              По выбранным фильтрам активные сигналы на дату закрытия {signalDate} не найдены.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setStrategyFilter('ALL');
+                setSectorFilter('ALL');
+                setDirectionFilter('ALL');
+                setStatusFilter('ALL');
+                setMinStrength(0);
+                setMinTurnoverBln(0);
+                setMaxHoldDays(30);
+              }}
+              className="px-4 py-1.5 text-xs font-medium border border-slate-300 rounded-md text-slate-700 hover:bg-slate-50"
+            >
+              Сбросить фильтры
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
+                  <th className="text-left py-2.5 px-3 font-medium">Инструмент</th>
+                  <th className="text-left py-2.5 px-3 font-medium">Стратегия</th>
+                  <th className="text-left py-2.5 px-3 font-medium">Напр.</th>
+                  <th className="text-right py-2.5 px-3 font-medium">Сила</th>
+                  <th className="text-right py-2.5 px-3 font-medium">Отклонение</th>
+                  <th className="text-right py-2.5 px-3 font-medium">Закрытие</th>
+                  <th className="text-center py-2.5 px-3 font-medium">Вход / Горизонт</th>
+                  <th className="text-right py-2.5 px-3 font-medium">Ист. валовая</th>
+                  <th className="text-right py-2.5 px-3 font-medium">Издержки</th>
+                  <th className="text-right py-2.5 px-3 font-medium">После изд.</th>
+                  <th className="text-right py-2.5 px-3 font-medium">Выборка</th>
+                  <th className="text-left py-2.5 px-3 font-medium">Статус</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filtered.map((s) => (
+                  <tr
+                    key={s.id}
+                    onClick={() => onSelectSignal(s.id)}
+                    className="hover:bg-blue-50/40 cursor-pointer transition-colors"
+                  >
+                    <td className="py-2.5 px-3">
+                      <div className="font-mono font-semibold text-slate-900">
+                        {s.secid}
+                        {s.pairSecid && (
+                          <span className="text-slate-400 font-normal"> / {s.pairSecid}</span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate max-w-[180px]">
+                        {s.instrumentName} · {s.sector}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className="font-mono font-medium text-slate-800">{s.strategyCode}</span>
+                      <div className="text-[11px] text-slate-500 truncate max-w-[150px]">
+                        {s.strategyName.replace(/^H\d\.\s*/, '')}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 font-medium whitespace-nowrap">
+                      <span
+                        className={
+                          s.direction === 'Long'
+                            ? 'text-emerald-700'
+                            : s.direction === 'Short'
+                            ? 'text-rose-700'
+                            : 'text-blue-700'
+                        }
+                      >
+                        {s.direction}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
+                      {s.signalStrength.toFixed(0)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      <span className="text-slate-900">{s.deviationValue.toFixed(2)}</span>
+                      <div className="text-[10px] text-slate-400">Z-score</div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-800">
+                      {s.closePrice.toFixed(2)} ₽
+                    </td>
+                    <td className="py-2.5 px-3 text-center font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {s.plannedEntryDate.slice(5)} · {s.holdingDays}д
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                      {s.expectedGrossReturnPct >= 0 ? '+' : ''}
+                      {s.expectedGrossReturnPct.toFixed(2)}%
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-500">
+                      -{s.displayCostBps.toFixed(1)} б.п.
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
+                        s.displayNetReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {s.displayNetReturnPct >= 0 ? '+' : ''}
+                      {s.displayNetReturnPct.toFixed(2)}%
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                      {s.sampleSize}
+                      <div className="text-[10px] text-slate-400">WR {s.histWinRatePct.toFixed(0)}%</div>
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`font-medium ${
+                            s.verificationStatus === 'OOS Confirmed'
+                              ? 'text-emerald-700'
+                              : s.verificationStatus === 'Promising'
+                              ? 'text-blue-700'
+                              : s.verificationStatus === 'Monitoring'
+                              ? 'text-amber-700'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {s.verificationStatus}
+                        </span>
+                        {s.dataQualityFlag !== 'OK' && (
+                          <span title="Data Warning">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

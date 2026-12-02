@@ -1,0 +1,27 @@
+name: MOEX Daily Screener & Data Quality Pipeline
+
+on:
+  schedule:
+    # Запуск ежедневно в 19:25 МСК (16:25 UTC) после закрытия основной сессии TQBR
+    - cron: "25 16 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  moex-daily-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check & build verification
+        run: |
+          npm run lint
+          npm run build

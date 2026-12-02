@@ -1,0 +1,6 @@
+{
+  "name": "MOEX-Alpha-Research Screener",
+  "description": "Исследовательский и оперативный скринер краткосрочных торговых неэффективностей российского фондового рынка (Московская биржа).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

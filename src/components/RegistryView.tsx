@@ -1,0 +1,220 @@
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+import { BacktestMetrics, CostStressPoint, YearlyStat } from '../types/quant.ts';
+
+export interface ExperimentRow {
+  id: number;
+  experimentCode: string;
+  strategyCode: string;
+  strategyVersion: string;
+  paramsJson: Record<string, unknown>;
+  paramsHash: string;
+  dateFrom: string;
+  dateTo: string;
+  trainEndDate: string;
+  instrumentsCount: number;
+  tradesCount: number;
+  commissionBps: number;
+  slippageModel: string;
+  slippageBps: number;
+  trainMetrics: BacktestMetrics;
+  testMetrics: BacktestMetrics;
+  yearlyBreakdown: YearlyStat[];
+  costSensitivity: CostStressPoint[];
+  status: string;
+  isNegativeResult: boolean;
+  notes: string;
+  createdAt: string;
+}
+
+export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) {
+  const [strategyFilter, setStrategyFilter] = useState('ALL');
+  const [onlyNegative, setOnlyNegative] = useState<'ALL' | 'POSITIVE' | 'NEGATIVE'>('ALL');
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+
+  const filtered = useMemo(() => {
+    return experiments.filter((e) => {
+      if (strategyFilter !== 'ALL' && e.strategyCode !== strategyFilter) return false;
+      if (onlyNegative === 'NEGATIVE' && !e.isNegativeResult) return false;
+      if (onlyNegative === 'POSITIVE' && e.isNegativeResult) return false;
+      return true;
+    });
+  }, [experiments, strategyFilter, onlyNegative]);
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">
+            Реестр исследований (Research Registry)
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Хранение всех проведённых экспериментов, включая отрицательные и закрытые гипотезы (H5, H6), для предотвращения случайного подбора параметров.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <select
+            value={strategyFilter}
+            onChange={(e) => setStrategyFilter(e.target.value)}
+            className="border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+          >
+            <option value="ALL">Все стратегии</option>
+            {['H1', 'H2', 'H3', 'H4', 'H5', 'H6'].map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+
+          <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
+            {(
+              [
+                ['ALL', 'Все результаты'],
+                ['POSITIVE', 'Перспективные'],
+                ['NEGATIVE', 'Отрицательные / Закрытые'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setOnlyNegative(k)}
+                className={`px-2.5 py-1 rounded transition-colors whitespace-nowrap shrink-0 ${
+                  onlyNegative === k ? 'bg-white text-slate-900 shadow-xs font-medium' : 'text-slate-600'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-md overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
+                <th className="text-left py-2.5 px-3 font-medium">ID / Дата</th>
+                <th className="text-left py-2.5 px-3 font-medium">Стратегия</th>
+                <th className="text-left py-2.5 px-3 font-medium">Период TRAIN / TEST</th>
+                <th className="text-right py-2.5 px-3 font-medium">Сделок</th>
+                <th className="text-right py-2.5 px-3 font-medium">Издержки</th>
+                <th className="text-right py-2.5 px-3 font-medium">TRAIN Net</th>
+                <th className="text-right py-2.5 px-3 font-medium">TEST Net</th>
+                <th className="text-right py-2.5 px-3 font-medium">TEST Sharpe</th>
+                <th className="text-left py-2.5 px-3 font-medium">Статус</th>
+                <th className="py-2.5 px-3" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.map((exp) => {
+                const isExp = expandedId === exp.id;
+                return (
+                  <React.Fragment key={exp.id}>
+                    <tr
+                      onClick={() => setExpandedId(isExp ? null : exp.id)}
+                      className="hover:bg-slate-50 cursor-pointer"
+                    >
+                      <td className="py-2.5 px-3 font-mono">
+                        <div className="font-semibold text-slate-900">{exp.experimentCode}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {exp.createdAt ? exp.createdAt.slice(0, 10) : exp.dateTo}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono">
+                        {exp.strategyCode} · {exp.strategyVersion}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
+                        {exp.dateFrom} → {exp.trainEndDate} → {exp.dateTo}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {exp.tradesCount}
+                        <div className="text-[10px] text-slate-400">{exp.instrumentsCount} бумаг</div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
+                        {exp.commissionBps} + {exp.slippageBps} б.п.
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-mono tabular-nums ${
+                          exp.trainMetrics.netReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                        }`}
+                      >
+                        {exp.trainMetrics.netReturnPct >= 0 ? '+' : ''}
+                        {exp.trainMetrics.netReturnPct.toFixed(2)}%
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
+                          exp.testMetrics.netReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                        }`}
+                      >
+                        {exp.testMetrics.netReturnPct >= 0 ? '+' : ''}
+                        {exp.testMetrics.netReturnPct.toFixed(2)}%
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {exp.testMetrics.sharpeRatio.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap font-medium">
+                        <span
+                          className={
+                            exp.status === 'OOS Confirmed' || exp.status === 'Promising'
+                              ? 'text-emerald-700'
+                              : exp.status === 'Archived' || exp.status === 'Failed'
+                              ? 'text-rose-700'
+                              : 'text-slate-700'
+                          }
+                        >
+                          {exp.status}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-400">
+                        {isExp ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      </td>
+                    </tr>
+                    {isExp && (
+                      <tr className="bg-slate-50/70">
+                        <td colSpan={10} className="p-4 border-t border-slate-200 space-y-3">
+                          <div className="text-xs text-slate-700">
+                            <span className="font-semibold text-slate-900">Вывод эксперимента: </span>
+                            {exp.notes}
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                            <div>
+                              <div className="font-semibold text-slate-800 mb-1">
+                                Параметры (хэш {exp.paramsHash})
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-600 bg-white border border-slate-200 rounded p-2.5">
+                                {Object.entries(exp.paramsJson)
+                                  .map(([k, v]) => `${k}: ${String(v)}`)
+                                  .join(' · ')}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="font-semibold text-slate-800 mb-1">
+                                Устойчивость к комиссиям
+                              </div>
+                              <div className="flex flex-wrap gap-3 bg-white border border-slate-200 rounded p-2.5 font-mono text-[11px]">
+                                {exp.costSensitivity.map((c) => (
+                                  <span key={c.commissionPerSideBps}>
+                                    {c.commissionPerSideBps} б.п.:{' '}
+                                    <strong className={c.profitable ? 'text-emerald-700' : 'text-rose-700'}>
+                                      {c.netReturnPct.toFixed(1)}%
+                                    </strong>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

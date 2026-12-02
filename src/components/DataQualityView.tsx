@@ -1,0 +1,499 @@
+import React, { useEffect, useState } from 'react';
+import { RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { useAuth } from '../context/AuthContext.tsx';
+
+interface DataOverviewResponse {
+  sources: Array<{
+    code: string;
+    name: string;
+    category: string;
+    dataComposition: string;
+    historicalDepth: string;
+    updateFrequency: string;
+    qualityRating: string;
+    termsOfUse: string;
+    knownLimitations: string;
+    lastSyncAt: string | null;
+    status: string;
+  }>;
+  instruments: Array<{
+    secid: string;
+    name: string;
+    assetType: string;
+    sector: string;
+    currency: string;
+    lotSize: number;
+    listingStartDate: string;
+    delistingDate: string | null;
+    isActive: boolean;
+    avgDailyTurnoverRub: number;
+  }>;
+  corporateEvents: Array<{
+    secid: string;
+    eventType: string;
+    exDate: string;
+    announcementDate: string;
+    valueNumeric: number;
+    currency: string;
+    description: string;
+  }>;
+  pitFinancials: Array<{
+    secid: string;
+    reportPeriod: string;
+    standard: string;
+    publicationDate: string;
+    effectiveTradeDate: string;
+    isRestatement: boolean;
+    pe: number;
+    evEbitda: number;
+    fcfYield: number;
+    debtEbitda: number;
+  }>;
+  ingestionLogs: Array<{
+    id: number;
+    sourceCode: string;
+    runType: string;
+    startedAt: string;
+    recordsFetched: number;
+    recordsInserted: number;
+    duplicatesSkipped: number;
+    warningsCount: number;
+    errorsCount: number;
+    status: string;
+    summary: string;
+  }>;
+  qualitySummary: {
+    total_bars: number;
+    hourly_bars?: number;
+    ok_bars: number;
+    warning_bars: number;
+    excluded_bars: number;
+    min_date: string;
+    max_date: string;
+  };
+}
+
+export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) {
+  const { apiFetch } = useAuth();
+  const [data, setData] = useState<DataOverviewResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [syncingFull, setSyncingFull] = useState(false);
+  const [auditing, setAuditing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [auditReport, setAuditReport] = useState<{
+    checkedAt: string;
+    totalBarsChecked: number;
+    instrumentsChecked: number;
+    ohlcErrorsCount: number;
+    calendarGapWarnings: number;
+    survivorshipViolations: number;
+    pitLookaheadViolations: number;
+    duplicateCount: number;
+    overallStatus: string;
+    findings: Array<{ secid: string; check: string; severity: string; details: string }>;
+  } | null>(null);
+  const [subTab, setSubTab] = useState<'sources' | 'universe' | 'events' | 'pit' | 'logs'>('sources');
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch<DataOverviewResponse>('/api/data/overview');
+      setData(res);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const handleSync = async () => {
+    setSyncing(true);
+    setSyncMsg(null);
+    try {
+      const res = await apiFetch<{ summary: string }>('/api/data/sync-moex', { method: 'POST' });
+      setSyncMsg(res.summary);
+      await loadData();
+      onDataSynced();
+    } catch (err) {
+      setSyncMsg(err instanceof Error ? err.message : 'Ошибка синхронизации с MOEX ISS');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleFullSync = async () => {
+    setSyncingFull(true);
+    setSyncMsg(null);
+    try {
+      const res = await apiFetch<{ summary: string }>('/api/data/sync-moex-full', { method: 'POST' });
+      setSyncMsg(res.summary);
+      await loadData();
+      onDataSynced();
+    } catch (err) {
+      setSyncMsg(err instanceof Error ? err.message : 'Ошибка полной перезагрузки истории MOEX ISS');
+    } finally {
+      setSyncingFull(false);
+    }
+  };
+
+  const handleAudit = async () => {
+    setAuditing(true);
+    setSyncMsg(null);
+    try {
+      const report = await apiFetch<NonNullable<typeof auditReport>>('/api/data/audit', {
+        method: 'POST',
+      });
+      setAuditReport(report);
+      await loadData();
+    } catch (err) {
+      setSyncMsg(err instanceof Error ? err.message : 'Ошибка аудита качества данных');
+    } finally {
+      setAuditing(false);
+    }
+  };
+
+  if (loading && !data) {
+    return <div className="h-64 bg-white border border-slate-200 rounded-md animate-pulse" />;
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Data Repository Health & Sync */}
+      <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">
+            Хранилище данных MOEX, валидация качества и корпоративные события
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Раздельное хранение сырых и нормализованных рядов без перезаписи истории, контроль дублей и учёт делистингов (защита от survivorship bias).
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleAudit}
+            disabled={auditing || syncingFull}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            {auditing ? 'Проверка...' : 'Проверить качество данных'}
+          </button>
+          <button
+            type="button"
+            onClick={handleSync}
+            disabled={syncing || syncingFull}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-slate-300 bg-white text-slate-900 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            {syncing ? 'Синхронизация...' : 'Докачать свежие дни'}
+          </button>
+          <button
+            type="button"
+            onClick={handleFullSync}
+            disabled={syncingFull || syncing}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingFull ? 'animate-spin' : ''}`} />
+            {syncingFull ? 'Загрузка истории 2022–н.в....' : 'Перезагрузить реальную историю MOEX'}
+          </button>
+        </div>
+      </div>
+
+      {syncMsg && (
+        <div className="p-3 bg-blue-50 border border-blue-200 text-blue-900 text-xs rounded-md">
+          {syncMsg}
+        </div>
+      )}
+
+      {auditReport && (
+        <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-slate-900">
+              Отчёт аудита качества данных ({auditReport.overallStatus})
+            </div>
+            <div className="text-xs font-mono tabular-nums text-slate-600">
+              Баров: {auditReport.totalBarsChecked.toLocaleString('ru-RU')} · Ошибок OHLC: {auditReport.ohlcErrorsCount} · Дублей: {auditReport.duplicateCount} · Нарушений PIT/Survivorship: {auditReport.pitLookaheadViolations + auditReport.survivorshipViolations}
+            </div>
+          </div>
+          <div className="divide-y divide-slate-100 text-xs">
+            {auditReport.findings.map((f, idx) => (
+              <div key={idx} className="py-1.5 flex items-center justify-between gap-4">
+                <span className="font-mono font-semibold text-slate-800 w-24 shrink-0">{f.secid}</span>
+                <span className="text-slate-600 w-44 shrink-0">{f.check}</span>
+                <span className="flex-1 text-slate-700">{f.details}</span>
+                <span
+                  className={`font-medium shrink-0 ${
+                    f.severity === 'OK'
+                      ? 'text-emerald-700'
+                      : f.severity === 'WARNING'
+                      ? 'text-amber-700'
+                      : 'text-rose-700'
+                  }`}
+                >
+                  {f.severity}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {data && (
+        <>
+          {/* Quality Summary KPIs */}
+          <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+            <div className="p-4">
+              <div className="text-xs text-slate-500">Баров в PostgreSQL (1d / 1h)</div>
+              <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+                {Number(data.qualitySummary.total_bars).toLocaleString('ru-RU')}
+              </div>
+              <div className="text-xs text-slate-500 mt-1 font-mono">
+                {data.qualitySummary.min_date} — {data.qualitySummary.max_date} · 1h:{' '}
+                {Number(data.qualitySummary.hourly_bars ?? 0).toLocaleString('ru-RU')}
+              </div>
+            </div>
+
+            <div className="p-4">
+              <div className="text-xs text-slate-500">Валидных баров (OK)</div>
+              <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-emerald-700">
+                {Number(data.qualitySummary.ok_bars).toLocaleString('ru-RU')}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Прошли все проверки календаря и OHLC
+              </div>
+            </div>
+
+            <div className="p-4">
+              <div className="text-xs text-slate-500">Data Warning / Аномалии</div>
+              <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-amber-700">
+                {Number(data.qualitySummary.warning_bars)}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Помечены в скринере без искажения
+              </div>
+            </div>
+
+            <div className="p-4">
+              <div className="text-xs text-slate-500">Архивных бумаг (Survivorship)</div>
+              <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+                {data.instruments.filter((i) => !i.isActive).length}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Включая POLY и YNDX в истории тестов
+              </div>
+            </div>
+          </div>
+
+          {/* Sub-navigation Tabs */}
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-md w-fit text-xs">
+            {(
+              [
+                ['sources', 'Источники данных'],
+                ['universe', 'Инструменты и состав рынка'],
+                ['events', 'Корпоративные события'],
+                ['pit', 'Отчётность PIT (H4)'],
+                ['logs', 'Журнал загрузок'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSubTab(id)}
+                className={`px-3 py-1.5 rounded font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  subTab === id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {subTab === 'sources' && (
+            <div className="bg-white border border-slate-200 rounded-md divide-y divide-slate-200">
+              {data.sources.map((src) => (
+                <div key={src.code} className="p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-sm font-semibold text-slate-900">{src.name}</div>
+                    <div className="text-xs text-slate-500 font-mono">
+                      {src.code} · {src.category} · Качество: {src.qualityRating}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-700">
+                    <div>
+                      <span className="font-medium text-slate-900">Состав и глубина: </span>
+                      {src.dataComposition} ({src.historicalDepth})
+                    </div>
+                    <div>
+                      <span className="font-medium text-slate-900">Обновление и условия: </span>
+                      {src.updateFrequency}. {src.termsOfUse}
+                    </div>
+                  </div>
+                  <div className="text-xs text-amber-800">
+                    <span className="font-medium">Известные ограничения: </span>
+                    {src.knownLimitations}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {subTab === 'universe' && (
+            <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
+                    <th className="text-left py-2.5 px-3">Тикер</th>
+                    <th className="text-left py-2.5 px-3">Наименование</th>
+                    <th className="text-left py-2.5 px-3">Тип / Сектор</th>
+                    <th className="text-left py-2.5 px-3">Исторический период</th>
+                    <th className="text-right py-2.5 px-3">Ср. оборот (млрд ₽/д)</th>
+                    <th className="text-left py-2.5 px-3">Статус</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.instruments.map((inst) => (
+                    <tr key={inst.secid}>
+                      <td className="py-2 px-3 font-mono font-semibold text-slate-900">{inst.secid}</td>
+                      <td className="py-2 px-3 text-slate-800">{inst.name}</td>
+                      <td className="py-2 px-3 text-slate-600">
+                        {inst.assetType} · {inst.sector}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-slate-600">
+                        {inst.listingStartDate} — {inst.delistingDate ?? 'по н.в.'}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        {inst.avgDailyTurnoverRub > 0
+                          ? (inst.avgDailyTurnoverRub / 1e9).toFixed(2)
+                          : '—'}
+                      </td>
+                      <td className="py-2 px-3">
+                        {inst.isActive ? (
+                          <span className="text-emerald-700 font-medium">Активен</span>
+                        ) : (
+                          <span className="text-amber-700 font-medium">Делистинг (в истории)</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {subTab === 'events' && (
+            <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
+                    <th className="text-left py-2.5 px-3">Дата события (Ex-date)</th>
+                    <th className="text-left py-2.5 px-3">Тикер</th>
+                    <th className="text-left py-2.5 px-3">Тип</th>
+                    <th className="text-left py-2.5 px-3">Раскрытие</th>
+                    <th className="text-left py-2.5 px-3">Описание</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.corporateEvents.map((ev, i) => (
+                    <tr key={i}>
+                      <td className="py-2 px-3 font-mono text-slate-800">{ev.exDate}</td>
+                      <td className="py-2 px-3 font-mono font-semibold text-slate-900">{ev.secid}</td>
+                      <td className="py-2 px-3 font-mono text-slate-600">{ev.eventType}</td>
+                      <td className="py-2 px-3 font-mono text-slate-500">{ev.announcementDate}</td>
+                      <td className="py-2 px-3 text-slate-700">{ev.description}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {subTab === 'pit' && (
+            <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
+                    <th className="text-left py-2.5 px-3">Тикер</th>
+                    <th className="text-left py-2.5 px-3">Период</th>
+                    <th className="text-left py-2.5 px-3">Дата публикации</th>
+                    <th className="text-left py-2.5 px-3">Первая сессия PIT</th>
+                    <th className="text-right py-2.5 px-3">P/E</th>
+                    <th className="text-right py-2.5 px-3">EV/EBITDA</th>
+                    <th className="text-right py-2.5 px-3">FCF Yield</th>
+                    <th className="text-right py-2.5 px-3">Debt/EBITDA</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                  {data.pitFinancials.map((p, i) => (
+                    <tr key={i}>
+                      <td className="py-2 px-3 font-semibold text-slate-900">
+                        {p.secid} {p.isRestatement ? '(испр.)' : ''}
+                      </td>
+                      <td className="py-2 px-3 text-slate-700">
+                        {p.reportPeriod} · {p.standard}
+                      </td>
+                      <td className="py-2 px-3 text-slate-600">{p.publicationDate}</td>
+                      <td className="py-2 px-3 text-blue-700">{p.effectiveTradeDate}</td>
+                      <td className="py-2 px-3 text-right">{p.pe.toFixed(2)}x</td>
+                      <td className="py-2 px-3 text-right">{p.evEbitda.toFixed(2)}x</td>
+                      <td className="py-2 px-3 text-right">{p.fcfYield.toFixed(1)}%</td>
+                      <td className="py-2 px-3 text-right">{p.debtEbitda.toFixed(2)}x</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {subTab === 'logs' && (
+            <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
+                    <th className="text-left py-2.5 px-3">Время запуска</th>
+                    <th className="text-left py-2.5 px-3">Источник / Тип</th>
+                    <th className="text-right py-2.5 px-3">Получено</th>
+                    <th className="text-right py-2.5 px-3">Новых</th>
+                    <th className="text-right py-2.5 px-3">Дублей</th>
+                    <th className="text-left py-2.5 px-3">Статус</th>
+                    <th className="text-left py-2.5 px-3">Сводка</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.ingestionLogs.map((log) => (
+                    <tr key={log.id}>
+                      <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">
+                        {log.startedAt.slice(0, 19).replace('T', ' ')}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-slate-800">
+                        {log.sourceCode} · {log.runType}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">{log.recordsFetched}</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">{log.recordsInserted}</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">{log.duplicatesSkipped}</td>
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        {log.status === 'SUCCESS' ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> {log.status}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                            <AlertTriangle className="w-3.5 h-3.5" /> {log.status}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-slate-700">{log.summary}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

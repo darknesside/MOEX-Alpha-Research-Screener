@@ -1,0 +1,846 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { desc, eq, sql } from 'drizzle-orm';
+import { db } from './src/db/index.ts';
+import {
+  alertSettings,
+  corporateEvents,
+  dataSources,
+  ingestionLogs,
+  instruments,
+  marketBars,
+  paperTrades,
+  pitFinancials,
+  portfolioSimulations,
+  researchExperiments,
+  screenerSignals,
+  strategies,
+} from './src/db/schema.ts';
+import { AuthRequest, requireAuth } from './src/middleware/auth.ts';
+import {
+  ensureMarketRepositorySeeded,
+  runFullDataQualityAudit,
+  syncFullHistoricalDataFromMoex,
+  syncLatestFromMoexIss,
+} from './src/engine/dataCollector.ts';
+import { loadMarketDataset } from './src/engine/marketCache.ts';
+import { hashBacktestParams, runBacktestOnDataset } from './src/engine/backtestEngine.ts';
+import { runPortfolioSimulation } from './src/engine/portfolioSimulator.ts';
+import {
+  buildTelegramDigestText,
+  getSignalDetailPayload,
+  refreshDailyScreener,
+} from './src/engine/screenerService.ts';
+import { getBrokerTariff } from './src/engine/brokerTariffs.ts';
+import { fetchAllowlistedText } from './src/engine/moexClient.ts';
+import { BacktestRequest, PortfolioSimRequest } from './src/types/quant.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '2mb' }));
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, service: 'moex-alpha-research' });
+});
+
+let bootstrapLock: Promise<void> | null = null;
+
+async function bootstrapIfNeeded() {
+  if (bootstrapLock) return bootstrapLock;
+  bootstrapLock = (async () => {
+    await ensureMarketRepositorySeeded();
+    const existingSignals = await db
+      .select({ id: screenerSignals.id })
+      .from(screenerSignals)
+      .where(eq(screenerSignals.isActive, true))
+      .limit(1);
+
+    if (existingSignals.length === 0) {
+      const dataset = await loadMarketDataset();
+      await refreshDailyScreener(dataset);
+    }
+  })();
+  try {
+    await bootstrapLock;
+  } finally {
+    bootstrapLock = null;
+  }
+}
+
+// Authenticated user & workspace readiness
+app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    res.json({
+      uid: req.user?.uid,
+      email: req.user?.email,
+      name: req.user?.name ?? req.user?.email,
+    });
+  } catch (error) {
+    console.error('Error in /api/me:', error);
+    res.status(500).json({ error: 'Не удалось инициализировать рабочее пространство.' });
+  }
+});
+
+// Screener signals
+app.get('/api/screener/signals', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    const [signals, instRows, stratRows] = await Promise.all([
+      db
+        .select()
+        .from(screenerSignals)
+        .where(eq(screenerSignals.isActive, true))
+        .orderBy(desc(screenerSignals.signalStrength)),
+      db.select().from(instruments),
+      db.select().from(strategies),
+    ]);
+
+    const instMap = new Map(instRows.map((i) => [i.secid, i]));
+    const stratMap = new Map(stratRows.map((s) => [s.code, s]));
+
+    const enriched = signals.map((sig) => {
+      const inst = instMap.get(sig.secid);
+      const strat = stratMap.get(sig.strategyCode);
+      return {
+        ...sig,
+        instrumentName: inst?.shortName ?? sig.secid,
+        sector: inst?.sector ?? 'Прочее',
+        avgDailyTurnoverRub: inst?.avgDailyTurnoverRub ?? 0,
+        strategyName: strat?.name ?? sig.strategyCode,
+      };
+    });
+
+    res.json({
+      signals: enriched,
+      strategies: stratRows,
+      signalDate: signals[0]?.signalDate ?? '2026-12-01',
+      plannedEntryDate: signals[0]?.plannedEntryDate ?? '2026-12-02',
+    });
+  } catch (error) {
+    console.error('Failed to fetch screener signals:', error);
+    res.status(500).json({ error: 'Ошибка загрузки сигналов скринера.' });
+  }
+});
+
+app.post('/api/screener/refresh', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const result = await refreshDailyScreener(dataset);
+    res.json(result);
+  } catch (error) {
+    console.error('Failed to refresh screener:', error);
+    res.status(500).json({ error: 'Ошибка пересчёта ежедневных сигналов.' });
+  }
+});
+
+app.get('/api/screener/signals/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Некорректный идентификатор сигнала.' });
+    }
+    const dataset = await loadMarketDataset();
+    const detail = await getSignalDetailPayload(dataset, id);
+    if (!detail) {
+      return res.status(404).json({ error: 'Сигнал не найден.' });
+    }
+    res.json(detail);
+  } catch (error) {
+    console.error('Failed to fetch signal detail:', error);
+    res.status(500).json({ error: 'Ошибка загрузки карточки сигнала.' });
+  }
+});
+
+// Strategies
+app.get('/api/strategies', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    const rows = await db.select().from(strategies);
+    res.json(rows);
+  } catch (error) {
+    console.error('Failed to fetch strategies:', error);
+    res.status(500).json({ error: 'Ошибка загрузки списка гипотез.' });
+  }
+});
+
+app.patch('/api/strategies/:code/status', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const code = String(req.params.code).toUpperCase();
+    const allowed = ['Research', 'Data Blocked', 'Failed', 'Promising', 'OOS Confirmed', 'Monitoring', 'Archived'];
+    const status = String(req.body?.status ?? '');
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ error: 'Недопустимый статус стратегии.' });
+    }
+    const [updated] = await db
+      .update(strategies)
+      .set({ status, updatedAt: new Date() })
+      .where(eq(strategies.code, code))
+      .returning();
+
+    if (!updated) {
+      return res.status(404).json({ error: 'Стратегия не найдена.' });
+    }
+    res.json(updated);
+  } catch (error) {
+    console.error('Failed to update strategy status:', error);
+    res.status(500).json({ error: 'Не удалось обновить статус стратегии.' });
+  }
+});
+
+// Backtest Engine
+app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body as BacktestRequest;
+    if (!body?.strategyCode || !body?.params || !body?.dateFrom || !body?.dateTo || !body?.trainEndDate) {
+      return res.status(400).json({ error: 'Укажите стратегию, параметры и период TRAIN/TEST.' });
+    }
+    if (body.trainEndDate <= body.dateFrom || body.trainEndDate >= body.dateTo) {
+      return res.status(400).json({ error: 'Граница TRAIN/TEST должна находиться строго внутри периода исследования.' });
+    }
+
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const strat = dataset.strategiesList.find((s) => s.code === body.strategyCode);
+    if (!strat) {
+      return res.status(404).json({ error: 'Выбранная стратегия не найдена.' });
+    }
+
+    const paramsHash = hashBacktestParams(body);
+    const prevMatches = await db
+      .select()
+      .from(researchExperiments)
+      .where(eq(researchExperiments.paramsHash, paramsHash))
+      .orderBy(desc(researchExperiments.createdAt))
+      .limit(1);
+
+    const existingForStrat =
+      prevMatches[0] ??
+      (strat.isClosed
+        ? (
+            await db
+              .select()
+              .from(researchExperiments)
+              .where(eq(researchExperiments.strategyCode, body.strategyCode))
+              .orderBy(desc(researchExperiments.createdAt))
+              .limit(1)
+          )[0]
+        : undefined);
+
+    if ((strat.isClosed || prevMatches.length > 0) && !body.forceRerunClosed) {
+      return res.status(409).json({
+        warningType: strat.isClosed ? 'CLOSED_HYPOTHESIS' : 'DUPLICATE_EXPERIMENT',
+        message: strat.isClosed
+          ? `${strat.name} является закрытой исследовательской гипотезой (${strat.closedReason ?? 'отрицательные результаты в реестре'}). Повторный запуск требует явного подтверждения.`
+          : `Аналогичная конфигурация (${prevMatches[0].experimentCode}, статус ${prevMatches[0].status}) уже зафиксирована в реестре исследований.`,
+        previousExperiment: existingForStrat ?? null,
+      });
+    }
+
+    const result = runBacktestOnDataset(dataset, body);
+    if (existingForStrat) {
+      result.duplicateWarning = {
+        exists: true,
+        previousCode: existingForStrat.experimentCode,
+        previousDate: existingForStrat.createdAt.toISOString().slice(0, 10),
+        previousStatus: existingForStrat.status,
+        isNegative: existingForStrat.isNegativeResult,
+      };
+    }
+
+    const tariff = body.brokerTariffId ? getBrokerTariff(body.brokerTariffId) : null;
+    const effectivePerSideBps = Number(
+      (((body.commissionBuyBps + body.commissionSellBps) / 2) + (body.exchangeFeeBps ?? 0)).toFixed(2)
+    );
+
+    await db.insert(researchExperiments).values({
+      experimentCode: result.experimentCode,
+      strategyCode: result.strategyCode,
+      strategyVersion: result.strategyVersion,
+      paramsJson: result.params,
+      paramsHash: result.paramsHash,
+      dateFrom: result.dateFrom,
+      dateTo: result.dateTo,
+      trainEndDate: result.trainEndDate,
+      instrumentsCount: result.instrumentsCount,
+      tradesCount: result.tradesCount,
+      commissionBps: effectivePerSideBps,
+      slippageModel: body.slippageModel,
+      slippageBps: body.slippageBps,
+      trainMetrics: result.trainMetrics,
+      testMetrics: result.testMetrics,
+      yearlyBreakdown: result.yearlyBreakdown,
+      tickerBreakdown: result.tickerBreakdown,
+      costSensitivity: result.costSensitivity,
+      withoutBestTrades: result.withoutBestTrades,
+      status: result.recommendedStatus,
+      isNegativeResult: result.isNegativeResult,
+      notes:
+        body.notes?.trim() ||
+        `Бэктест ${result.strategyCode} (${result.strategyVersion}): ${result.tradesCount} сделок, тариф ${tariff ? tariff.label : `${effectivePerSideBps} б.п./стор.`}, проскальзывание ${body.slippageModel} (${body.slippageBps} б.п.).`,
+      userUid: req.user?.uid ?? 'anonymous',
+    });
+
+    res.json(result);
+  } catch (error) {
+    console.error('Backtest error:', error);
+    res.status(500).json({ error: 'Ошибка выполнения исторического тестирования.' });
+  }
+});
+
+// Research Registry
+app.get('/api/research/experiments', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    const rows = await db
+      .select()
+      .from(researchExperiments)
+      .orderBy(desc(researchExperiments.createdAt));
+    res.json(rows);
+  } catch (error) {
+    console.error('Failed to fetch experiments:', error);
+    res.status(500).json({ error: 'Ошибка загрузки реестра исследований.' });
+  }
+});
+
+// Portfolio Simulator
+app.post('/api/portfolio/simulate', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body as PortfolioSimRequest;
+    if (!body?.initialCapitalRub || !Array.isArray(body.strategyCodes) || body.strategyCodes.length === 0) {
+      return res.status(400).json({ error: 'Укажите начальный капитал и хотя бы одну стратегию.' });
+    }
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const simResult = runPortfolioSimulation(dataset, body);
+
+    const effectivePortfolioCommBps = Number(
+      (
+        ((body.commissionBuyBps ?? body.commissionBps) + (body.commissionSellBps ?? body.commissionBps)) /
+          2 +
+        (body.exchangeFeeBps ?? 0)
+      ).toFixed(2)
+    );
+
+    const [saved] = await db
+      .insert(portfolioSimulations)
+      .values({
+        name: body.name || `Портфель ${body.strategyCodes.join('+')}`,
+        initialCapitalRub: body.initialCapitalRub,
+        positionSizePct: body.positionSizePct,
+        maxSingleStockPct: body.maxSingleStockPct,
+        maxStrategyPct: body.maxStrategyPct,
+        maxConcurrentPositions: body.maxConcurrentPositions,
+        commissionBps: effectivePortfolioCommBps,
+        slippageBps: body.slippageBps,
+        strategyCodes: body.strategyCodes,
+        dateFrom: body.dateFrom,
+        dateTo: body.dateTo,
+        summaryMetrics: simResult.summaryMetrics,
+        equityCurve: simResult.equityCurve,
+        strategyAttribution: simResult.strategyAttribution,
+        executedTradesCount: simResult.executedTradesCount,
+        skippedDueToLiquidity: simResult.skippedDueToLiquidity,
+        skippedDueToCapital: simResult.skippedDueToCapital,
+        userUid: req.user?.uid ?? 'anonymous',
+      })
+      .returning();
+
+    res.json({ ...simResult, id: saved.id });
+  } catch (error) {
+    console.error('Portfolio simulation error:', error);
+    res.status(500).json({ error: 'Ошибка моделирования портфеля.' });
+  }
+});
+
+app.get('/api/portfolio/simulations', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    const rows = await db
+      .select()
+      .from(portfolioSimulations)
+      .orderBy(desc(portfolioSimulations.createdAt))
+      .limit(15);
+    res.json(rows);
+  } catch (error) {
+    console.error('Failed to fetch portfolio simulations:', error);
+    res.status(500).json({ error: 'Ошибка загрузки симуляций портфеля.' });
+  }
+});
+
+// Data Quality, Sources, Corporate Events, PIT Financials
+app.get('/api/data/overview', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    const [sources, instRows, events, pitRows, logs, barStats] = await Promise.all([
+      db.select().from(dataSources),
+      db.select().from(instruments),
+      db.select().from(corporateEvents).orderBy(desc(corporateEvents.exDate)),
+      db.select().from(pitFinancials).orderBy(desc(pitFinancials.effectiveTradeDate)).limit(40),
+      db.select().from(ingestionLogs).orderBy(desc(ingestionLogs.startedAt)).limit(20),
+      db.execute(sql`
+        SELECT
+          COUNT(*) FILTER (WHERE timeframe = '1d')::int AS total_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1h')::int AS hourly_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'OK')::int AS ok_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'DATA_WARNING')::int AS warning_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'EXCLUDED')::int AS excluded_bars,
+          MIN(trade_date) FILTER (WHERE timeframe = '1d') AS min_date,
+          MAX(trade_date) FILTER (WHERE timeframe = '1d') AS max_date
+        FROM market_bars
+      `),
+    ]);
+
+    res.json({
+      sources,
+      instruments: instRows,
+      corporateEvents: events,
+      pitFinancials: pitRows,
+      ingestionLogs: logs,
+      qualitySummary: barStats.rows[0] ?? {
+        total_bars: 0,
+        hourly_bars: 0,
+        ok_bars: 0,
+        warning_bars: 0,
+        excluded_bars: 0,
+        min_date: '2022-01-03',
+        max_date: '2026-12-01',
+      },
+    });
+  } catch (error) {
+    console.error('Data overview error:', error);
+    res.status(500).json({ error: 'Ошибка загрузки метаданных и контроля качества.' });
+  }
+});
+
+app.post('/api/data/sync-moex', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const syncRes = await syncLatestFromMoexIss();
+    const dataset = await loadMarketDataset();
+    await refreshDailyScreener(dataset);
+    res.json(syncRes);
+  } catch (error) {
+    console.error('MOEX sync error:', error);
+    res.status(500).json({ error: 'Ошибка синхронизации с MOEX ISS.' });
+  }
+});
+
+app.post('/api/data/sync-moex-full', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    const syncRes = await syncFullHistoricalDataFromMoex({ purgeExisting: true });
+    const dataset = await loadMarketDataset();
+    const screenerRes = await refreshDailyScreener(dataset);
+    res.json({ ...syncRes, ...screenerRes });
+  } catch (error) {
+    console.error('MOEX full historical sync error:', error);
+    res.status(500).json({ error: 'Ошибка полной загрузки исторических данных MOEX ISS.' });
+  }
+});
+
+app.post('/api/data/audit', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const report = await runFullDataQualityAudit();
+    res.json(report);
+  } catch (error) {
+    console.error('Data audit error:', error);
+    res.status(500).json({ error: 'Ошибка выполнения аудита качества данных.' });
+  }
+});
+
+// Paper Trading Journal CRUD
+app.get('/api/paper-trades', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    const rows = await db
+      .select()
+      .from(paperTrades)
+      .orderBy(desc(paperTrades.createdAt))
+      .limit(200);
+    res.json(rows);
+  } catch (error) {
+    console.error('Failed to fetch paper trades:', error);
+    res.status(500).json({ error: 'Ошибка загрузки журнала бумажных сделок.' });
+  }
+});
+
+app.post('/api/paper-trades', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    const secid = String(body.secid ?? '').trim().toUpperCase();
+    const strategyCode = String(body.strategyCode ?? '').trim().toUpperCase();
+    const direction = String(body.direction ?? '');
+    const brokerTariffId = String(body.brokerTariffId ?? 'bcs_trader');
+    const signalDate = String(body.signalDate ?? '');
+    const entryDate = String(body.entryDate ?? '');
+    const plannedEntryPrice = Number(body.plannedEntryPrice);
+    const actualEntryPrice = Number(body.actualEntryPrice);
+    const notionalRub = Number(body.notionalRub);
+    const signalId = body.signalId ? Number(body.signalId) : null;
+    const pairSecid = body.pairSecid ? String(body.pairSecid).trim().slice(0, 40) : null;
+    const notes = String(body.notes ?? '').slice(0, 500);
+
+    if (
+      !/^[A-Z0-9_-]{2,20}$/.test(secid) ||
+      !/^H[1-6]$/.test(strategyCode) ||
+      !['Long', 'Short', 'Pair / Spread'].includes(direction) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(signalDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(entryDate) ||
+      !Number.isFinite(plannedEntryPrice) ||
+      plannedEntryPrice <= 0 ||
+      !Number.isFinite(actualEntryPrice) ||
+      actualEntryPrice <= 0 ||
+      !Number.isFinite(notionalRub) ||
+      notionalRub < 1000
+    ) {
+      return res.status(400).json({ error: 'Некорректные параметры сделки для дневника.' });
+    }
+
+    const tariff = getBrokerTariff(brokerTariffId);
+    const isPair = direction === 'Pair / Spread';
+    const legs = isPair ? 2 : 1;
+    const entryCommBps =
+      direction === 'Short'
+        ? tariff.commissionSellBps + tariff.exchangeFeeBps
+        : isPair
+        ? tariff.commissionBuyBps + tariff.commissionSellBps + tariff.exchangeFeeBps * 2
+        : tariff.commissionBuyBps + tariff.exchangeFeeBps;
+    const commissionRub = Number((notionalRub * (entryCommBps / 10000)).toFixed(2));
+
+    // Entry slippage vs planned open price (positive means worse fill)
+    const rawSlipRatio =
+      direction === 'Short'
+        ? (plannedEntryPrice - actualEntryPrice) / plannedEntryPrice
+        : (actualEntryPrice - plannedEntryPrice) / plannedEntryPrice;
+    const slippageRub = Number((notionalRub * rawSlipRatio * legs).toFixed(2));
+
+    const [created] = await db
+      .insert(paperTrades)
+      .values({
+        signalId: Number.isInteger(signalId) && signalId! > 0 ? signalId : null,
+        secid,
+        pairSecid,
+        strategyCode,
+        direction,
+        brokerTariffId: tariff.id,
+        signalDate,
+        entryDate,
+        plannedEntryPrice,
+        actualEntryPrice,
+        notionalRub,
+        commissionRub,
+        fundingCostRub: 0,
+        slippageRub,
+        netPnlRub: Number((-commissionRub - slippageRub).toFixed(2)),
+        netReturnPct: Number((((-commissionRub - slippageRub) / notionalRub) * 100).toFixed(3)),
+        status: 'OPEN',
+        notes,
+        userUid: req.user?.uid ?? 'workspace',
+      })
+      .returning();
+
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Create paper trade error:', error);
+    res.status(500).json({ error: 'Ошибка записи сделки в дневник.' });
+  }
+});
+
+app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Некорректный идентификатор сделки.' });
+    }
+
+    const [existing] = await db.select().from(paperTrades).where(eq(paperTrades.id, id)).limit(1);
+    if (!existing) {
+      return res.status(404).json({ error: 'Сделка не найдена.' });
+    }
+
+    const actionStatus = String(req.body?.status ?? 'CLOSED');
+    if (actionStatus === 'CANCELLED') {
+      const [updated] = await db
+        .update(paperTrades)
+        .set({ status: 'CANCELLED', closedAt: new Date() })
+        .where(eq(paperTrades.id, id))
+        .returning();
+      return res.json(updated);
+    }
+
+    const actualExitPrice = Number(req.body?.actualExitPrice);
+    const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
+    const fundingRateAnnualPct = Math.max(0, Number(req.body?.fundingRateAnnualPct ?? 18.0));
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
+
+    if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) {
+      return res.status(400).json({ error: 'Укажите корректную фактическую цену и дату закрытия.' });
+    }
+
+    const tariff = getBrokerTariff(existing.brokerTariffId);
+    const isPair = existing.direction === 'Pair / Spread';
+    const exitCommBps =
+      existing.direction === 'Short'
+        ? tariff.commissionBuyBps + tariff.exchangeFeeBps
+        : isPair
+        ? tariff.commissionBuyBps + tariff.commissionSellBps + tariff.exchangeFeeBps * 2
+        : tariff.commissionSellBps + tariff.exchangeFeeBps;
+    const exitCommRub = existing.notionalRub * (exitCommBps / 10000);
+    const totalCommissionRub = Number((existing.commissionRub + exitCommRub).toFixed(2));
+
+    const calDays = Math.max(
+      1,
+      Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${existing.entryDate}T00:00:00Z`)) / 86400_000)
+    );
+    const fundingCostRub =
+      existing.direction === 'Short'
+        ? Number((existing.notionalRub * (fundingRateAnnualPct / 100) * (calDays / 365)).toFixed(2))
+        : 0;
+
+    let grossReturnRatio = 0;
+    if (existing.direction === 'Long' || isPair) {
+      grossReturnRatio = actualExitPrice / existing.actualEntryPrice - 1;
+    } else if (existing.direction === 'Short') {
+      grossReturnRatio = existing.actualEntryPrice / actualExitPrice - 1;
+    }
+
+    const grossPnlRub = existing.notionalRub * grossReturnRatio;
+    const netPnlRub = Number((grossPnlRub - totalCommissionRub - fundingCostRub - existing.slippageRub).toFixed(2));
+    const netReturnPct = Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
+
+    const [updated] = await db
+      .update(paperTrades)
+      .set({
+        actualExitPrice,
+        plannedExitPrice: actualExitPrice,
+        exitDate,
+        commissionRub: totalCommissionRub,
+        fundingCostRub,
+        netPnlRub,
+        netReturnPct,
+        status: 'CLOSED',
+        notes,
+        closedAt: new Date(),
+      })
+      .where(eq(paperTrades.id, id))
+      .returning();
+
+    res.json(updated);
+  } catch (error) {
+    console.error('Close paper trade error:', error);
+    res.status(500).json({ error: 'Ошибка закрытия бумажной сделки.' });
+  }
+});
+
+app.delete('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Некорректный идентификатор сделки.' });
+    }
+    const deleted = await db.delete(paperTrades).where(eq(paperTrades.id, id)).returning({ id: paperTrades.id });
+    if (deleted.length === 0) {
+      return res.status(404).json({ error: 'Сделка не найдена.' });
+    }
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Delete paper trade error:', error);
+    res.status(500).json({ error: 'Ошибка удаления сделки из дневника.' });
+  }
+});
+
+// Telegram Daily Digest Alert Settings & Sending
+app.get('/api/alerts/config', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    const [existing] = await db
+      .select()
+      .from(alertSettings)
+      .where(eq(alertSettings.channelType, 'telegram'))
+      .limit(1);
+
+    const botTokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+    if (!existing) {
+      return res.json({
+        channelType: 'telegram',
+        chatId: '',
+        enabled: false,
+        minSignalStrength: 60,
+        onlyOosConfirmed: false,
+        sendTimeMsk: '19:15',
+        botTokenConfigured,
+        lastSentAt: null,
+        lastStatus: botTokenConfigured
+          ? 'Укажите Chat ID и включите уведомления'
+          : 'Добавьте секрет TELEGRAM_BOT_TOKEN в переменные окружения сервера',
+      });
+    }
+
+    res.json({
+      channelType: existing.channelType,
+      chatId: existing.chatId,
+      enabled: existing.enabled,
+      minSignalStrength: existing.minSignalStrength,
+      onlyOosConfirmed: existing.onlyOosConfirmed,
+      sendTimeMsk: existing.sendTimeMsk,
+      botTokenConfigured,
+      lastSentAt: existing.lastSentAt ? existing.lastSentAt.toISOString() : null,
+      lastStatus: existing.lastStatus,
+    });
+  } catch (error) {
+    console.error('Get alert config error:', error);
+    res.status(500).json({ error: 'Ошибка загрузки настроек уведомлений.' });
+  }
+});
+
+app.post('/api/alerts/config', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const chatId = String(req.body?.chatId ?? '').trim();
+    const enabled = Boolean(req.body?.enabled);
+    const minSignalStrength = Math.max(0, Math.min(100, Number(req.body?.minSignalStrength ?? 60)));
+    const onlyOosConfirmed = Boolean(req.body?.onlyOosConfirmed);
+    const sendTimeMsk = String(req.body?.sendTimeMsk ?? '19:15').trim();
+
+    if (chatId && !/^(-?\d{4,20}|@[a-zA-Z0-9_]{4,32})$/.test(chatId)) {
+      return res.status(400).json({ error: 'Некорректный Telegram Chat ID (укажите числовой ID или @username канала).' });
+    }
+    if (!/^\d{2}:\d{2}$/.test(sendTimeMsk)) {
+      return res.status(400).json({ error: 'Укажите время отправки в формате ЧЧ:ММ (МСК).' });
+    }
+
+    const botTokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+    const [saved] = await db
+      .insert(alertSettings)
+      .values({
+        channelType: 'telegram',
+        chatId,
+        enabled,
+        minSignalStrength,
+        onlyOosConfirmed,
+        sendTimeMsk,
+        lastStatus: enabled ? 'Активно' : 'Отключено',
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: alertSettings.channelType,
+        set: {
+          chatId,
+          enabled,
+          minSignalStrength,
+          onlyOosConfirmed,
+          sendTimeMsk,
+          lastStatus: enabled ? 'Настройки сохранены' : 'Отключено',
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+
+    res.json({
+      channelType: saved.channelType,
+      chatId: saved.chatId,
+      enabled: saved.enabled,
+      minSignalStrength: saved.minSignalStrength,
+      onlyOosConfirmed: saved.onlyOosConfirmed,
+      sendTimeMsk: saved.sendTimeMsk,
+      botTokenConfigured,
+      lastSentAt: saved.lastSentAt ? saved.lastSentAt.toISOString() : null,
+      lastStatus: saved.lastStatus,
+    });
+  } catch (error) {
+    console.error('Save alert config error:', error);
+    res.status(500).json({ error: 'Ошибка сохранения настроек Telegram.' });
+  }
+});
+
+app.post('/api/alerts/send-test', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    const [cfg] = await db
+      .select()
+      .from(alertSettings)
+      .where(eq(alertSettings.channelType, 'telegram'))
+      .limit(1);
+
+    const activeSignals = await db
+      .select()
+      .from(screenerSignals)
+      .where(eq(screenerSignals.isActive, true))
+      .orderBy(desc(screenerSignals.signalStrength));
+
+    const digestText = buildTelegramDigestText(
+      activeSignals,
+      cfg?.minSignalStrength ?? 60,
+      cfg?.onlyOosConfirmed ?? false
+    );
+
+    if (!botToken) {
+      return res.status(400).json({
+        error: 'Серверная переменная TELEGRAM_BOT_TOKEN не задана. Добавьте токен бота в Secrets панели приложения.',
+        previewText: digestText,
+      });
+    }
+    if (!cfg?.chatId) {
+      return res.status(400).json({
+        error: 'Укажите и сохраните Telegram Chat ID перед отправкой.',
+        previewText: digestText,
+      });
+    }
+
+    const tgUrl = `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`;
+    await fetchAllowlistedText(tgUrl, {
+      method: 'POST',
+      timeoutMs: 10000,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: cfg.chatId,
+        text: digestText,
+      }),
+    });
+
+    await db
+      .update(alertSettings)
+      .set({
+        lastSentAt: new Date(),
+        lastStatus: `Отправлено (${activeSignals.length} сигналов в сводке)`,
+        updatedAt: new Date(),
+      })
+      .where(eq(alertSettings.channelType, 'telegram'));
+
+    res.json({ ok: true, previewText: digestText });
+  } catch (error) {
+    console.error('Telegram send error:', error);
+    res.status(502).json({
+      error: error instanceof Error ? `Ошибка отправки в Telegram API: ${error.message}` : 'Ошибка отправки в Telegram API',
+    });
+  }
+});
+
+async function startServer() {
+  const port = Number(process.env.PORT ?? 3000);
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`MOEX-Alpha-Research server listening on port ${port}`);
+  });
+}
+
+startServer();

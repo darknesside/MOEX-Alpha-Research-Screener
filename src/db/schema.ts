@@ -1,0 +1,287 @@
+import {
+  boolean,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+
+export const users = pgTable('users', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  email: text('email').notNull(),
+  displayName: text('display_name'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const dataSources = pgTable('data_sources', {
+  id: serial('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  name: text('name').notNull(),
+  category: text('category').notNull(),
+  dataComposition: text('data_composition').notNull(),
+  historicalDepth: text('historical_depth').notNull(),
+  updateFrequency: text('update_frequency').notNull(),
+  qualityRating: text('quality_rating').notNull(),
+  termsOfUse: text('terms_of_use').notNull(),
+  knownLimitations: text('known_limitations').notNull(),
+  lastSyncAt: timestamp('last_sync_at'),
+  status: text('status').notNull().default('Active'),
+});
+
+export const instruments = pgTable('instruments', {
+  id: serial('id').primaryKey(),
+  secid: text('secid').notNull().unique(),
+  name: text('name').notNull(),
+  shortName: text('short_name').notNull(),
+  assetType: text('asset_type').notNull(), // stock | pref | future | index | commodity | fx
+  sector: text('sector').notNull(),
+  currency: text('currency').notNull().default('RUB'),
+  lotSize: integer('lot_size').notNull().default(1),
+  underlyingSecid: text('underlying_secid'),
+  expiryDate: text('expiry_date'),
+  listingStartDate: text('listing_start_date').notNull().default('2022-01-01'),
+  delistingDate: text('delisting_date'),
+  isActive: boolean('is_active').notNull().default(true),
+  avgDailyTurnoverRub: doublePrecision('avg_daily_turnover_rub').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const rawMarketData = pgTable(
+  'raw_market_data',
+  {
+    id: serial('id').primaryKey(),
+    sourceCode: text('source_code').notNull(),
+    secid: text('secid').notNull(),
+    tradeDate: text('trade_date').notNull(),
+    payloadJson: jsonb('payload_json').notNull(),
+    fetchedAt: timestamp('fetched_at').defaultNow().notNull(),
+    checksum: text('checksum').notNull(),
+  },
+  (table) => [
+    index('raw_market_secid_date_idx').on(table.secid, table.tradeDate),
+  ]
+);
+
+export const marketBars = pgTable(
+  'market_bars',
+  {
+    id: serial('id').primaryKey(),
+    secid: text('secid').notNull(),
+    tradeDate: text('trade_date').notNull(), // YYYY-MM-DD
+    timeframe: text('timeframe').notNull().default('1d'),
+    open: doublePrecision('open').notNull(),
+    high: doublePrecision('high').notNull(),
+    low: doublePrecision('low').notNull(),
+    close: doublePrecision('close').notNull(),
+    adjClose: doublePrecision('adj_close').notNull(),
+    volume: doublePrecision('volume').notNull(),
+    turnoverRub: doublePrecision('turnover_rub').notNull(),
+    openInterest: doublePrecision('open_interest'),
+    isValid: boolean('is_valid').notNull().default(true),
+    qualityFlag: text('quality_flag').notNull().default('OK'), // OK | DATA_WARNING | EXCLUDED
+    fetchedAt: timestamp('fetched_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('market_bars_secid_date_tf_uidx').on(table.secid, table.tradeDate, table.timeframe),
+    index('market_bars_date_idx').on(table.tradeDate),
+  ]
+);
+
+export const corporateEvents = pgTable('corporate_events', {
+  id: serial('id').primaryKey(),
+  secid: text('secid').notNull(),
+  eventType: text('event_type').notNull(), // dividend | split | consolidation | spo | buyback | expiry
+  exDate: text('ex_date').notNull(),
+  recordDate: text('record_date'),
+  announcementDate: text('announcement_date').notNull(),
+  valueNumeric: doublePrecision('value_numeric').notNull(),
+  currency: text('currency').notNull().default('RUB'),
+  description: text('description').notNull(),
+  adjustmentFactor: doublePrecision('adjustment_factor').notNull().default(1),
+});
+
+export const pitFinancials = pgTable(
+  'pit_financials',
+  {
+    id: serial('id').primaryKey(),
+    secid: text('secid').notNull(),
+    reportPeriod: text('report_period').notNull(),
+    standard: text('standard').notNull().default('IFRS'), // IFRS | RAS
+    publicationDate: text('publication_date').notNull(),
+    effectiveTradeDate: text('effective_trade_date').notNull(),
+    isRestatement: boolean('is_restatement').notNull().default(false),
+    pe: doublePrecision('pe').notNull(),
+    evEbitda: doublePrecision('ev_ebitda').notNull(),
+    pb: doublePrecision('pb').notNull(),
+    evSales: doublePrecision('ev_sales').notNull(),
+    fcfYield: doublePrecision('fcf_yield').notNull(),
+    debtEbitda: doublePrecision('debt_ebitda').notNull(),
+    roe: doublePrecision('roe').notNull(),
+    revenueGrowthPct: doublePrecision('revenue_growth_pct').notNull(),
+    netIncomeGrowthPct: doublePrecision('net_income_growth_pct').notNull(),
+    sharesOutstanding: doublePrecision('shares_outstanding').notNull(),
+  },
+  (table) => [
+    index('pit_financials_secid_eff_idx').on(table.secid, table.effectiveTradeDate),
+  ]
+);
+
+export const ingestionLogs = pgTable('ingestion_logs', {
+  id: serial('id').primaryKey(),
+  sourceCode: text('source_code').notNull(),
+  runType: text('run_type').notNull(),
+  startedAt: timestamp('started_at').defaultNow().notNull(),
+  finishedAt: timestamp('finished_at'),
+  recordsFetched: integer('records_fetched').notNull().default(0),
+  recordsInserted: integer('records_inserted').notNull().default(0),
+  duplicatesSkipped: integer('duplicates_skipped').notNull().default(0),
+  warningsCount: integer('warnings_count').notNull().default(0),
+  errorsCount: integer('errors_count').notNull().default(0),
+  status: text('status').notNull(),
+  summary: text('summary').notNull(),
+  errorDetails: jsonb('error_details').notNull().default([]),
+});
+
+export const strategies = pgTable('strategies', {
+  id: serial('id').primaryKey(),
+  code: text('code').notNull().unique(), // H1, H2, H3, H4, H5, H6
+  name: text('name').notNull(),
+  hypothesisType: text('hypothesis_type').notNull(),
+  version: text('version').notNull(),
+  description: text('description').notNull(),
+  status: text('status').notNull(), // Research | Data Blocked | Failed | Promising | OOS Confirmed | Monitoring | Archived
+  isClosed: boolean('is_closed').notNull().default(false),
+  closedReason: text('closed_reason'),
+  defaultParams: jsonb('default_params').notNull(),
+  allowedDirections: jsonb('allowed_directions').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const researchExperiments = pgTable('research_experiments', {
+  id: serial('id').primaryKey(),
+  experimentCode: text('experiment_code').notNull().unique(),
+  strategyCode: text('strategy_code').notNull(),
+  strategyVersion: text('strategy_version').notNull(),
+  paramsJson: jsonb('params_json').notNull(),
+  paramsHash: text('params_hash').notNull(),
+  dateFrom: text('date_from').notNull(),
+  dateTo: text('date_to').notNull(),
+  trainEndDate: text('train_end_date').notNull(),
+  instrumentsCount: integer('instruments_count').notNull(),
+  tradesCount: integer('trades_count').notNull(),
+  commissionBps: doublePrecision('commission_bps').notNull(),
+  slippageModel: text('slippage_model').notNull(),
+  slippageBps: doublePrecision('slippage_bps').notNull(),
+  trainMetrics: jsonb('train_metrics').notNull(),
+  testMetrics: jsonb('test_metrics').notNull(),
+  yearlyBreakdown: jsonb('yearly_breakdown').notNull(),
+  tickerBreakdown: jsonb('ticker_breakdown').notNull(),
+  costSensitivity: jsonb('cost_sensitivity').notNull(),
+  withoutBestTrades: jsonb('without_best_trades').notNull(),
+  status: text('status').notNull(),
+  isNegativeResult: boolean('is_negative_result').notNull().default(false),
+  notes: text('notes').notNull(),
+  userUid: text('user_uid').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const screenerSignals = pgTable('screener_signals', {
+  id: serial('id').primaryKey(),
+  signalDate: text('signal_date').notNull(),
+  plannedEntryDate: text('planned_entry_date').notNull(),
+  secid: text('secid').notNull(),
+  pairSecid: text('pair_secid'),
+  strategyCode: text('strategy_code').notNull(),
+  strategyVersion: text('strategy_version').notNull(),
+  direction: text('direction').notNull(), // Long | Short | Pair / Spread | Neutral
+  signalStrength: doublePrecision('signal_strength').notNull(),
+  deviationMetricName: text('deviation_metric_name').notNull(),
+  deviationValue: doublePrecision('deviation_value').notNull(),
+  closePrice: doublePrecision('close_price').notNull(),
+  plannedEntryPrice: doublePrecision('planned_entry_price').notNull(),
+  holdingDays: integer('holding_days').notNull(),
+  expectedGrossReturnPct: doublePrecision('expected_gross_return_pct').notNull(),
+  expectedCostBps: doublePrecision('expected_cost_bps').notNull(),
+  expectedNetReturnPct: doublePrecision('expected_net_return_pct').notNull(),
+  histMeanNetReturnPct: doublePrecision('hist_mean_net_return_pct').notNull(),
+  histWinRatePct: doublePrecision('hist_win_rate_pct').notNull(),
+  sampleSize: integer('sample_size').notNull(),
+  verificationStatus: text('verification_status').notNull(),
+  dataQualityFlag: text('data_quality_flag').notNull().default('OK'),
+  reasonSummary: text('reason_summary').notNull(),
+  paramsSnapshot: jsonb('params_snapshot').notNull(),
+  riskNotes: jsonb('risk_notes').notNull(),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const portfolioSimulations = pgTable('portfolio_simulations', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull(),
+  initialCapitalRub: doublePrecision('initial_capital_rub').notNull(),
+  positionSizePct: doublePrecision('position_size_pct').notNull(),
+  maxSingleStockPct: doublePrecision('max_single_stock_pct').notNull(),
+  maxStrategyPct: doublePrecision('max_strategy_pct').notNull(),
+  maxConcurrentPositions: integer('max_concurrent_positions').notNull(),
+  commissionBps: doublePrecision('commission_bps').notNull(),
+  slippageBps: doublePrecision('slippage_bps').notNull(),
+  strategyCodes: jsonb('strategy_codes').notNull(),
+  dateFrom: text('date_from').notNull(),
+  dateTo: text('date_to').notNull(),
+  summaryMetrics: jsonb('summary_metrics').notNull(),
+  equityCurve: jsonb('equity_curve').notNull(),
+  strategyAttribution: jsonb('strategy_attribution').notNull(),
+  executedTradesCount: integer('executed_trades_count').notNull(),
+  skippedDueToLiquidity: integer('skipped_due_to_liquidity').notNull(),
+  skippedDueToCapital: integer('skipped_due_to_capital').notNull(),
+  userUid: text('user_uid').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const paperTrades = pgTable('paper_trades', {
+  id: serial('id').primaryKey(),
+  signalId: integer('signal_id'),
+  secid: text('secid').notNull(),
+  pairSecid: text('pair_secid'),
+  strategyCode: text('strategy_code').notNull(),
+  direction: text('direction').notNull(), // Long | Short | Pair / Spread
+  brokerTariffId: text('broker_tariff_id').notNull().default('bcs_trader'),
+  signalDate: text('signal_date').notNull(),
+  entryDate: text('entry_date').notNull(),
+  plannedEntryPrice: doublePrecision('planned_entry_price').notNull(),
+  actualEntryPrice: doublePrecision('actual_entry_price').notNull(),
+  exitDate: text('exit_date'),
+  plannedExitPrice: doublePrecision('planned_exit_price'),
+  actualExitPrice: doublePrecision('actual_exit_price'),
+  notionalRub: doublePrecision('notional_rub').notNull(),
+  commissionRub: doublePrecision('commission_rub').notNull().default(0),
+  fundingCostRub: doublePrecision('funding_cost_rub').notNull().default(0),
+  slippageRub: doublePrecision('slippage_rub').notNull().default(0),
+  netPnlRub: doublePrecision('net_pnl_rub').notNull().default(0),
+  netReturnPct: doublePrecision('net_return_pct').notNull().default(0),
+  status: text('status').notNull().default('OPEN'), // OPEN | CLOSED | CANCELLED
+  notes: text('notes').notNull().default(''),
+  userUid: text('user_uid').notNull().default('workspace'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  closedAt: timestamp('closed_at'),
+});
+
+export const alertSettings = pgTable('alert_settings', {
+  id: serial('id').primaryKey(),
+  channelType: text('channel_type').notNull().unique(), // telegram
+  chatId: text('chat_id').notNull().default(''),
+  enabled: boolean('enabled').notNull().default(false),
+  minSignalStrength: doublePrecision('min_signal_strength').notNull().default(60),
+  onlyOosConfirmed: boolean('only_oos_confirmed').notNull().default(false),
+  sendTimeMsk: text('send_time_msk').notNull().default('19:15'),
+  lastSentAt: timestamp('last_sent_at'),
+  lastStatus: text('last_status').notNull().default('Не настроено'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
