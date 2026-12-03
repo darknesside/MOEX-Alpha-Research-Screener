@@ -5,6 +5,11 @@
  */
 import { PairUniverseMode, SignalDirection, StrategyParamSchema } from '../types/quant.ts';
 import { BarPoint, MarketDataset, getKeyRateForDate } from './marketCache.ts';
+import {
+  calcDaysToQuarterlyFortsExpiry,
+  getPrevQuarterlyFortsExpiry,
+  pitPeriodRank,
+} from './moexCalendar.ts';
 
 /** Оценённый сигнал, сформированный по закрытию торговой сессии `signalDate`. */
 export interface EvaluatedSignal {
@@ -93,20 +98,18 @@ function addCalendarDays(dateStr: string, days: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
-function calcDaysToQuarterlyExpiry(dateStr: string): number {
-  const dt = new Date(`${dateStr}T00:00:00Z`);
-  const year = dt.getUTCFullYear();
-  const expiryMonths = [2, 5, 8, 11]; // Mar, Jun, Sep, Dec (0-indexed)
-  for (const y of [year, year + 1]) {
-    for (const m of expiryMonths) {
-      const exp = new Date(Date.UTC(y, m, 18));
-      const diffDays = Math.round((exp.getTime() - dt.getTime()) / 86400_000);
-      if (diffDays >= 5) {
-        return Math.min(105, diffDays);
-      }
-    }
+function getFxCloseForDate(
+  fxMap: Map<string, BarPoint>,
+  dateStr: string
+): number | null {
+  const direct = fxMap.get(dateStr);
+  if (direct && direct.close > 0) return direct.close;
+  for (let shift = 1; shift <= 4; shift++) {
+    const prevIso = addCalendarDays(dateStr, -shift);
+    const bar = fxMap.get(prevIso);
+    if (bar && bar.close > 0) return bar.close;
   }
-  return 45;
+  return null;
 }
 
 function hasUpcomingDividendCutoff(
@@ -385,25 +388,33 @@ export function evaluateSignalsWithStats(
         const fxMap = dataset.barBySecidDate.get('USDRUB');
         if (!factorMap || !fxMap) continue;
 
-        const stockRets: number[] = [];
-        const factorRubRets: number[] = [];
-
-        for (let k = barIdx - lookback + 1; k <= barIdx; k++) {
+        const alignedPoints: Array<{ stockAdj: number; factorClose: number; fxClose: number }> = [];
+        const startIdx = Math.max(0, barIdx - lookback - 4);
+        for (let k = startIdx; k <= barIdx; k++) {
           const dCur = stockBars[k].tradeDate;
-          const dPrev = stockBars[k - 1].tradeDate;
-          const f1 = factorMap.get(dCur);
-          const f0 = factorMap.get(dPrev);
-          const fx1 = fxMap.get(dCur);
-          const fx0 = fxMap.get(dPrev);
-          if (!f1 || !f0 || !fx1 || !fx0 || f0.close <= 0 || fx0.close <= 0) continue;
-
-          const rStock = stockBars[k].adjClose / stockBars[k - 1].adjClose - 1;
-          const rFactorRub = (f1.close * fx1.close) / (f0.close * fx0.close) - 1;
-          stockRets.push(rStock);
-          factorRubRets.push(rFactorRub);
+          const fCur = factorMap.get(dCur);
+          const fxCur = getFxCloseForDate(fxMap, dCur);
+          if (!fCur || fCur.close <= 0 || !fxCur || fxCur <= 0 || stockBars[k].adjClose <= 0) {
+            continue;
+          }
+          alignedPoints.push({
+            stockAdj: stockBars[k].adjClose,
+            factorClose: fCur.close,
+            fxClose: fxCur,
+          });
         }
 
-        if (stockRets.length < 25) continue;
+        const sliceStart = Math.max(1, alignedPoints.length - lookback);
+        const stockRets: number[] = [];
+        const factorRubRets: number[] = [];
+        for (let i = sliceStart; i < alignedPoints.length; i++) {
+          const cur = alignedPoints[i];
+          const prev = alignedPoints[i - 1];
+          stockRets.push(cur.stockAdj / prev.stockAdj - 1);
+          factorRubRets.push((cur.factorClose * cur.fxClose) / (prev.factorClose * prev.fxClose) - 1);
+        }
+
+        if (stockRets.length < 20) continue;
         const { beta, corr } = computeBetaAndCorr(factorRubRets, stockRets);
         const residuals = stockRets.map((r, i) => r - beta * factorRubRets[i]);
         const cumRes3d: number[] = [];
@@ -454,12 +465,26 @@ export function evaluateSignalsWithStats(
 
       // --- H4: Stock vs Own Historical PIT Valuation ---
       if (strategyCode === 'H4') {
-        const snapshots = (dataset.pitBySecid.get(inst.secid) ?? []).filter(
-          (p) => p.effectiveTradeDate <= dateStr
-        );
+        const snapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
+          .filter((p) => p.effectiveTradeDate <= dateStr)
+          .sort((a, b) => {
+            const rankDiff = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
+            if (rankDiff !== 0) return rankDiff;
+            return a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
+          });
         if (snapshots.length < 2) continue;
 
         const latestPit = snapshots[snapshots.length - 1];
+        if (latestPit.pe <= 0) continue;
+        // Skip negative-EBITDA distressed issuers while keeping positive net-cash companies (EV < 0, Debt/EBITDA <= 0)
+        if (latestPit.evEbitda < 0 && latestPit.debtEbitda > 0) continue;
+
+        const pitAgeDays = Math.round(
+          (Date.parse(`${dateStr}T00:00:00Z`) - Date.parse(`${latestPit.publicationDate}T00:00:00Z`)) /
+            86400_000
+        );
+        if (pitAgeDays > 550) continue;
+
         let pubBar = dataset.barBySecidDate.get(inst.secid)?.get(latestPit.effectiveTradeDate);
         if (!pubBar) {
           for (let k = 0; k <= barIdx; k++) {
@@ -473,13 +498,19 @@ export function evaluateSignalsWithStats(
         if (!pubBar || pubBar.adjClose <= 0) continue;
 
         const impliedPeToday = latestPit.pe * (barToday.adjClose / pubBar.adjClose);
-        const histPeValues = snapshots.map((s) => s.pe);
+        const histPeValues = snapshots.map((s) => s.pe).filter((pe) => pe > 0);
+        if (histPeValues.length < 2) continue;
+
         const meanPe = mean(histPeValues);
         const sdPe = Math.max(0.4, stdDev(histPeValues));
         const peZ = (impliedPeToday - meanPe) / sdPe;
 
         if (peZ <= -zThresh && latestPit.fcfYield > 5 && latestPit.debtEbitda < 2.8) {
           const strength = Math.min(95, Math.round(48 + (Math.abs(peZ) - zThresh) * 22));
+          const netCashNote =
+            latestPit.evEbitda < 0 && latestPit.debtEbitda <= 0
+              ? ` · Чистый кэш на балансе (Net Cash, EV/EBITDA: ${latestPit.evEbitda.toFixed(2)}x)`
+              : '';
           signals.push({
             secid: inst.secid,
             pairSecid: `PIT(${latestPit.reportPeriod})`,
@@ -499,7 +530,7 @@ export function evaluateSignalsWithStats(
             riskNotes: [
               `Использована отчётность ${latestPit.standard} за ${latestPit.reportPeriod} (вступила в силу ${latestPit.effectiveTradeDate})`,
               'Фундаментальная недооценка может сохраняться дольше горизонта сделки',
-              `FCF Yield: ${latestPit.fcfYield.toFixed(1)}%, Debt/EBITDA: ${latestPit.debtEbitda.toFixed(2)}x`,
+              `FCF Yield: ${latestPit.fcfYield.toFixed(1)}%, Debt/EBITDA: ${latestPit.debtEbitda.toFixed(2)}x${netCashNote}`,
             ],
             paramsSnapshot: {
               pitPeriod: latestPit.reportPeriod,
@@ -581,18 +612,29 @@ export function evaluateSignalsWithStats(
     }
   }
 
-  // --- H1: Stock vs Single-Stock Future (CBR Key Rate Carry-Adjusted) ---
+  // --- H1: Stock vs Single-Stock Future (CBR Key Rate Carry-Adjusted, strict PIT turnover & roll isolation) ---
   if (strategyCode === 'H1') {
     const futures = Array.from(dataset.instrumentsBySecid.values()).filter(
-      (i) => i.assetType === 'future' && i.underlyingSecid && i.listingStartDate <= dateStr
+      (i) =>
+        i.assetType === 'future' &&
+        i.underlyingSecid &&
+        i.listingStartDate <= dateStr &&
+        (!i.delistingDate || i.delistingDate >= dateStr)
     );
     const keyRatePct = getKeyRateForDate(dataset, dateStr) ?? 16.0;
-    const daysToExpiry = calcDaysToQuarterlyExpiry(dateStr);
+    const daysToExpiry = calcDaysToQuarterlyFortsExpiry(dateStr);
+    const prevExpiryDate = getPrevQuarterlyFortsExpiry(dateStr);
 
     for (const fut of futures) {
       const spotSecid = fut.underlyingSecid!;
       const spotMeta = dataset.instrumentsBySecid.get(spotSecid);
-      if (!spotMeta) continue;
+      if (
+        !spotMeta ||
+        spotMeta.listingStartDate > dateStr ||
+        (spotMeta.delistingDate && spotMeta.delistingDate < dateStr)
+      ) {
+        continue;
+      }
 
       const nearExDate = hasUpcomingDividendCutoff(dataset, spotSecid, dateStr, skipDivDays + 1);
       if (nearExDate) {
@@ -608,35 +650,63 @@ export function evaluateSignalsWithStats(
       const spotMap = dataset.barBySecidDate.get(spotSecid);
       const spotBar = spotMap?.get(dateStr);
       if (!spotBar || !futBar.isValid || !spotBar.isValid) continue;
+      // Skip limit-locked / halted futures sessions with zero intraday range
+      if (futBar.high <= futBar.low && futBar.turnoverRub > 0) continue;
 
       const spotBars = dataset.barsBySecid.get(spotSecid) ?? [];
       const sIdx = dataset.barIdxMapBySecid.get(spotSecid)?.get(dateStr) ?? -1;
-      const atrPct = sIdx >= 0 ? computeAtrPct(spotBars, sIdx, 14) : null;
+      if (sIdx < 0) continue;
+
+      const atrPct = computeAtrPct(spotBars, sIdx, 14);
       if (maxAtrPct !== null && atrPct !== null && atrPct > maxAtrPct) {
         atrFilteredCount++;
         continue;
       }
 
       const avgFutTurn = getAvgTurnover(futBars, fIdx, 20);
-      if (avgFutTurn < minTurnover * 0.2) continue;
+      const spotTurn20 = getAvgTurnover(spotBars, sIdx, 20);
+      if (avgFutTurn < minTurnover * 0.2 || spotTurn20 < minTurnover * 0.35) continue;
 
-      const excessBasisSeries: number[] = [];
-      const rawBasisSeries: number[] = [];
+      const windowPoints: Array<{ date: string; rawBasisPct: number; excessBasisPct: number }> = [];
       for (let k = fIdx - lookback + 1; k <= fIdx; k++) {
-        const d = futBars[k].tradeDate;
+        const fb = futBars[k];
+        if (!fb.isValid || (fb.high <= fb.low && fb.turnoverRub > 0)) continue;
+        const d = fb.tradeDate;
         const sb = spotMap?.get(d);
-        if (!sb || sb.adjClose <= 0) continue;
-        const futUnit = futBars[k].adjClose / fut.lotSize;
+        if (!sb || !sb.isValid || sb.adjClose <= 0) continue;
+        const futUnit = fb.adjClose / fut.lotSize;
         const rawBasisPct = (futUnit / sb.adjClose - 1) * 100;
         const kr = getKeyRateForDate(dataset, d) ?? keyRatePct;
-        const dExp = calcDaysToQuarterlyExpiry(d);
+        const dExp = calcDaysToQuarterlyFortsExpiry(d);
         const fairBasis = kr * (dExp / 365);
-        rawBasisSeries.push(rawBasisPct);
-        excessBasisSeries.push(rawBasisPct - fairBasis);
+        windowPoints.push({
+          date: d,
+          rawBasisPct,
+          excessBasisPct: rawBasisPct - fairBasis,
+        });
       }
-      if (excessBasisSeries.length < 15) continue;
+      if (windowPoints.length < 15) continue;
 
-      const latestBasisPct = rawBasisSeries[rawBasisSeries.length - 1];
+      // Isolate post-roll contract regime if a quarterly roll caused a basis discontinuity (> 1.8%) around prevExpiryDate
+      let activePoints = windowPoints;
+      const rollSplitIdx = windowPoints.findIndex(
+        (pt, idx) =>
+          idx > 0 &&
+          pt.date >= prevExpiryDate &&
+          windowPoints[idx - 1].date < prevExpiryDate &&
+          Math.abs(pt.rawBasisPct - windowPoints[idx - 1].rawBasisPct) > 1.8
+      );
+      if (rollSplitIdx >= 0) {
+        const postRoll = windowPoints.slice(rollSplitIdx);
+        if (postRoll.length < 10) {
+          // Too few observations in the new quarterly contract cycle to compute reliable basis Z-score
+          continue;
+        }
+        activePoints = postRoll;
+      }
+
+      const excessBasisSeries = activePoints.map((p) => p.excessBasisPct);
+      const latestBasisPct = activePoints[activePoints.length - 1].rawBasisPct;
       const latestExcessPct = excessBasisSeries[excessBasisSeries.length - 1];
       const fairBasisPct = keyRatePct * (daysToExpiry / 365);
       const annualizedBasisPct = latestBasisPct * (365 / Math.max(1, daysToExpiry));
@@ -650,7 +720,7 @@ export function evaluateSignalsWithStats(
         const strength = Math.min(97, Math.round(52 + (Math.abs(zScore) - zThresh) * 24));
         const futUnit = futBar.adjClose / fut.lotSize;
         const basisRub = futUnit - spotBar.adjClose;
-        const turnoverRatio40d = sIdx >= 0 ? getTurnoverRatio40d(spotBars, sIdx) : 1.0;
+        const turnoverRatio40d = getTurnoverRatio40d(spotBars, sIdx);
 
         signals.push({
           secid: spotSecid,
@@ -668,13 +738,13 @@ export function evaluateSignalsWithStats(
               ? 'Data Warning'
               : 'OK',
           turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
-          avgTurnoverRub: Math.round(Math.min(avgFutTurn, spotMeta.avgDailyTurnoverRub || avgFutTurn)),
+          avgTurnoverRub: Math.round(Math.min(avgFutTurn, spotTurn20)),
           atrPct,
           reasonSummary: `${zScore > 0 ? 'Расширение' : 'Сжатие'} базиса ${spotSecid}/${fut.secid}: ${basisRub.toFixed(2)} ₽ (${latestBasisPct.toFixed(2)}%, аннуализ. ${annualizedBasisPct.toFixed(1)}% vs ставка ЦБ ${keyRatePct.toFixed(2)}%, carry-спред ${impliedCarrySpreadPct >= 0 ? '+' : ''}${impliedCarrySpreadPct.toFixed(1)}%, Z=${zScore.toFixed(2)}). ${zScore > 0 ? 'Long акция + Short фьючерс' : 'Short акция + Long фьючерс'}.`,
           riskNotes: [
             `Теоретический carry по ставке ЦБ (${keyRatePct.toFixed(2)}%): ${fairBasisPct.toFixed(2)}% на ~${daysToExpiry}д до экспирации`,
             'Риск несинхронного исполнения двух ног и дивидендной отсечки',
-            `Оборот фьючерса: ${(avgFutTurn / 1e9).toFixed(2)} млрд ₽/день`,
+            `Оборот фьючерса: ${(avgFutTurn / 1e9).toFixed(2)} млрд ₽/день · Спот: ${(spotTurn20 / 1e9).toFixed(2)} млрд ₽/день`,
           ],
           paramsSnapshot: {
             basisPct: Number(latestBasisPct.toFixed(3)),

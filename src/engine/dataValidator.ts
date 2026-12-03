@@ -3,7 +3,11 @@
  * корректности OHLC, нулевого оборота и аномальных скачков цены.
  */
 
-/** Входной рыночный бар перед сохранением и маркировкой качества. */
+import { isMoexTradingDay, isTradingWeekday, nextMoexTradingDay } from './moexCalendar.ts';
+
+export { isMoexTradingDay, isTradingWeekday, nextMoexTradingDay };
+
+/** Валидирует рыночный бар перед сохранением и маркировкой качества. */
 export interface RawBarInput {
   secid: string;
   tradeDate: string;
@@ -34,23 +38,6 @@ export interface InstrumentPeriodMeta {
 }
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
-
-/** Проверяет, что дата в формате YYYY-MM-DD является корректным календарным будним днём (пн–пт). */
-export function isTradingWeekday(dateStr: string): boolean {
-  if (!DATE_REGEX.test(dateStr)) return false;
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  if (
-    Number.isNaN(dt.getTime()) ||
-    dt.getUTCFullYear() !== y ||
-    dt.getUTCMonth() !== m - 1 ||
-    dt.getUTCDate() !== d
-  ) {
-    return false;
-  }
-  const day = dt.getUTCDay();
-  return day !== 0 && day !== 6;
-}
 
 /**
  * Валидирует рыночный бар: критические ошибки переводят бар в `EXCLUDED`,

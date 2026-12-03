@@ -7,7 +7,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { desc, eq, sql } from 'drizzle-orm';
+import { count, desc, eq, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import {
   alertSettings,
@@ -53,6 +53,7 @@ import {
   updateSchedulerConfig,
 } from './src/engine/schedulerService.ts';
 import { getBrokerTariff } from './src/engine/brokerTariffs.ts';
+import { nextMoexTradingDay } from './src/engine/moexCalendar.ts';
 import { fetchAllowlistedText } from './src/engine/moexClient.ts';
 import { BacktestRequest, GridSearchRequest, PortfolioSimRequest } from './src/types/quant.ts';
 
@@ -70,18 +71,17 @@ app.get('/api/health', (_req, res) => {
 
 let bootstrapLock: Promise<void> | null = null;
 
-/** Идемпотентная первичная инициализация репозитория данных и сигналов скринера. */
+/** Идемпотентная первичная инициализация репозитория данных и эталонного скринера/экспериментов. */
 async function bootstrapIfNeeded() {
   if (bootstrapLock) return bootstrapLock;
   bootstrapLock = (async () => {
     await ensureMarketRepositorySeeded();
-    const existingSignals = await db
-      .select({ id: screenerSignals.id })
-      .from(screenerSignals)
-      .where(eq(screenerSignals.isActive, true))
-      .limit(1);
+    const [{ value: expCount }] = await db
+      .select({ value: count() })
+      .from(researchExperiments)
+      .where(eq(researchExperiments.userUid, 'system-seed'));
 
-    if (existingSignals.length === 0) {
+    if (expCount < 7) {
       const dataset = await loadMarketDataset();
       await refreshDailyScreener(dataset);
     }
@@ -112,7 +112,7 @@ app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
 app.get('/api/screener/signals', requireAuth, async (_req: AuthRequest, res) => {
   try {
     await bootstrapIfNeeded();
-    const [signals, instRows, stratRows] = await Promise.all([
+    const [signals, instRows, stratRows, dataset] = await Promise.all([
       db
         .select()
         .from(screenerSignals)
@@ -120,6 +120,7 @@ app.get('/api/screener/signals', requireAuth, async (_req: AuthRequest, res) => 
         .orderBy(desc(screenerSignals.signalStrength)),
       db.select().from(instruments),
       db.select().from(strategies),
+      loadMarketDataset(),
     ]);
 
     const instMap = new Map(instRows.map((i) => [i.secid, i]));
@@ -137,11 +138,15 @@ app.get('/api/screener/signals', requireAuth, async (_req: AuthRequest, res) => 
       };
     });
 
+    const latestDatasetDate = dataset.allDates[dataset.allDates.length - 1] ?? '2026-12-03';
+    const signalDate = signals[0]?.signalDate ?? latestDatasetDate;
+    const plannedEntryDate = signals[0]?.plannedEntryDate ?? nextMoexTradingDay(signalDate);
+
     res.json({
       signals: enriched,
       strategies: stratRows,
-      signalDate: signals[0]?.signalDate ?? '2026-12-01',
-      plannedEntryDate: signals[0]?.plannedEntryDate ?? '2026-12-02',
+      signalDate,
+      plannedEntryDate,
     });
   } catch (error) {
     console.error('Failed to fetch screener signals:', error);
@@ -264,7 +269,15 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
       });
     }
 
-    const result = runBacktestOnDataset(dataset, body);
+    const [{ value: trialsCount }] = await db
+      .select({ value: count() })
+      .from(researchExperiments)
+      .where(eq(researchExperiments.strategyCode, body.strategyCode));
+
+    const result = runBacktestOnDataset(dataset, {
+      ...body,
+      multipleTestingTrials: body.multipleTestingTrials ?? Math.max(1, trialsCount + 1),
+    });
     if (existingForStrat) {
       result.duplicateWarning = {
         exists: true,
@@ -382,9 +395,24 @@ app.get('/api/research/experiments', requireAuth, async (_req: AuthRequest, res)
 app.post('/api/portfolio/simulate', requireAuth, async (req: AuthRequest, res) => {
   try {
     const body = req.body as PortfolioSimRequest;
-    if (!body?.initialCapitalRub || !Array.isArray(body.strategyCodes) || body.strategyCodes.length === 0) {
-      return res.status(400).json({ error: 'Укажите начальный капитал и хотя бы одну стратегию.' });
+    if (
+      !body ||
+      !Number.isFinite(Number(body.initialCapitalRub)) ||
+      Number(body.initialCapitalRub) < 10_000 ||
+      !Array.isArray(body.strategyCodes) ||
+      body.strategyCodes.length === 0 ||
+      !body.dateFrom ||
+      !body.dateTo ||
+      body.dateFrom >= body.dateTo
+    ) {
+      return res.status(400).json({ error: 'Укажите корректный капитал (≥ 10 000 ₽), период и хотя бы одну стратегию.' });
     }
+    const posPct = Number(body.positionSizePct);
+    const maxConc = Number(body.maxConcurrentPositions);
+    if (!Number.isFinite(posPct) || posPct <= 0 || posPct > 100 || !Number.isInteger(maxConc) || maxConc < 1 || maxConc > 50) {
+      return res.status(400).json({ error: 'Некорректный размер позиции или лимит одновременных позиций.' });
+    }
+
     await ensureMarketRepositorySeeded();
     const dataset = await loadMarketDataset();
     const simResult = runPortfolioSimulation(dataset, body);
@@ -400,7 +428,7 @@ app.post('/api/portfolio/simulate', requireAuth, async (req: AuthRequest, res) =
     const [saved] = await db
       .insert(portfolioSimulations)
       .values({
-        name: body.name || `Портфель ${body.strategyCodes.join('+')}`,
+        name: String(body.name || `Портфель ${body.strategyCodes.join('+')}`).slice(0, 120),
         initialCapitalRub: body.initialCapitalRub,
         positionSizePct: body.positionSizePct,
         maxSingleStockPct: body.maxSingleStockPct,
@@ -414,6 +442,8 @@ app.post('/api/portfolio/simulate', requireAuth, async (req: AuthRequest, res) =
         summaryMetrics: simResult.summaryMetrics,
         equityCurve: simResult.equityCurve,
         strategyAttribution: simResult.strategyAttribution,
+        configJson: body,
+        tradesJson: simResult.trades,
         executedTradesCount: simResult.executedTradesCount,
         skippedDueToLiquidity: simResult.skippedDueToLiquidity,
         skippedDueToCapital: simResult.skippedDueToCapital,
@@ -442,6 +472,26 @@ app.get('/api/portfolio/simulations', requireAuth, async (_req: AuthRequest, res
   }
 });
 
+app.delete('/api/portfolio/simulations/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const simId = Number(req.params.id);
+    if (!Number.isInteger(simId) || simId <= 0) {
+      return res.status(400).json({ error: 'Некорректный идентификатор симуляции.' });
+    }
+    const deleted = await db
+      .delete(portfolioSimulations)
+      .where(eq(portfolioSimulations.id, simId))
+      .returning();
+    if (!deleted.length) {
+      return res.status(404).json({ error: 'Симуляция портфеля не найдена.' });
+    }
+    res.json({ ok: true, id: simId });
+  } catch (error) {
+    console.error('Failed to delete portfolio simulation:', error);
+    res.status(500).json({ error: 'Ошибка удаления симуляции портфеля.' });
+  }
+});
+
 // Data Quality, Sources, Corporate Events, PIT Financials
 app.get('/api/data/overview', requireAuth, async (_req: AuthRequest, res) => {
   try {
@@ -450,7 +500,7 @@ app.get('/api/data/overview', requireAuth, async (_req: AuthRequest, res) => {
       db.select().from(dataSources),
       db.select().from(instruments),
       db.select().from(corporateEvents).orderBy(desc(corporateEvents.exDate)),
-      db.select().from(pitFinancials).orderBy(desc(pitFinancials.effectiveTradeDate)).limit(40),
+      db.select().from(pitFinancials).orderBy(desc(pitFinancials.effectiveTradeDate)).limit(500),
       db.select().from(ingestionLogs).orderBy(desc(ingestionLogs.startedAt)).limit(20),
       db.execute(sql`
         SELECT

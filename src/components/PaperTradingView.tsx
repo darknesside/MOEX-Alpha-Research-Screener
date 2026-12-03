@@ -45,6 +45,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
       setMinStrength(cfg.minSignalStrength);
       setOnlyOos(cfg.onlyOosConfirmed);
       setSendTimeMsk(cfg.sendTimeMsk);
+    } catch (err) {
+      setTradeMsg(err instanceof Error ? err.message : 'Ошибка загрузки журнала сделок и настроек');
     } finally {
       setLoading(false);
     }

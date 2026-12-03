@@ -267,6 +267,7 @@ function WorkspaceShell() {
               refreshing={refreshing}
               onRefresh={handleRefreshScreener}
               onSelectSignal={(id) => setSelectedSignalId(id)}
+              onNavigateToBacktest={() => setActiveTab('backtest')}
               brokerTariffId={brokerTariffId}
               onChangeBrokerTariff={setBrokerTariffId}
             />

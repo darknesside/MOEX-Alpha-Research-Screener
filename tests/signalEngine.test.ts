@@ -182,6 +182,31 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.equal(lkohH4.direction, 'Long');
     // Будущий PIT-снимок не должен протекать в сигнал на sigDate
     assert.notEqual(lkohH4.paramsSnapshot.pitPeriod, '2025-Q1-FUTURE');
+
+    // Если последний актуальный PIT-отчёт убыточный (pe <= 0), H4 не должен генерировать Long-сигнал
+    pitList.push({
+      secid: 'LKOH',
+      reportPeriod: '2025-LOSS',
+      standard: 'МСФО',
+      publicationDate: ds.allDates[49],
+      effectiveTradeDate: ds.allDates[50],
+      isRestatement: false,
+      pe: -1.5,
+      evEbitda: 0,
+      pb: 1.0,
+      evSales: 0.8,
+      fcfYield: 12,
+      debtEbitda: 0.5,
+      roe: -10,
+    });
+    pitList.sort((a, b) => a.effectiveTradeDate.localeCompare(b.effectiveTradeDate));
+    const h4Loss = evaluateSignalsForDate(
+      ds,
+      'H4',
+      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      sigDate
+    );
+    assert.equal(h4Loss.some((s) => s.secid === 'LKOH'), false);
   });
 
   it('генерирует сигналы H5, H6 и H7 (парный спред с режимами all и ord_pref)', () => {
@@ -284,5 +309,119 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.ok(resDivAtr.dividendFilteredCount >= 1);
     assert.ok(resDivAtr.atrFilteredCount >= 1);
     assert.equal(resDivAtr.signals.length, 0);
+  });
+
+  it('обрабатывает Net Cash в H4 (EV/EBITDA < 0 при нулевом долге), отсекает отрицательную EBITDA и устаревшие отчёты > 550 дн.', () => {
+    const ds = createTestMarketDataset({
+      sessionsCount: 60,
+      customSeries: {
+        LKOH: (idx, d) => {
+          let px = 7200 + Math.sin(idx * 0.35) * 40;
+          if (idx === 53) px = 6500;
+          if (idx === 54) px = 5800;
+          if (idx === 55) px = 5100;
+          return makeBar(d, px, { turnoverRub: 7_500_000_000 });
+        },
+      },
+    });
+    const sigDate = ds.allDates[55];
+
+    // 1. Net Cash (EV/EBITDA < 0, debtEbitda <= 0) + хронологически более свежий период 2024Y,
+    // даже если у 2022Y effectiveTradeDate на 1 день позже (как у SNGS на Smart-Lab)
+    ds.pitBySecid.set('LKOH', [
+      {
+        secid: 'LKOH',
+        reportPeriod: '2024Y',
+        standard: 'МСФО',
+        publicationDate: ds.allDates[15],
+        effectiveTradeDate: ds.allDates[16],
+        isRestatement: false,
+        pe: 6.1,
+        evEbitda: -1.4,
+        pb: 0.9,
+        evSales: 0.4,
+        fcfYield: 14.0,
+        debtEbitda: -0.35,
+        roe: 16.0,
+      },
+      {
+        secid: 'LKOH',
+        reportPeriod: '2022Y',
+        standard: 'МСФО',
+        publicationDate: ds.allDates[18],
+        effectiveTradeDate: ds.allDates[19],
+        isRestatement: false,
+        pe: 8.5,
+        evEbitda: 4.0,
+        pb: 1.5,
+        evSales: 1.0,
+        fcfYield: 6.0,
+        debtEbitda: 1.1,
+        roe: 12.0,
+      },
+    ]);
+
+    const netCashH4 = evaluateSignalsForDate(
+      ds,
+      'H4',
+      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      sigDate
+    );
+    const lkohNetCash = netCashH4.find((s) => s.secid === 'LKOH');
+    assert.ok(lkohNetCash);
+    assert.equal(lkohNetCash.paramsSnapshot.pitPeriod, '2024Y');
+    assert.ok(lkohNetCash.riskNotes.some((n) => n.includes('Net Cash')));
+
+    // 2. Отрицательная EBITDA (evEbitda < 0, debtEbitda > 0) -> исключается
+    ds.pitBySecid.set('LKOH', [
+      {
+        secid: 'LKOH',
+        reportPeriod: '2024Y',
+        standard: 'МСФО',
+        publicationDate: ds.allDates[15],
+        effectiveTradeDate: ds.allDates[16],
+        isRestatement: false,
+        pe: 6.1,
+        evEbitda: -3.2,
+        pb: 0.9,
+        evSales: 0.4,
+        fcfYield: 14.0,
+        debtEbitda: 2.1,
+        roe: 16.0,
+      },
+    ]);
+    const negEbitdaH4 = evaluateSignalsForDate(
+      ds,
+      'H4',
+      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      sigDate
+    );
+    assert.equal(negEbitdaH4.some((s) => s.secid === 'LKOH'), false);
+
+    // 3. Устаревший отчёт > 550 дней до sigDate -> исключается
+    ds.pitBySecid.set('LKOH', [
+      {
+        secid: 'LKOH',
+        reportPeriod: '2021Y',
+        standard: 'МСФО',
+        publicationDate: '2022-04-28',
+        effectiveTradeDate: '2022-04-29',
+        isRestatement: false,
+        pe: 5.5,
+        evEbitda: 2.1,
+        pb: 0.8,
+        evSales: 0.5,
+        fcfYield: 15.0,
+        debtEbitda: 0.2,
+        roe: 20.0,
+      },
+    ]);
+    const staleH4 = evaluateSignalsForDate(
+      ds,
+      'H4',
+      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      sigDate
+    );
+    assert.equal(staleH4.some((s) => s.secid === 'LKOH'), false);
   });
 });

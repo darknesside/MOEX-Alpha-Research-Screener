@@ -4,6 +4,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { isTradingWeekday, validateMarketBar } from '../src/engine/dataValidator.ts';
+import {
+  getNextQuarterlyFortsExpiry,
+  getThirdThursdayOfMonth,
+  isMoexTradingDay,
+  nextMoexTradingDay,
+  pitPeriodRank,
+} from '../src/engine/moexCalendar.ts';
 
 describe('Валидатор рыночных данных (dataValidator)', () => {
   it('корректно определяет будние торговые дни и отсекает выходные/невалидные даты', () => {
@@ -96,5 +103,26 @@ describe('Валидатор рыночных данных (dataValidator)', () 
     );
     assert.equal(badOhlc.isValid, true);
     assert.equal(badOhlc.qualityFlag, 'DATA_WARNING');
+  });
+
+  it('учитывает праздничный календарь MOEX, экспирации FORTS (3-й четверг) и хронологию периодов PIT', () => {
+    assert.equal(isMoexTradingDay('2024-01-03'), true);
+    assert.equal(isMoexTradingDay('2026-05-01'), false);
+    assert.equal(isMoexTradingDay('2026-06-12'), false);
+    assert.equal(isMoexTradingDay('2026-11-04'), false);
+    // 2026-04-30 (четверг) -> пропускает 1 мая (пятница) и выходные -> 2026-05-04 (понедельник)
+    assert.equal(nextMoexTradingDay('2026-04-30'), '2026-05-04');
+    // 2026-06-11 (четверг) -> пропускает 12 июня и выходные -> 2026-06-15
+    assert.equal(nextMoexTradingDay('2026-06-11'), '2026-06-15');
+
+    // Третий четверг кварталов 2024 и 2026 гг.
+    assert.equal(getThirdThursdayOfMonth(2024, 3), '2024-03-21');
+    assert.equal(getThirdThursdayOfMonth(2026, 6), '2026-06-18');
+    assert.equal(getNextQuarterlyFortsExpiry('2026-06-18'), '2026-06-18');
+    assert.equal(getNextQuarterlyFortsExpiry('2026-06-19'), '2026-09-17');
+
+    // Порядок периодов МСФО (2023Y старше 2022Y, 2026Q2 старше 2026Q1)
+    assert.ok(pitPeriodRank('2023Y') > pitPeriodRank('2022Y'));
+    assert.ok(pitPeriodRank('2026Q2') > pitPeriodRank('2026Q1'));
   });
 });

@@ -100,6 +100,8 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
     findings: Array<{ secid: string; check: string; severity: string; details: string }>;
   } | null>(null);
   const [subTab, setSubTab] = useState<'sources' | 'universe' | 'events' | 'pit' | 'logs'>('sources');
+  const [pitSearch, setPitSearch] = useState('');
+  const [pitFilter, setPitFilter] = useState<'ALL' | 'NET_CASH' | 'STALE'>('ALL');
   const [cacheStatus, setCacheStatus] = useState<CacheStatusInfo | null>(null);
   const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatusRow | null>(null);
   const [schedEnabled, setSchedEnabled] = useState(true);
@@ -121,6 +123,8 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
       setSchedulerStatus(sStat);
       setSchedEnabled(sStat.enabled);
       setSchedTimeMsk(sStat.runTimeMsk);
+    } catch (err) {
+      setSyncMsg(err instanceof Error ? err.message : 'Ошибка загрузки данных качества и статуса');
     } finally {
       setLoading(false);
     }
@@ -582,42 +586,129 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
             </div>
           )}
 
-          {subTab === 'pit' && (
-            <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
-                    <th className="text-left py-2.5 px-3">Тикер</th>
-                    <th className="text-left py-2.5 px-3">Период</th>
-                    <th className="text-left py-2.5 px-3">Дата публикации</th>
-                    <th className="text-left py-2.5 px-3">Первая сессия PIT</th>
-                    <th className="text-right py-2.5 px-3">P/E</th>
-                    <th className="text-right py-2.5 px-3">EV/EBITDA</th>
-                    <th className="text-right py-2.5 px-3">FCF Yield</th>
-                    <th className="text-right py-2.5 px-3">Debt/EBITDA</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
-                  {data.pitFinancials.map((p, i) => (
-                    <tr key={i}>
-                      <td className="py-2 px-3 font-semibold text-slate-900">
-                        {p.secid} {p.isRestatement ? '(испр.)' : ''}
-                      </td>
-                      <td className="py-2 px-3 text-slate-700">
-                        {p.reportPeriod} · {p.standard}
-                      </td>
-                      <td className="py-2 px-3 text-slate-600">{p.publicationDate}</td>
-                      <td className="py-2 px-3 text-blue-700">{p.effectiveTradeDate}</td>
-                      <td className="py-2 px-3 text-right">{p.pe.toFixed(2)}x</td>
-                      <td className="py-2 px-3 text-right">{p.evEbitda.toFixed(2)}x</td>
-                      <td className="py-2 px-3 text-right">{p.fcfYield.toFixed(1)}%</td>
-                      <td className="py-2 px-3 text-right">{p.debtEbitda.toFixed(2)}x</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          {subTab === 'pit' && (() => {
+            const latestDate = data.qualitySummary.max_date || '2026-12-03';
+            const latestMs = new Date(`${latestDate}T00:00:00Z`).getTime();
+            const isStaleDate = (effDate: string) =>
+              (latestMs - new Date(`${effDate}T00:00:00Z`).getTime()) / 86_400_000 > 550;
+
+            const activeEquities = data.instruments.filter(
+              (i) => i.isActive && i.assetType === 'Equity'
+            );
+            const latestEffByTicker = new Map<string, string>();
+            for (const p of data.pitFinancials) {
+              const cur = latestEffByTicker.get(p.secid);
+              if (!cur || p.effectiveTradeDate > cur) {
+                latestEffByTicker.set(p.secid, p.effectiveTradeDate);
+              }
+            }
+            const freshTickersCount = activeEquities.filter((i) => {
+              const eff = latestEffByTicker.get(i.secid);
+              return eff !== undefined && !isStaleDate(eff);
+            }).length;
+            const staleOrMissingTickers = activeEquities
+              .filter((i) => {
+                const eff = latestEffByTicker.get(i.secid);
+                return eff === undefined || isStaleDate(eff);
+              })
+              .map((i) => i.secid);
+
+            const q = pitSearch.trim().toUpperCase();
+            const filteredPit = data.pitFinancials.filter((p) => {
+              if (q && !p.secid.toUpperCase().includes(q) && !p.reportPeriod.toUpperCase().includes(q)) {
+                return false;
+              }
+              if (pitFilter === 'NET_CASH' && !(p.evEbitda < 0 && p.debtEbitda <= 0)) {
+                return false;
+              }
+              if (pitFilter === 'STALE' && !isStaleDate(p.effectiveTradeDate)) {
+                return false;
+              }
+              return true;
+            });
+
+            return (
+              <div className="space-y-3">
+                <div className="bg-white border border-slate-200 rounded-md p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-3 text-slate-600">
+                    <span>
+                      Активных акций со свежим МСФО (&le;550д):{' '}
+                      <strong className="font-mono text-slate-900">
+                        {freshTickersCount} / {activeEquities.length}
+                      </strong>
+                    </span>
+                    {staleOrMissingTickers.length > 0 && (
+                      <span className="text-amber-700 font-mono">
+                        Устарело/нет PIT: {staleOrMissingTickers.join(', ')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={pitSearch}
+                      onChange={(e) => setPitSearch(e.target.value)}
+                      placeholder="Поиск тикера или периода..."
+                      className="border border-slate-300 rounded px-2.5 py-1 bg-white w-48"
+                    />
+                    <select
+                      value={pitFilter}
+                      onChange={(e) => setPitFilter(e.target.value as 'ALL' | 'NET_CASH' | 'STALE')}
+                      className="border border-slate-300 rounded px-2 py-1 bg-white"
+                    >
+                      <option value="ALL">Все отчёты ({data.pitFinancials.length})</option>
+                      <option value="NET_CASH">Net Cash (EV/EBITDA &lt; 0)</option>
+                      <option value="STALE">Устаревшие (&gt; 550 дн.)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-md overflow-x-auto max-h-[540px] overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500">
+                      <tr>
+                        <th className="text-left py-2.5 px-3">Тикер</th>
+                        <th className="text-left py-2.5 px-3">Период</th>
+                        <th className="text-left py-2.5 px-3">Дата публикации</th>
+                        <th className="text-left py-2.5 px-3">Первая сессия PIT</th>
+                        <th className="text-right py-2.5 px-3">P/E</th>
+                        <th className="text-right py-2.5 px-3">EV/EBITDA</th>
+                        <th className="text-right py-2.5 px-3">FCF Yield</th>
+                        <th className="text-right py-2.5 px-3">Debt/EBITDA</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                      {filteredPit.map((p, i) => {
+                        const isNetCash = p.evEbitda < 0 && p.debtEbitda <= 0;
+                        const stale = isStaleDate(p.effectiveTradeDate);
+                        return (
+                          <tr key={`${p.secid}_${p.reportPeriod}_${i}`}>
+                            <td className="py-2 px-3 font-semibold text-slate-900">
+                              {p.secid} {p.isRestatement ? '(испр.)' : ''}
+                            </td>
+                            <td className="py-2 px-3 text-slate-700">
+                              {p.reportPeriod} · {p.standard}
+                            </td>
+                            <td className="py-2 px-3 text-slate-600">{p.publicationDate}</td>
+                            <td className={`py-2 px-3 ${stale ? 'text-amber-700' : 'text-blue-700'}`}>
+                              {p.effectiveTradeDate}
+                              {stale ? ' · устарел' : ''}
+                            </td>
+                            <td className="py-2 px-3 text-right">{p.pe.toFixed(2)}x</td>
+                            <td className={`py-2 px-3 text-right ${isNetCash ? 'text-teal-700' : ''}`}>
+                              {p.evEbitda.toFixed(2)}x{isNetCash ? ' (Net Cash)' : ''}
+                            </td>
+                            <td className="py-2 px-3 text-right">{p.fcfYield.toFixed(1)}%</td>
+                            <td className="py-2 px-3 text-right">{p.debtEbitda.toFixed(2)}x</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           {subTab === 'logs' && (
             <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">

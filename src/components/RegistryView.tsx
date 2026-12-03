@@ -66,7 +66,7 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
             className="border border-slate-300 rounded px-2.5 py-1.5 bg-white"
           >
             <option value="ALL">Все стратегии</option>
-            {['H1', 'H2', 'H3', 'H4', 'H5', 'H6'].map((c) => (
+            {['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7'].map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>

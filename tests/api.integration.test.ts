@@ -179,4 +179,77 @@ describe('HTTP-интеграционные тесты Express API', () => {
       }
     }
   });
+
+  it('валидирует POST /api/portfolio/simulate и сохраняет configJson, tradesJson и IMOEX бенчмарк', async () => {
+    const badSim = await apiJson<{ error: string }>('/api/portfolio/simulate', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'INVALID',
+        initialCapitalRub: 100, // меньше минимума 10 000 ₽
+        positionSizePct: 10,
+        maxConcurrentPositions: 4,
+        strategyCodes: ['H2'],
+        dateFrom: '2024-01-03',
+        dateTo: '2025-12-30',
+      }),
+    });
+    assert.equal(badSim.status, 400);
+
+    let simId: number | null = null;
+    try {
+      const simRes = await apiJson<{
+        id: number;
+        trades: unknown[];
+        equityCurve: Array<{ benchmarkRub?: number }>;
+        summaryMetrics: { benchmarkReturnPct?: number; alphaPct?: number; beta?: number };
+      }>('/api/portfolio/simulate', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'AUTO_TEST_PORTFOLIO_CLEANUP',
+          initialCapitalRub: 10_000_000,
+          positionSizePct: 10,
+          maxSingleStockPct: 15,
+          maxStrategyPct: 50,
+          maxConcurrentPositions: 6,
+          maxAdvParticipationPct: 2.0,
+          brokerTariffId: 'bcs_trader',
+          commissionBps: 3.45,
+          commissionBuyBps: 3.45,
+          commissionSellBps: 3.45,
+          exchangeFeeBps: 0,
+          fundingMode: 'cbr_dynamic',
+          brokerBorrowSpreadPct: 2.5,
+          slippageBps: 3.0,
+          strategyCodes: ['H2', 'H7'],
+          dateFrom: '2024-01-03',
+          dateTo: '2025-12-30',
+        }),
+      });
+      assert.equal(simRes.status, 200);
+      assert.ok(Number.isInteger(simRes.data.id));
+      simId = simRes.data.id;
+      assert.ok(Array.isArray(simRes.data.trades));
+      assert.ok(simRes.data.equityCurve.some((p) => typeof p.benchmarkRub === 'number'));
+      assert.equal(typeof simRes.data.summaryMetrics.benchmarkReturnPct, 'number');
+      assert.equal(typeof simRes.data.summaryMetrics.alphaPct, 'number');
+      assert.equal(typeof simRes.data.summaryMetrics.beta, 'number');
+
+      const listRes = await apiJson<Array<{ id: number; configJson?: { brokerTariffId?: string }; tradesJson?: unknown[] }>>(
+        '/api/portfolio/simulations'
+      );
+      assert.equal(listRes.status, 200);
+      const found = listRes.data.find((r) => r.id === simId);
+      assert.ok(found);
+      assert.equal(found.configJson?.brokerTariffId, 'bcs_trader');
+      assert.ok(Array.isArray(found.tradesJson));
+    } finally {
+      if (simId !== null) {
+        const delSim = await apiJson<{ ok: boolean }>(`/api/portfolio/simulations/${simId}`, {
+          method: 'DELETE',
+        });
+        assert.equal(delSim.status, 200);
+        assert.equal(delSim.data.ok, true);
+      }
+    }
+  });
 });

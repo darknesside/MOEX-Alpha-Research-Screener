@@ -5,20 +5,27 @@
 import {
   PortfolioSimOutput,
   PortfolioSimRequest,
+  PortfolioTradeExitReason,
+  PortfolioTradeRecord,
   SignalDirection,
   StopLossTakeProfitMode,
   StrategyParamSchema,
 } from '../types/quant.ts';
 import { MarketDataset } from './marketCache.ts';
+import { getNextQuarterlyFortsExpiry } from './moexCalendar.ts';
 import { evaluateSignalsForDate } from './signalEngine.ts';
 import { resolveEffectiveFundingRatePct } from './backtestEngine.ts';
+import { getBrokerTariff } from './brokerTariffs.ts';
 
 interface OpenPosition {
+  tradeId: number;
   secid: string;
   pairSecid: string | null;
   strategyCode: string;
   direction: SignalDirection;
+  signalDate: string;
   entryDate: string;
+  entryBarIdx: number;
   exitDate: string;
   entryPrice: number;
   pairEntryPrice: number | null;
@@ -28,8 +35,11 @@ interface OpenPosition {
   takeProfitPct: number | null;
   notionalRub: number;
   marginLockedRub: number;
+  entryCommRub: number;
+  entrySlipRub: number;
   entryCostRub: number;
   deviationValue: number;
+  signalStrength: number;
 }
 
 function resolveThresholdPct(
@@ -43,9 +53,32 @@ function resolveThresholdPct(
   return Number((baseAtr * value).toFixed(3));
 }
 
+function computeH1BasisRatio(
+  dataset: MarketDataset,
+  pos: OpenPosition,
+  spotBarDate: string,
+  curSpotPrice: number,
+  pairBarAdjClose: number | null
+): number | null {
+  if (!pos.pairSecid || pairBarAdjClose === null || curSpotPrice <= 0) return null;
+  const futMeta = dataset.instrumentsBySecid.get(pos.pairSecid);
+  const futEntry = dataset.barBySecidDate.get(pos.pairSecid)?.get(pos.entryDate);
+  const spotEntry = dataset.barBySecidDate.get(pos.secid)?.get(pos.entryDate);
+  if (!futMeta || !futEntry || !spotEntry || spotEntry.open <= 0 || futMeta.lotSize <= 0) {
+    return null;
+  }
+  const spotInAdj = spotEntry.close > 0 ? spotEntry.adjClose / spotEntry.close : 1;
+  const futInAdj = futEntry.close > 0 ? futEntry.adjClose / futEntry.close : 1;
+  const bIn = (futEntry.open * futInAdj) / futMeta.lotSize / (spotEntry.open * spotInAdj) - 1;
+  const bOut = pairBarAdjClose / futMeta.lotSize / curSpotPrice - 1;
+  const sign = pos.deviationValue > 0 ? 1 : -1;
+  return sign * (bIn - bOut);
+}
+
 /**
- * Проводит пошаговую дневную симуляцию капитала по выбранным стратегиям `H1..H7`,
- * фиксируя отказы по ликвидности, кэшу и риск-лимитам и формируя кривую доходности и атрибуцию.
+ * Проводит пошаговую дневную симуляцию капитала по выбранным стратегиям `H1–H7`,
+ * фиксируя отказы по ликвидности, кэшу и риск-лимитам и формируя кривую доходности,
+ * атрибуцию по стратегиям и полный журнал исполненных сделок.
  */
 export function runPortfolioSimulation(
   dataset: MarketDataset,
@@ -55,6 +88,9 @@ export function runPortfolioSimulation(
   const buyBps = req.commissionBuyBps ?? req.commissionBps ?? 3.45;
   const sellBps = req.commissionSellBps ?? req.commissionBps ?? 3.45;
   const exchBps = req.exchangeFeeBps ?? 0;
+  const futuresContractFeeRub =
+    req.futuresContractFeeRub ??
+    (req.brokerTariffId ? getBrokerTariff(req.brokerTariffId).futuresContractFeeRub : 0);
   const fundingMode = req.fundingMode ?? 'cbr_dynamic';
   const fixedFundingRatePct = Math.max(0, req.fundingRateAnnualPct ?? 18.0);
   const brokerBorrowSpreadPct = Math.max(0, req.brokerBorrowSpreadPct ?? 2.5);
@@ -70,8 +106,9 @@ export function runPortfolioSimulation(
 
   let cashRub = req.initialCapitalRub;
   const openPositions: OpenPosition[] = [];
+  const trades: PortfolioTradeRecord[] = [];
 
-  let executedTradesCount = 0;
+  let nextTradeId = 1;
   let skippedDueToLiquidity = 0;
   let skippedDueToCapital = 0;
   let skippedDueToRiskLimit = 0;
@@ -90,14 +127,27 @@ export function runPortfolioSimulation(
 
   const equityCurve: PortfolioSimOutput['equityCurve'] = [];
   const dailyReturns: number[] = [];
+  const benchDailyReturns: number[] = [];
   let prevEquity = req.initialCapitalRub;
   let peakEquity = req.initialCapitalRub;
   let maxDrawdownPct = 0;
   let sumInvestedPct = 0;
 
-  for (let i = 0; i < dates.length - 1; i++) {
+  const imoexMap = dataset.barBySecidDate.get('IMOEX');
+  let baseImoexClose: number | null = null;
+  let lastImoexClose: number | null = null;
+  for (const d of dates) {
+    const b = imoexMap?.get(d);
+    if (b && b.close > 0) {
+      baseImoexClose = b.close;
+      lastImoexClose = b.close;
+      break;
+    }
+  }
+  let prevBenchRub = req.initialCapitalRub;
+
+  for (let i = 0; i < dates.length; i++) {
     const today = dates[i];
-    const nextSession = dates[i + 1];
 
     // 1. Check exits (scheduled holding expiry OR intraday Stop-Loss / Take-Profit)
     for (let pIdx = openPositions.length - 1; pIdx >= 0; pIdx--) {
@@ -107,11 +157,15 @@ export function runPortfolioSimulation(
 
       let shouldExit = isExpiry;
       let fillExitPrice = spotBar ? spotBar.adjClose : pos.entryPrice;
+      let fillPairExitPrice: number | null = pos.pairEntryPrice;
       let grossReturnRatio: number | null = null;
+      let exitReason: PortfolioTradeExitReason = 'HOLDING_EXPIRY';
 
       if (pos.direction === 'Pair / Spread' && pos.pairSecid) {
         const pairBar = dataset.barBySecidDate.get(pos.pairSecid)?.get(today);
         const curPairPrice = pairBar ? pairBar.adjClose : pos.pairEntryPrice ?? pos.entryPrice;
+        fillPairExitPrice = curPairPrice;
+
         if (pos.strategyCode === 'H7' && pos.pairEntryPrice && pos.pairEntryPrice > 0) {
           const h = pos.hedgeRatio ?? 1;
           const wA = 1 / (1 + h);
@@ -122,37 +176,47 @@ export function runPortfolioSimulation(
           if (pos.stopLossPct !== null && stepRatio * 100 <= -pos.stopLossPct) {
             shouldExit = true;
             grossReturnRatio = stepRatio;
+            exitReason = 'STOP_LOSS';
           } else if (pos.takeProfitPct !== null && stepRatio * 100 >= pos.takeProfitPct) {
             shouldExit = true;
             grossReturnRatio = stepRatio;
+            exitReason = 'TAKE_PROFIT';
           } else if (isExpiry) {
             grossReturnRatio = stepRatio;
+            exitReason = 'HOLDING_EXPIRY';
           }
         } else {
-          const futMeta = dataset.instrumentsBySecid.get(pos.pairSecid);
-          const futEntry = dataset.barBySecidDate.get(pos.pairSecid)?.get(pos.entryDate);
-          const spotEntry = dataset.barBySecidDate.get(pos.secid)?.get(pos.entryDate);
-          if (futMeta && futEntry && pairBar && spotEntry) {
-            const spotInAdj = spotEntry.close > 0 ? spotEntry.adjClose / spotEntry.close : 1;
-            const futInAdj = futEntry.close > 0 ? futEntry.adjClose / futEntry.close : 1;
-            const bIn = ((futEntry.open * futInAdj) / futMeta.lotSize) / (spotEntry.open * spotInAdj) - 1;
-            const bOut = (pairBar.adjClose / futMeta.lotSize) / fillExitPrice - 1;
-            const sign = pos.deviationValue > 0 ? 1 : -1;
-            const stepRatio = sign * (bIn - bOut);
+          const stepRatio = computeH1BasisRatio(
+            dataset,
+            pos,
+            today,
+            fillExitPrice,
+            pairBar ? pairBar.adjClose : null
+          );
+          if (stepRatio !== null) {
             if (pos.stopLossPct !== null && stepRatio * 100 <= -pos.stopLossPct) {
               shouldExit = true;
               grossReturnRatio = stepRatio;
+              exitReason = 'STOP_LOSS';
             } else if (pos.takeProfitPct !== null && stepRatio * 100 >= pos.takeProfitPct) {
               shouldExit = true;
               grossReturnRatio = stepRatio;
+              exitReason = 'TAKE_PROFIT';
             } else if (isExpiry) {
               grossReturnRatio = stepRatio;
+              exitReason = 'HOLDING_EXPIRY';
             }
           } else if (isExpiry) {
             grossReturnRatio = 0;
+            exitReason = 'HOLDING_EXPIRY';
           }
         }
-      } else if ((pos.direction === 'Long' || pos.direction === 'Short') && spotBar && spotBar.close > 0 && spotBar.open > 0) {
+      } else if (
+        (pos.direction === 'Long' || pos.direction === 'Short') &&
+        spotBar &&
+        spotBar.close > 0 &&
+        spotBar.open > 0
+      ) {
         const isLong = pos.direction === 'Long';
         const adjF = spotBar.adjClose / spotBar.close;
         const barOpen = spotBar.open * adjF;
@@ -173,22 +237,29 @@ export function runPortfolioSimulation(
               : pos.entryPrice * (1 - pos.takeProfitPct / 100)
             : null;
 
+        let hitGap = false;
         if (today > pos.entryDate) {
           if (stopPrice !== null && (isLong ? barOpen <= stopPrice : barOpen >= stopPrice)) {
             shouldExit = true;
             fillExitPrice = barOpen;
+            exitReason = 'GAP_STOP';
+            hitGap = true;
           } else if (takePrice !== null && (isLong ? barOpen >= takePrice : barOpen <= takePrice)) {
             shouldExit = true;
             fillExitPrice = barOpen;
+            exitReason = 'GAP_TAKE';
+            hitGap = true;
           }
         }
-        if (!shouldExit || (isExpiry && fillExitPrice === barClose)) {
+        if (!hitGap && (!shouldExit || (isExpiry && fillExitPrice === barClose))) {
           if (stopPrice !== null && (isLong ? barLow <= stopPrice : barHigh >= stopPrice)) {
             shouldExit = true;
             fillExitPrice = stopPrice;
+            exitReason = 'STOP_LOSS';
           } else if (takePrice !== null && (isLong ? barHigh >= takePrice : barLow <= takePrice)) {
             shouldExit = true;
             fillExitPrice = takePrice;
+            exitReason = 'TAKE_PROFIT';
           }
         }
         if (shouldExit) {
@@ -203,16 +274,21 @@ export function runPortfolioSimulation(
             : pos.direction === 'Short'
             ? pos.entryPrice / Math.max(0.01, fillExitPrice) - 1
             : 0;
+        exitReason = 'HOLDING_EXPIRY';
       }
 
       if (shouldExit && grossReturnRatio !== null) {
         const legs = pos.direction === 'Pair / Spread' ? 2 : 1;
+        const h1FutSideBps =
+          pos.direction === 'Pair / Spread' && pos.strategyCode === 'H1'
+            ? ((futuresContractFeeRub / 25000) * 10000) / 2
+            : 0;
         const exitCommBps =
-          pos.direction === 'Short'
+          (pos.direction === 'Short'
             ? buyBps + exchBps
             : pos.direction === 'Pair / Spread'
             ? buyBps + sellBps + exchBps * 2
-            : sellBps + exchBps;
+            : sellBps + exchBps) + h1FutSideBps;
         const exitCommRub = pos.notionalRub * (exitCommBps / 10000);
         const exitSlipRub = pos.notionalRub * (req.slippageBps / 10000) * legs;
 
@@ -251,6 +327,8 @@ export function runPortfolioSimulation(
 
         const grossPnlRub = pos.notionalRub * grossReturnRatio;
         const netPnlRub = grossPnlRub - pos.entryCostRub - exitCommRub - exitSlipRub - fundingCostRub;
+        const totalCommTrade = pos.entryCommRub + exitCommRub;
+        const totalSlipTrade = pos.entrySlipRub + exitSlipRub;
 
         cashRub += pos.marginLockedRub + grossPnlRub - exitCommRub - exitSlipRub - fundingCostRub;
 
@@ -260,6 +338,33 @@ export function runPortfolioSimulation(
           st.netPnlRub += netPnlRub;
           if (netPnlRub > 0) st.wins++;
         }
+
+        trades.push({
+          id: pos.tradeId,
+          strategyCode: pos.strategyCode,
+          secid: pos.secid,
+          pairSecid: pos.pairSecid,
+          direction: pos.direction,
+          signalDate: pos.signalDate,
+          entryDate: pos.entryDate,
+          exitDate: today,
+          holdingDays: Math.max(1, i - pos.entryBarIdx),
+          entryPrice: Number(pos.entryPrice.toFixed(2)),
+          exitPrice: Number(fillExitPrice.toFixed(2)),
+          pairEntryPrice: pos.pairEntryPrice !== null ? Number(pos.pairEntryPrice.toFixed(2)) : null,
+          pairExitPrice: fillPairExitPrice !== null ? Number(fillPairExitPrice.toFixed(2)) : null,
+          notionalRub: Math.round(pos.notionalRub),
+          grossPnlRub: Math.round(grossPnlRub),
+          commissionRub: Math.round(totalCommTrade),
+          slippageRub: Math.round(totalSlipTrade),
+          fundingCostRub: Math.round(fundingCostRub),
+          netPnlRub: Math.round(netPnlRub),
+          netReturnPct: Number(((netPnlRub / Math.max(1, pos.notionalRub)) * 100).toFixed(2)),
+          deviationValue: Number(pos.deviationValue.toFixed(2)),
+          signalStrength: Math.round(pos.signalStrength),
+          exitReason,
+          status: 'CLOSED',
+        });
 
         openPositions.splice(pIdx, 1);
       }
@@ -275,7 +380,7 @@ export function runPortfolioSimulation(
       if (pos.direction === 'Long') {
         unrealizedPnl = pos.notionalRub * (curPrice / pos.entryPrice - 1);
       } else if (pos.direction === 'Short') {
-        unrealizedPnl = pos.notionalRub * (pos.entryPrice / curPrice - 1);
+        unrealizedPnl = pos.notionalRub * (pos.entryPrice / Math.max(0.01, curPrice) - 1);
       } else if (pos.direction === 'Pair / Spread' && pos.pairSecid) {
         const pairBar = dataset.barBySecidDate.get(pos.pairSecid)?.get(today);
         if (pairBar && pos.strategyCode === 'H7' && pos.pairEntryPrice) {
@@ -287,6 +392,17 @@ export function runPortfolioSimulation(
             pos.notionalRub *
             sign *
             (wA * (curPrice / pos.entryPrice - 1) - wB * (pairBar.adjClose / pos.pairEntryPrice - 1));
+        } else {
+          const h1Ratio = computeH1BasisRatio(
+            dataset,
+            pos,
+            today,
+            curPrice,
+            pairBar ? pairBar.adjClose : null
+          );
+          if (h1Ratio !== null) {
+            unrealizedPnl = pos.notionalRub * h1Ratio;
+          }
         }
       }
       openValueRub += pos.marginLockedRub + unrealizedPnl;
@@ -305,15 +421,27 @@ export function runPortfolioSimulation(
     const marginPct = totalEquity > 0 ? (marginUsedRub / totalEquity) * 100 : 0;
     if (marginPct > maxMarginUsedPct) maxMarginUsedPct = marginPct;
 
+    const imoexBar = imoexMap?.get(today);
+    if (imoexBar && imoexBar.close > 0) {
+      lastImoexClose = imoexBar.close;
+    }
+    const benchRub =
+      baseImoexClose && lastImoexClose
+        ? req.initialCapitalRub * (lastImoexClose / baseImoexClose)
+        : req.initialCapitalRub;
+
     if (i > 0 && prevEquity > 0) {
       dailyReturns.push(totalEquity / prevEquity - 1);
+      benchDailyReturns.push(prevBenchRub > 0 ? benchRub / prevBenchRub - 1 : 0);
     }
     prevEquity = totalEquity;
+    prevBenchRub = benchRub;
 
-    if (i % 3 === 0 || i === dates.length - 2) {
+    if (i % 3 === 0 || i === dates.length - 1) {
       equityCurve.push({
         date: today,
         equityRub: Math.round(totalEquity),
+        benchmarkRub: Math.round(benchRub),
         cashRub: Math.round(cashRub),
         investedPct: Number(investedPct.toFixed(1)),
         drawdownPct: Number(ddPct.toFixed(2)),
@@ -321,6 +449,9 @@ export function runPortfolioSimulation(
     }
 
     // 3. Evaluate new signals at today's close and queue entries for nextSession open
+    if (i >= dates.length - 1) continue;
+    const nextSession = dates[i + 1];
+
     const candidateSignals: ReturnType<typeof evaluateSignalsForDate> = [];
     for (const stratCode of req.strategyCodes) {
       const stratMeta = dataset.strategiesList.find((s) => s.code === stratCode);
@@ -381,12 +512,16 @@ export function runPortfolioSimulation(
             : targetNotional * 0.35
           : targetNotional;
       const legs = sig.direction === 'Pair / Spread' ? 2 : 1;
+      const h1FutSideBps =
+        sig.direction === 'Pair / Spread' && sig.strategyCode === 'H1'
+          ? ((futuresContractFeeRub / 25000) * 10000) / 2
+          : 0;
       const entryCommBps =
-        sig.direction === 'Short'
+        (sig.direction === 'Short'
           ? sellBps + exchBps
           : sig.direction === 'Pair / Spread'
           ? buyBps + sellBps + exchBps * 2
-          : buyBps + exchBps;
+          : buyBps + exchBps) + h1FutSideBps;
       const entryCommRub = targetNotional * (entryCommBps / 10000);
       const entrySlipRub = targetNotional * (req.slippageBps / 10000) * legs;
 
@@ -406,7 +541,15 @@ export function runPortfolioSimulation(
         pairEntryPrice = pairBar.open * pAdj;
       }
 
-      const exitIdx = Math.min(dates.length - 1, i + 1 + sig.holdingDays);
+      let exitIdx = Math.min(dates.length - 1, i + 1 + sig.holdingDays);
+      if (sig.strategyCode === 'H1') {
+        const nextFortsExp = getNextQuarterlyFortsExpiry(nextSession);
+        if (nextSession < nextFortsExp) {
+          while (exitIdx > i + 1 && dates[exitIdx] >= nextFortsExp) {
+            exitIdx--;
+          }
+        }
+      }
       const exitDate = dates[exitIdx];
 
       cashRub -= marginRequired + entryCommRub + entrySlipRub;
@@ -415,11 +558,14 @@ export function runPortfolioSimulation(
 
       const entryAdj = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
       openPositions.push({
+        tradeId: nextTradeId++,
         secid: sig.secid,
         pairSecid: sig.pairSecid,
         strategyCode: sig.strategyCode,
         direction: sig.direction,
+        signalDate: today,
         entryDate: nextSession,
+        entryBarIdx: i + 1,
         exitDate,
         entryPrice: entryBar.open * entryAdj,
         pairEntryPrice,
@@ -429,17 +575,104 @@ export function runPortfolioSimulation(
         takeProfitPct: resolveThresholdPct(takeProfitMode, takeProfitValue, sig.atrPct),
         notionalRub: targetNotional,
         marginLockedRub: marginRequired,
+        entryCommRub,
+        entrySlipRub,
         entryCostRub: entryCommRub + entrySlipRub,
         deviationValue: sig.deviationValue,
+        signalStrength: sig.signalStrength,
       });
-      executedTradesCount++;
     }
   }
+
+  // Record any positions still open on the final simulation bar using their MTM valuation
+  const openTradesCount = openPositions.length;
+  if (dates.length > 0 && openPositions.length > 0) {
+    const lastIdx = dates.length - 1;
+    const lastDate = dates[lastIdx];
+    for (const pos of openPositions) {
+      const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(lastDate);
+      const curPrice = spotBar ? spotBar.adjClose : pos.entryPrice;
+      const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(lastDate) : undefined;
+      const curPairPrice = pairBar ? pairBar.adjClose : pos.pairEntryPrice;
+
+      let unrealizedPnl = 0;
+      if (pos.direction === 'Long') {
+        unrealizedPnl = pos.notionalRub * (curPrice / pos.entryPrice - 1);
+      } else if (pos.direction === 'Short') {
+        unrealizedPnl = pos.notionalRub * (pos.entryPrice / Math.max(0.01, curPrice) - 1);
+      } else if (pos.direction === 'Pair / Spread' && pos.pairSecid) {
+        if (pos.strategyCode === 'H7' && pos.pairEntryPrice && pairBar) {
+          const h = pos.hedgeRatio ?? 1;
+          const wA = 1 / (1 + h);
+          const wB = h / (1 + h);
+          const sign = pos.deviationValue > 0 ? -1 : 1;
+          unrealizedPnl =
+            pos.notionalRub *
+            sign *
+            (wA * (curPrice / pos.entryPrice - 1) - wB * (pairBar.adjClose / pos.pairEntryPrice - 1));
+        } else {
+          const h1Ratio = computeH1BasisRatio(
+            dataset,
+            pos,
+            lastDate,
+            curPrice,
+            pairBar ? pairBar.adjClose : null
+          );
+          if (h1Ratio !== null) {
+            unrealizedPnl = pos.notionalRub * h1Ratio;
+          }
+        }
+      }
+
+      const netOpenPnlRub = unrealizedPnl - pos.entryCostRub;
+      const st = strategyStats.get(pos.strategyCode);
+      if (st) {
+        st.tradesCount++;
+        st.netPnlRub += netOpenPnlRub;
+        if (netOpenPnlRub > 0) st.wins++;
+      }
+
+      trades.push({
+        id: pos.tradeId,
+        strategyCode: pos.strategyCode,
+        secid: pos.secid,
+        pairSecid: pos.pairSecid,
+        direction: pos.direction,
+        signalDate: pos.signalDate,
+        entryDate: pos.entryDate,
+        exitDate: lastDate,
+        holdingDays: Math.max(1, lastIdx - pos.entryBarIdx),
+        entryPrice: Number(pos.entryPrice.toFixed(2)),
+        exitPrice: Number(curPrice.toFixed(2)),
+        pairEntryPrice: pos.pairEntryPrice !== null ? Number(pos.pairEntryPrice.toFixed(2)) : null,
+        pairExitPrice: curPairPrice !== null ? Number(curPairPrice.toFixed(2)) : null,
+        notionalRub: Math.round(pos.notionalRub),
+        grossPnlRub: Math.round(unrealizedPnl),
+        commissionRub: Math.round(pos.entryCommRub),
+        slippageRub: Math.round(pos.entrySlipRub),
+        fundingCostRub: 0,
+        netPnlRub: Math.round(netOpenPnlRub),
+        netReturnPct: Number(((netOpenPnlRub / Math.max(1, pos.notionalRub)) * 100).toFixed(2)),
+        deviationValue: Number(pos.deviationValue.toFixed(2)),
+        signalStrength: Math.round(pos.signalStrength),
+        exitReason: 'OPEN_AT_END',
+        status: 'OPEN',
+      });
+    }
+  }
+
+  trades.sort((a, b) => a.id - b.id);
+  const executedTradesCount = trades.length;
 
   const finalCapitalRub = equityCurve[equityCurve.length - 1]?.equityRub ?? req.initialCapitalRub;
   const totalNetReturnPct = (finalCapitalRub / req.initialCapitalRub - 1) * 100;
   const years = Math.max(0.25, dates.length / 252);
   const cagrPct = (Math.pow(Math.max(0.01, finalCapitalRub / req.initialCapitalRub), 1 / years) - 1) * 100;
+
+  const finalBenchRub = equityCurve[equityCurve.length - 1]?.benchmarkRub ?? req.initialCapitalRub;
+  const benchmarkReturnPct = (finalBenchRub / req.initialCapitalRub - 1) * 100;
+  const benchmarkCagrPct =
+    (Math.pow(Math.max(0.01, finalBenchRub / req.initialCapitalRub), 1 / years) - 1) * 100;
 
   const meanDaily =
     dailyReturns.length > 0 ? dailyReturns.reduce((a, b) => a + b, 0) / dailyReturns.length : 0;
@@ -452,6 +685,23 @@ export function runPortfolioSimulation(
   const downVar =
     downDaily.length > 0 ? downDaily.reduce((a, r) => a + r * r, 0) / dailyReturns.length : 0;
   const sortino = downVar > 1e-12 ? (meanDaily / Math.sqrt(downVar)) * Math.sqrt(252) : sharpe;
+
+  let beta = 0;
+  if (benchDailyReturns.length > 1 && benchDailyReturns.length === dailyReturns.length) {
+    const meanBench = benchDailyReturns.reduce((a, b) => a + b, 0) / benchDailyReturns.length;
+    let cov = 0;
+    let varBench = 0;
+    for (let j = 0; j < dailyReturns.length; j++) {
+      const dp = dailyReturns[j] - meanDaily;
+      const db = benchDailyReturns[j] - meanBench;
+      cov += dp * db;
+      varBench += db * db;
+    }
+    if (varBench > 1e-12) {
+      beta = cov / varBench;
+    }
+  }
+  const alphaPct = cagrPct - beta * benchmarkCagrPct;
 
   const strategyAttribution = Array.from(strategyStats.entries()).map(([strategyCode, s]) => ({
     strategyCode,
@@ -468,20 +718,25 @@ export function runPortfolioSimulation(
       finalCapitalRub: Math.round(finalCapitalRub),
       totalNetReturnPct: Number(totalNetReturnPct.toFixed(2)),
       cagrPct: Number(cagrPct.toFixed(2)),
+      benchmarkReturnPct: Number(benchmarkReturnPct.toFixed(2)),
+      alphaPct: Number(alphaPct.toFixed(2)),
+      beta: Number(beta.toFixed(2)),
       sharpeRatio: Number(sharpe.toFixed(2)),
       sortinoRatio: Number(sortino.toFixed(2)),
       maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
-      avgCapitalUtilizationPct: Number((sumInvestedPct / Math.max(1, dates.length - 1)).toFixed(1)),
+      avgCapitalUtilizationPct: Number((sumInvestedPct / Math.max(1, dates.length)).toFixed(1)),
       maxMarginUsedPct: Number(maxMarginUsedPct.toFixed(1)),
       totalCommissionsRub: Math.round(totalCommissionsRub),
       totalFundingRub: Math.round(totalFundingRub),
       totalSlippageRub: Math.round(totalSlippageRub),
     },
     executedTradesCount,
+    openTradesCount,
     skippedDueToLiquidity,
     skippedDueToCapital,
     skippedDueToRiskLimit,
     equityCurve,
     strategyAttribution,
+    trades,
   };
 }

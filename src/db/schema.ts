@@ -255,6 +255,8 @@ export const portfolioSimulations = pgTable('portfolio_simulations', {
   summaryMetrics: jsonb('summary_metrics').notNull(),
   equityCurve: jsonb('equity_curve').notNull(),
   strategyAttribution: jsonb('strategy_attribution').notNull(),
+  configJson: jsonb('config_json'),
+  tradesJson: jsonb('trades_json'),
   executedTradesCount: integer('executed_trades_count').notNull(),
   skippedDueToLiquidity: integer('skipped_due_to_liquidity').notNull(),
   skippedDueToCapital: integer('skipped_due_to_capital').notNull(),

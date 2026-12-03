@@ -44,19 +44,36 @@ describe('SSR-рендеринг UI-компонентов на русском �
       />
     );
     assert.ok(dualHtml.includes('TEST / OOS'));
+    assert.ok(dualHtml.includes('DD%'));
 
     const portHtml = renderToStaticMarkup(
       <PortfolioEquityChart
         points={[
-          { date: '2024-01-03', equityRub: 10_000_000, drawdownPct: 0, investedPct: 20 },
-          { date: '2024-02-03', equityRub: 10_450_000, drawdownPct: -1.2, investedPct: 35 },
+          { date: '2024-01-03', equityRub: 10_000_000, drawdownPct: 0, investedPct: 20, benchmarkRub: 10_000_000 },
+          { date: '2024-02-03', equityRub: 10_450_000, drawdownPct: -1.2, investedPct: 35, benchmarkRub: 10_180_000 },
         ]}
       />
     );
     assert.ok(portHtml.includes('Ежедневная оценка стоимости портфеля'));
+    assert.ok(portHtml.includes('IMOEX (база портфеля)'));
   });
 
-  it('рендерит ScreenerView и RegistryView с данными и фильтрами', () => {
+  it('рендерит ScreenerView (включая пустое состояние без ослабления порогов) и RegistryView с данными и фильтрами', () => {
+    const emptyScreenerHtml = renderToStaticMarkup(
+      <ScreenerView
+        signals={[]}
+        signalDate="2026-12-03"
+        plannedEntryDate="2026-12-04"
+        loading={false}
+        refreshing={false}
+        onRefresh={() => {}}
+        onSelectSignal={() => {}}
+        onNavigateToBacktest={() => {}}
+      />
+    );
+    assert.ok(emptyScreenerHtml.includes('строгих сигналов'));
+    assert.ok(emptyScreenerHtml.includes('Открыть Исследования и бэктест'));
+
     const screenerHtml = renderToStaticMarkup(
       <ScreenerView
         signals={[

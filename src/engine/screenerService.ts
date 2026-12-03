@@ -10,23 +10,22 @@ import {
   pitFinancials,
   researchExperiments,
   screenerSignals,
+  strategies,
 } from '../db/schema.ts';
 import { BacktestOutput, StrategyParamSchema } from '../types/quant.ts';
 import {
   computeSlippageBpsPerSide,
   resolveEffectiveFundingRatePct,
   runBacktestOnDataset,
+  runCanonicalBacktestTrades,
 } from './backtestEngine.ts';
 import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
+import { nextMoexTradingDay } from './moexCalendar.ts';
 import { evaluateSignalsForDate } from './signalEngine.ts';
 
-/** Вычисляет следующий рабочий день (пн–пт) после даты сигнала для планового входа на открытии. */
+/** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
 function getNextBusinessDate(dateStr: string): string {
-  const dt = new Date(`${dateStr}T00:00:00Z`);
-  do {
-    dt.setUTCDate(dt.getUTCDate() + 1);
-  } while (dt.getUTCDay() === 0 || dt.getUTCDay() === 6);
-  return dt.toISOString().slice(0, 10);
+  return nextMoexTradingDay(dateStr);
 }
 
 let refreshLock: Promise<{ signalDate: string; signalsGenerated: number }> | null = null;
@@ -92,13 +91,27 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         slippageBps: 3.0,
       });
 
-      const existingExp = await db
+      const honestStatus = strat.isClosed ? 'Archived' : histBt.recommendedStatus;
+      if (strat.status !== honestStatus) {
+        await db
+          .update(strategies)
+          .set({ status: honestStatus, updatedAt: new Date() })
+          .where(eq(strategies.code, strat.code));
+        strat.status = honestStatus;
+      }
+
+      const existingSeedExp = await db
         .select({ id: researchExperiments.id })
         .from(researchExperiments)
-        .where(eq(researchExperiments.strategyCode, strat.code))
+        .where(
+          and(
+            eq(researchExperiments.strategyCode, strat.code),
+            eq(researchExperiments.userUid, 'system-seed')
+          )
+        )
         .limit(1);
 
-      if (existingExp.length === 0) {
+      if (existingSeedExp.length === 0) {
         await db
           .insert(researchExperiments)
           .values({
@@ -121,24 +134,36 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
             tickerBreakdown: histBt.tickerBreakdown,
             costSensitivity: histBt.costSensitivity,
             withoutBestTrades: histBt.withoutBestTrades,
-            status: strat.isClosed ? 'Archived' : histBt.recommendedStatus,
+            status: honestStatus,
             isNegativeResult: histBt.isNegativeResult,
             notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
             userUid: 'system-seed',
           })
           .onConflictDoNothing();
+      } else {
+        await db
+          .update(researchExperiments)
+          .set({
+            dateTo: latestDate,
+            instrumentsCount: histBt.instrumentsCount,
+            tradesCount: histBt.tradesCount,
+            trainMetrics: histBt.trainMetrics,
+            testMetrics: histBt.testMetrics,
+            yearlyBreakdown: histBt.yearlyBreakdown,
+            tickerBreakdown: histBt.tickerBreakdown,
+            costSensitivity: histBt.costSensitivity,
+            withoutBestTrades: histBt.withoutBestTrades,
+            status: honestStatus,
+            isNegativeResult: histBt.isNegativeResult,
+            notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
+          })
+          .where(eq(researchExperiments.id, existingSeedExp[0].id));
       }
 
       if (strat.isClosed) continue;
 
-      let rawSignals = evaluateSignalsForDate(dataset, strat.code, params, latestDate);
-      if (rawSignals.length === 0) {
-        const softened: StrategyParamSchema = {
-          ...params,
-          zScoreThreshold: Math.max(1.25, Number((params.zScoreThreshold - 0.35).toFixed(2))),
-        };
-        rawSignals = evaluateSignalsForDate(dataset, strat.code, softened, latestDate);
-      }
+      // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening
+      const rawSignals = evaluateSignalsForDate(dataset, strat.code, params, latestDate);
 
       for (const sig of rawSignals) {
         const lookupKey =
@@ -267,7 +292,7 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
     allowShort: true,
   };
 
-  const bt = runBacktestOnDataset(dataset, {
+  const btReq = {
     strategyCode: signal.strategyCode,
     params,
     dateFrom: firstDate,
@@ -277,20 +302,18 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
     commissionSellBps: 3.45,
     exchangeFeeBps: 0,
     futuresContractFeeRub: 1.5,
-    fundingMode: 'cbr_dynamic',
+    fundingMode: 'cbr_dynamic' as const,
     fundingRateAnnualPct: 18.0,
     brokerBorrowSpreadPct: 2.5,
-    slippageModel: 'liquidity',
+    slippageModel: 'liquidity' as const,
     slippageBps: 3.0,
-  });
+  };
 
-  const allBtFull = runBacktestWithAllTickerTrades(
-    dataset,
-    signal.strategyCode,
-    params,
-    signal.secid,
-    signal.pairSecid,
-    signal.signalDate
+  const bt = runBacktestOnDataset(dataset, btReq);
+  const canonicalTickerTrades = runCanonicalBacktestTrades(dataset, btReq).filter(
+    (t) =>
+      t.secid === signal.secid &&
+      (signal.strategyCode !== 'H7' || !signal.pairSecid || t.pairSecid === signal.pairSecid)
   );
 
   const [events, pit, hourlyRaw] = await Promise.all([
@@ -337,7 +360,7 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
     instrument: inst ?? null,
     strategy: strat ?? null,
     priceHistory: bars,
-    analogousTrades: allBtFull.slice(-15).reverse(),
+    analogousTrades: canonicalTickerTrades.slice(-15).reverse(),
     yearlyBreakdown: bt.yearlyBreakdown,
     trainMetrics: bt.trainMetrics,
     testMetrics: bt.testMetrics,
@@ -412,120 +435,3 @@ export function buildTelegramDigestText(
   ].join('\n');
 }
 
-function runBacktestWithAllTickerTrades(
-  dataset: MarketDataset,
-  strategyCode: string,
-  params: StrategyParamSchema,
-  targetSecid: string,
-  targetPairSecid: string | null,
-  dateTo: string
-) {
-  const dates = dataset.allDates.filter((d) => d >= '2022-01-03' && d <= dateTo);
-  const holdingDays = Math.max(1, params.holdingDays);
-  const trades: Array<{
-    signalDate: string;
-    entryDate: string;
-    exitDate: string;
-    direction: string;
-    deviationValue: number;
-    entryPrice: number;
-    exitPrice: number;
-    grossReturnPct: number;
-    netReturnPct: number;
-  }> = [];
-
-  let busyUntil = -1;
-  for (let i = 0; i < dates.length - holdingDays - 1; i++) {
-    if (i <= busyUntil) continue;
-    const sigDate = dates[i];
-    const signals = evaluateSignalsForDate(dataset, strategyCode, params, sigDate).filter(
-      (s) =>
-        s.secid === targetSecid &&
-        (strategyCode !== 'H7' || !targetPairSecid || s.pairSecid === targetPairSecid)
-    );
-    if (signals.length === 0) continue;
-    const sig = signals[0];
-
-    const entryDate = dates[i + 1];
-    const exitDate = dates[i + holdingDays];
-    const spotMap = dataset.barBySecidDate.get(targetSecid);
-    const entryBar = spotMap?.get(entryDate);
-    const exitBar = spotMap?.get(exitDate);
-    if (!entryBar || !exitBar || entryBar.open <= 0 || exitBar.close <= 0) continue;
-
-    const spotInAdj = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
-    const spotOutAdj = exitBar.close > 0 ? exitBar.adjClose / exitBar.close : 1;
-    const adjEntryPrice = entryBar.open * spotInAdj;
-    const adjExitPrice = exitBar.close * spotOutAdj;
-
-    let gross = 0;
-    if (sig.direction === 'Long') {
-      gross = (adjExitPrice / adjEntryPrice - 1) * 100;
-    } else if (sig.direction === 'Short') {
-      gross = (adjEntryPrice / adjExitPrice - 1) * 100;
-    } else if (sig.direction === 'Pair / Spread' && sig.pairSecid) {
-      const pMeta = dataset.instrumentsBySecid.get(sig.pairSecid);
-      const pIn = dataset.barBySecidDate.get(sig.pairSecid)?.get(entryDate);
-      const pOut = dataset.barBySecidDate.get(sig.pairSecid)?.get(exitDate);
-      if (!pMeta || !pIn || !pOut || pIn.open <= 0 || pIn.close <= 0 || pOut.close <= 0) continue;
-      const pInAdj = pIn.adjClose / pIn.close;
-      const pOutAdj = pOut.adjClose / pOut.close;
-      const adjPairEntry = pIn.open * pInAdj;
-      const adjPairExit = pOut.close * pOutAdj;
-
-      if (strategyCode === 'H7') {
-        const h = sig.hedgeRatio ?? 1;
-        const wA = 1 / (1 + h);
-        const wB = h / (1 + h);
-        const sign = sig.deviationValue > 0 ? -1 : 1;
-        gross =
-          sign *
-          (wA * (adjExitPrice / adjEntryPrice - 1) - wB * (adjPairExit / adjPairEntry - 1)) *
-          100;
-      } else {
-        const bIn = ((adjPairEntry / pMeta.lotSize) / adjEntryPrice - 1) * 100;
-        const bOut = ((adjPairExit / pMeta.lotSize) / adjExitPrice - 1) * 100;
-        gross = (sig.deviationValue > 0 ? 1 : -1) * (bIn - bOut);
-      }
-    }
-
-    const legs = sig.direction === 'Pair / Spread' ? 2 : 1;
-    const slipPerSide = computeSlippageBpsPerSide('liquidity', 3.0, sig.avgTurnoverRub);
-    const calDays = Math.max(
-      1,
-      Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${entryDate}T00:00:00Z`)) / 86400_000)
-    );
-    const repoRatePct = resolveEffectiveFundingRatePct(dataset, entryDate, 'cbr_dynamic', 18.0, 2.5);
-
-    let borrowFraction = 0;
-    if (sig.direction === 'Short') {
-      borrowFraction = 1.0;
-    } else if (sig.direction === 'Pair / Spread') {
-      if (strategyCode === 'H7') {
-        const h = sig.hedgeRatio ?? 1;
-        borrowFraction = sig.deviationValue > 0 ? 1 / (1 + h) : h / (1 + h);
-      } else if (sig.deviationValue < 0) {
-        borrowFraction = 1.0;
-      }
-    }
-
-    const fundingBps =
-      borrowFraction > 0 ? (repoRatePct / 365) * 100 * calDays * borrowFraction : 0;
-    const futuresFeeBps = sig.direction === 'Pair / Spread' && strategyCode === 'H1' ? 0.6 : 0;
-    const costPct = (((3.45 * 2 + slipPerSide * 2) * legs) + futuresFeeBps + fundingBps) / 100;
-
-    trades.push({
-      signalDate: sigDate,
-      entryDate,
-      exitDate,
-      direction: sig.direction,
-      deviationValue: sig.deviationValue,
-      entryPrice: Number(adjEntryPrice.toFixed(2)),
-      exitPrice: Number(adjExitPrice.toFixed(2)),
-      grossReturnPct: Number(gross.toFixed(2)),
-      netReturnPct: Number((gross - costPct).toFixed(2)),
-    });
-    busyUntil = i + holdingDays;
-  }
-  return trades;
-}

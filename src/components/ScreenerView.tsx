@@ -49,6 +49,7 @@ export function ScreenerView({
   refreshing,
   onRefresh,
   onSelectSignal,
+  onNavigateToBacktest,
   brokerTariffId: controlledBrokerTariffId,
   onChangeBrokerTariff,
 }: {
@@ -59,6 +60,7 @@ export function ScreenerView({
   refreshing: boolean;
   onRefresh: () => void;
   onSelectSignal: (id: number) => void;
+  onNavigateToBacktest?: () => void;
   brokerTariffId?: string;
   onChangeBrokerTariff?: (id: string) => void;
 }) {
@@ -124,6 +126,7 @@ export function ScreenerView({
       Promising: 3,
       Monitoring: 2,
       Research: 1,
+      Failed: 0,
     };
 
     return list.sort((a, b) => {
@@ -371,6 +374,7 @@ export function ScreenerView({
               <option value="Promising">Promising</option>
               <option value="Monitoring">Monitoring</option>
               <option value="Research">Research</option>
+              <option value="Failed">Failed</option>
             </select>
           </label>
 
@@ -441,6 +445,34 @@ export function ScreenerView({
             {[1, 2, 3, 4, 5].map((i) => (
               <div key={i} className="h-10 bg-slate-100 animate-pulse rounded" />
             ))}
+          </div>
+        ) : signals.length === 0 ? (
+          <div className="p-10 text-center space-y-3 max-w-xl mx-auto">
+            <p className="text-sm font-medium text-slate-800">
+              На дату закрытия {signalDate} строгих сигналов по текущим порогам Z-score не сформировано.
+            </p>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Скринер не ослабляет статистические пороги в спокойные дни, чтобы сохранять качество OOS-отбора. Вы можете проверить устойчивость параметров в лаборатории бэктеста или пересчитать сигналы после обновления MOEX ISS.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {onNavigateToBacktest && (
+                <button
+                  type="button"
+                  onClick={onNavigateToBacktest}
+                  className="px-4 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800"
+                >
+                  Открыть Исследования и бэктест
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={refreshing}
+                className="px-4 py-1.5 text-xs font-medium border border-slate-300 rounded-md text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {refreshing ? 'Пересчёт...' : 'Пересчитать сигналы'}
+              </button>
+            </div>
           </div>
         ) : filtered.length === 0 ? (
           <div className="p-10 text-center space-y-3">
@@ -562,6 +594,8 @@ export function ScreenerView({
                               ? 'text-blue-700'
                               : s.verificationStatus === 'Monitoring'
                               ? 'text-amber-700'
+                              : s.verificationStatus === 'Failed'
+                              ? 'text-rose-700'
                               : 'text-slate-600'
                           }`}
                         >

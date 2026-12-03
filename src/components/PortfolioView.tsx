@@ -2,10 +2,17 @@
  * @file Вкладка «Портфельный симулятор»: моделирование реального распределения капитала между
  * стратегиями с учётом лимитов концентрации, ликвидности ADV, Stop/Take и ставки ЦБ РФ.
  */
-import React, { useEffect, useState } from 'react';
-import { Play } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Download, Play, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { FundingMode, PortfolioSimOutput, PortfolioSimRequest, StopLossTakeProfitMode } from '../types/quant.ts';
+import {
+  FundingMode,
+  PortfolioSimOutput,
+  PortfolioSimRequest,
+  PortfolioTradeExitReason,
+  PortfolioTradeRecord,
+  StopLossTakeProfitMode,
+} from '../types/quant.ts';
 import { PortfolioEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
 
@@ -13,13 +20,36 @@ interface SavedSimRow {
   id: number;
   name: string;
   initialCapitalRub: number;
+  positionSizePct: number;
+  maxSingleStockPct: number;
+  maxStrategyPct: number;
+  maxConcurrentPositions: number;
+  commissionBps: number;
+  slippageBps: number;
   strategyCodes: string[];
+  dateFrom: string;
+  dateTo: string;
+  configJson?: PortfolioSimRequest | null;
+  tradesJson?: PortfolioTradeRecord[] | null;
+  equityCurve?: PortfolioSimOutput['equityCurve'];
+  strategyAttribution?: PortfolioSimOutput['strategyAttribution'];
   summaryMetrics: PortfolioSimOutput['summaryMetrics'];
   executedTradesCount: number;
   skippedDueToLiquidity: number;
   skippedDueToCapital: number;
+  skippedDueToRiskLimit?: number;
+  openTradesCount?: number;
   createdAt: string;
 }
+
+const EXIT_REASON_LABELS: Record<PortfolioTradeExitReason, string> = {
+  HOLDING_EXPIRY: 'Истечение срока',
+  STOP_LOSS: 'Stop-Loss',
+  TAKE_PROFIT: 'Take-Profit',
+  GAP_STOP: 'Гэп-стоп',
+  GAP_TAKE: 'Гэп-тейк',
+  OPEN_AT_END: 'Открыта на конец',
+};
 
 /** Компонент настройки параметров портфеля, запуска симуляции и просмотра истории запусков. */
 export function PortfolioView() {
@@ -70,6 +100,12 @@ export function PortfolioView() {
   const [result, setResult] = useState<PortfolioSimOutput | null>(null);
   const [history, setHistory] = useState<SavedSimRow[]>([]);
 
+  const [tradeSearch, setTradeSearch] = useState('');
+  const [tradeStratFilter, setTradeStratFilter] = useState('ALL');
+  const [tradeOutcomeFilter, setTradeOutcomeFilter] = useState<'ALL' | 'PROFIT' | 'LOSS' | 'OPEN'>('ALL');
+  const [tradeSort, setTradeSort] = useState<'entry_desc' | 'entry_asc' | 'pnl_desc' | 'pnl_asc'>('entry_desc');
+  const [visibleTradesLimit, setVisibleTradesLimit] = useState(50);
+
   const loadHistory = async () => {
     try {
       const rows = await apiFetch<SavedSimRow[]>('/api/portfolio/simulations');
@@ -89,10 +125,11 @@ export function PortfolioView() {
     );
   };
 
-  const runSim = async () => {
+  const runSim = async (overridePayload?: PortfolioSimRequest) => {
     setRunning(true);
     setError(null);
-    const payload: PortfolioSimRequest = {
+    const tariff = getBrokerTariff(brokerTariffId);
+    const payload: PortfolioSimRequest = overridePayload ?? {
       name,
       initialCapitalRub,
       positionSizePct,
@@ -105,6 +142,7 @@ export function PortfolioView() {
       commissionBuyBps,
       commissionSellBps,
       exchangeFeeBps,
+      futuresContractFeeRub: tariff.futuresContractFeeRub,
       fundingMode,
       fundingRateAnnualPct,
       brokerBorrowSpreadPct,
@@ -129,12 +167,191 @@ export function PortfolioView() {
         body: JSON.stringify(payload),
       });
       setResult(res);
+      setVisibleTradesLimit(50);
       await loadHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка моделирования');
     } finally {
       setRunning(false);
     }
+  };
+
+  const openSavedSim = async (row: SavedSimRow) => {
+    const cfg = row.configJson;
+    setName(row.name);
+    setInitialCapitalRub(row.initialCapitalRub);
+    setPositionSizePct(row.positionSizePct);
+    setMaxSingleStockPct(row.maxSingleStockPct);
+    setMaxStrategyPct(row.maxStrategyPct);
+    setMaxConcurrentPositions(row.maxConcurrentPositions);
+    setCommissionBps(row.commissionBps);
+    setSlippageBps(row.slippageBps);
+    setSelectedStrategies(row.strategyCodes);
+    setDateFrom(row.dateFrom);
+    setDateTo(row.dateTo);
+
+    if (cfg) {
+      if (cfg.brokerTariffId) setBrokerTariffId(cfg.brokerTariffId);
+      setCommissionBuyBps(cfg.commissionBuyBps ?? row.commissionBps);
+      setCommissionSellBps(cfg.commissionSellBps ?? row.commissionBps);
+      setExchangeFeeBps(cfg.exchangeFeeBps ?? 0);
+      if (cfg.maxAdvParticipationPct !== undefined) setMaxAdvParticipationPct(cfg.maxAdvParticipationPct);
+      if (cfg.fundingMode) setFundingMode(cfg.fundingMode);
+      if (cfg.fundingRateAnnualPct !== undefined) setFundingRateAnnualPct(cfg.fundingRateAnnualPct);
+      if (cfg.brokerBorrowSpreadPct !== undefined) setBrokerBorrowSpreadPct(cfg.brokerBorrowSpreadPct);
+      if (cfg.skipDividendCutoffDays !== undefined) setSkipDividendCutoffDays(cfg.skipDividendCutoffDays);
+      if (cfg.useRegimeFilter !== undefined) setUseRegimeFilter(cfg.useRegimeFilter);
+      if (cfg.maxRviThreshold !== undefined) setMaxRviThreshold(cfg.maxRviThreshold);
+      if (cfg.stopLossMode) setStopLossMode(cfg.stopLossMode);
+      if (cfg.stopLossValue !== undefined) setStopLossValue(cfg.stopLossValue);
+      if (cfg.takeProfitMode) setTakeProfitMode(cfg.takeProfitMode);
+      if (cfg.takeProfitValue !== undefined) setTakeProfitValue(cfg.takeProfitValue);
+      setMaxAtrPct(cfg.maxAtrPct ?? 0);
+      setVolatilitySizing(Boolean(cfg.volatilitySizing));
+    } else {
+      setCommissionBuyBps(row.commissionBps);
+      setCommissionSellBps(row.commissionBps);
+      setExchangeFeeBps(0);
+    }
+
+    const fallbackCfg: PortfolioSimRequest = {
+      name: row.name,
+      initialCapitalRub: row.initialCapitalRub,
+      positionSizePct: row.positionSizePct,
+      maxSingleStockPct: row.maxSingleStockPct,
+      maxStrategyPct: row.maxStrategyPct,
+      maxConcurrentPositions: row.maxConcurrentPositions,
+      maxAdvParticipationPct,
+      commissionBps: row.commissionBps,
+      fundingMode,
+      fundingRateAnnualPct,
+      brokerBorrowSpreadPct,
+      skipDividendCutoffDays,
+      useRegimeFilter,
+      maxRviThreshold,
+      stopLossMode,
+      stopLossValue,
+      takeProfitMode,
+      takeProfitValue,
+      ...(maxAtrPct > 0 ? { maxAtrPct } : {}),
+      volatilitySizing,
+      slippageBps: row.slippageBps,
+      strategyCodes: row.strategyCodes,
+      dateFrom: row.dateFrom,
+      dateTo: row.dateTo,
+    };
+
+    if (Array.isArray(row.tradesJson) && Array.isArray(row.equityCurve) && row.equityCurve.length > 0) {
+      setError(null);
+      setVisibleTradesLimit(50);
+      setResult({
+        id: row.id,
+        name: row.name,
+        config: cfg ?? fallbackCfg,
+        equityCurve: row.equityCurve,
+        strategyAttribution: row.strategyAttribution ?? [],
+        trades: row.tradesJson,
+        openTradesCount: row.openTradesCount ?? row.tradesJson.filter((t) => t.status === 'OPEN').length,
+        summaryMetrics: row.summaryMetrics,
+        executedTradesCount: row.executedTradesCount,
+        skippedDueToLiquidity: row.skippedDueToLiquidity,
+        skippedDueToCapital: row.skippedDueToCapital,
+        skippedDueToRiskLimit: row.skippedDueToRiskLimit ?? 0,
+      });
+      return;
+    }
+
+    await runSim(cfg ?? fallbackCfg);
+  };
+
+  const filteredTrades = useMemo<PortfolioTradeRecord[]>(() => {
+    if (!result?.trades) return [];
+    const q = tradeSearch.trim().toUpperCase();
+    const list = result.trades.filter((t) => {
+      if (
+        q &&
+        !t.secid.toUpperCase().includes(q) &&
+        !(t.pairSecid ?? '').toUpperCase().includes(q)
+      ) {
+        return false;
+      }
+      if (tradeStratFilter !== 'ALL' && t.strategyCode !== tradeStratFilter) return false;
+      if (tradeOutcomeFilter === 'PROFIT' && (t.status !== 'CLOSED' || t.netPnlRub <= 0)) return false;
+      if (tradeOutcomeFilter === 'LOSS' && (t.status !== 'CLOSED' || t.netPnlRub > 0)) return false;
+      if (tradeOutcomeFilter === 'OPEN' && t.status !== 'OPEN') return false;
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (tradeSort === 'entry_asc') return a.entryDate.localeCompare(b.entryDate) || a.id - b.id;
+      if (tradeSort === 'pnl_desc') return b.netPnlRub - a.netPnlRub;
+      if (tradeSort === 'pnl_asc') return a.netPnlRub - b.netPnlRub;
+      return b.entryDate.localeCompare(a.entryDate) || b.id - a.id;
+    });
+  }, [result, tradeSearch, tradeStratFilter, tradeOutcomeFilter, tradeSort]);
+
+  const handleExportTradesCsv = () => {
+    if (!filteredTrades.length) return;
+    const headers = [
+      'ID',
+      'Стратегия',
+      'Тикер',
+      'Пара',
+      'Направление',
+      'Сигнал',
+      'Вход',
+      'Выход',
+      'Сессий',
+      'Цена входа',
+      'Цена выхода',
+      'Объем RUB',
+      'Валовый PnL RUB',
+      'Комиссия RUB',
+      'Проскальзывание RUB',
+      'Фондирование RUB',
+      'Чистый PnL RUB',
+      'Чистая дох. %',
+      'Причина выхода',
+      'Статус',
+    ];
+    const escapeCsv = (val: string | number | null) => {
+      const str = val === null ? '' : String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const rows = filteredTrades.map((t) =>
+      [
+        t.id,
+        t.strategyCode,
+        t.secid,
+        t.pairSecid ?? '',
+        t.direction,
+        t.signalDate,
+        t.entryDate,
+        t.exitDate,
+        t.holdingDays,
+        t.entryPrice.toFixed(2),
+        t.exitPrice.toFixed(2),
+        t.notionalRub,
+        t.grossPnlRub,
+        t.commissionRub,
+        t.slippageRub,
+        t.fundingCostRub,
+        t.netPnlRub,
+        t.netReturnPct.toFixed(2),
+        EXIT_REASON_LABELS[t.exitReason] ?? t.exitReason,
+        t.status,
+      ]
+        .map(escapeCsv)
+        .join(';')
+    );
+    const csv = '\uFEFF' + [headers.map(escapeCsv).join(';'), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `portfolio_trades_${dateFrom}_${dateTo}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -151,7 +368,7 @@ export function PortfolioView() {
           </div>
           <button
             type="button"
-            onClick={runSim}
+            onClick={() => runSim()}
             disabled={running || selectedStrategies.length === 0}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-teal-700 text-white rounded-md hover:bg-teal-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
@@ -489,18 +706,24 @@ export function PortfolioView() {
                 {(result.summaryMetrics.finalCapitalRub / 1e6).toFixed(2)} млн ₽
               </div>
               <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                Чистая доходность: {result.summaryMetrics.totalNetReturnPct >= 0 ? '+' : ''}
-                {result.summaryMetrics.totalNetReturnPct.toFixed(2)}% (CAGR {result.summaryMetrics.cagrPct.toFixed(1)}%)
+                Чистая: {result.summaryMetrics.totalNetReturnPct >= 0 ? '+' : ''}
+                {result.summaryMetrics.totalNetReturnPct.toFixed(2)}% · CAGR {result.summaryMetrics.cagrPct.toFixed(1)}%
+                {result.summaryMetrics.benchmarkReturnPct !== undefined
+                  ? ` · IMOEX ${result.summaryMetrics.benchmarkReturnPct >= 0 ? '+' : ''}${result.summaryMetrics.benchmarkReturnPct.toFixed(1)}%`
+                  : ''}
               </div>
             </div>
 
             <div className="p-4">
-              <div className="text-xs text-slate-500">Риск и просадка</div>
+              <div className="text-xs text-slate-500">Риск, Alpha и Beta</div>
               <div className="mt-1 font-mono tabular-nums text-xl font-semibold text-slate-900">
                 Sharpe {result.summaryMetrics.sharpeRatio.toFixed(2)}
               </div>
               <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
                 Max DD {result.summaryMetrics.maxDrawdownPct.toFixed(2)}% · Sortino {result.summaryMetrics.sortinoRatio.toFixed(2)}
+                {result.summaryMetrics.alphaPct !== undefined && result.summaryMetrics.beta !== undefined
+                  ? ` · α ${result.summaryMetrics.alphaPct >= 0 ? '+' : ''}${result.summaryMetrics.alphaPct.toFixed(1)}% · β ${result.summaryMetrics.beta.toFixed(2)}`
+                  : ''}
               </div>
             </div>
 
@@ -520,7 +743,9 @@ export function PortfolioView() {
                 {result.executedTradesCount} исполнено
               </div>
               <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                Отклон.: лимит {result.skippedDueToRiskLimit} · кэш {result.skippedDueToCapital} · ADV {result.skippedDueToLiquidity}
+                {result.openTradesCount ? `открытых ${result.openTradesCount} · ` : ''}
+                откл.: лимит {result.skippedDueToRiskLimit} · кэш {result.skippedDueToCapital} · ADV{' '}
+                {result.skippedDueToLiquidity}
               </div>
             </div>
           </div>
@@ -595,6 +820,207 @@ export function PortfolioView() {
               </div>
             </div>
           </div>
+          <div className="bg-white border border-slate-200 rounded-md p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900">
+                  Журнал сделок симуляции портфеля
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                  Показано {Math.min(visibleTradesLimit, filteredTrades.length)} из {filteredTrades.length}{' '}
+                  (всего в симуляции: {result.trades?.length ?? result.executedTradesCount}
+                  {result.openTradesCount ? `, открытых на ${dateTo}: ${result.openTradesCount}` : ''})
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={tradeSearch}
+                    onChange={(e) => {
+                      setTradeSearch(e.target.value);
+                      setVisibleTradesLimit(50);
+                    }}
+                    placeholder="Тикер или пара..."
+                    className="pl-8 pr-2.5 py-1.5 border border-slate-300 rounded w-36 bg-white"
+                  />
+                </label>
+
+                <select
+                  value={tradeStratFilter}
+                  onChange={(e) => {
+                    setTradeStratFilter(e.target.value);
+                    setVisibleTradesLimit(50);
+                  }}
+                  className="border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                >
+                  <option value="ALL">Все стратегии</option>
+                  {result.strategyAttribution.map((s) => (
+                    <option key={s.strategyCode} value={s.strategyCode}>
+                      {s.strategyCode} ({s.tradesCount})
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={tradeOutcomeFilter}
+                  onChange={(e) => {
+                    setTradeOutcomeFilter(e.target.value as 'ALL' | 'PROFIT' | 'LOSS' | 'OPEN');
+                    setVisibleTradesLimit(50);
+                  }}
+                  className="border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                >
+                  <option value="ALL">Все сделки</option>
+                  <option value="PROFIT">Прибыльные</option>
+                  <option value="LOSS">Убыточные</option>
+                  <option value="OPEN">Открытые на конец</option>
+                </select>
+
+                <select
+                  value={tradeSort}
+                  onChange={(e) =>
+                    setTradeSort(e.target.value as 'entry_desc' | 'entry_asc' | 'pnl_desc' | 'pnl_asc')
+                  }
+                  className="border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                >
+                  <option value="entry_desc">Сначала новые</option>
+                  <option value="entry_asc">Сначала ранние</option>
+                  <option value="pnl_desc">Макс. прибыль (₽)</option>
+                  <option value="pnl_asc">Макс. убыток (₽)</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={handleExportTradesCsv}
+                  disabled={filteredTrades.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 bg-white text-slate-800 rounded hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  CSV
+                </button>
+              </div>
+            </div>
+
+            {filteredTrades.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded">
+                По выбранным фильтрам сделок не найдено.
+              </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto max-h-[520px] overflow-y-auto border border-slate-200 rounded">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500">
+                      <tr>
+                        <th className="text-left py-2 px-3 font-medium">#</th>
+                        <th className="text-left py-2 px-3 font-medium">Инструмент</th>
+                        <th className="text-left py-2 px-3 font-medium">Страт. / Напр.</th>
+                        <th className="text-left py-2 px-3 font-medium">Вход → Выход</th>
+                        <th className="text-right py-2 px-3 font-medium">Цены (вх / вых)</th>
+                        <th className="text-right py-2 px-3 font-medium">Объём (₽)</th>
+                        <th className="text-right py-2 px-3 font-medium">Издержки (₽)</th>
+                        <th className="text-right py-2 px-3 font-medium">Чистый PnL (₽ / %)</th>
+                        <th className="text-left py-2 px-3 font-medium">Завершение</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                      {filteredTrades.slice(0, visibleTradesLimit).map((t) => {
+                        const totalCostsRub = t.commissionRub + t.slippageRub + t.fundingCostRub;
+                        return (
+                          <tr key={t.id} className="hover:bg-slate-50/80">
+                            <td className="py-2 px-3 text-slate-400">{t.id}</td>
+                            <td className="py-2 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                              {t.secid}
+                              {t.pairSecid ? (
+                                <span className="font-normal text-slate-500"> / {t.pairSecid}</span>
+                              ) : null}
+                            </td>
+                            <td className="py-2 px-3 font-sans whitespace-nowrap">
+                              <span className="font-mono font-semibold text-slate-800">
+                                {t.strategyCode}
+                              </span>
+                              <span className="text-slate-400"> · </span>
+                              <span
+                                className={
+                                  t.direction === 'Long'
+                                    ? 'text-emerald-700'
+                                    : t.direction === 'Short'
+                                    ? 'text-rose-700'
+                                    : 'text-blue-700'
+                                }
+                              >
+                                {t.direction}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                              {t.entryDate} → {t.exitDate}
+                              <span className="text-slate-400"> ({t.holdingDays}с)</span>
+                            </td>
+                            <td className="py-2 px-3 text-right whitespace-nowrap text-slate-700">
+                              {t.entryPrice.toFixed(2)} / {t.exitPrice.toFixed(2)}
+                            </td>
+                            <td className="py-2 px-3 text-right text-slate-800">
+                              {t.notionalRub.toLocaleString('ru-RU')}
+                            </td>
+                            <td
+                              className="py-2 px-3 text-right text-slate-600"
+                              title={`Комиссия ${t.commissionRub} ₽ · Скольжение ${t.slippageRub} ₽ · РЕПО ${t.fundingCostRub} ₽`}
+                            >
+                              {totalCostsRub.toLocaleString('ru-RU')}
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right font-semibold whitespace-nowrap ${
+                                t.netPnlRub >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                              }`}
+                            >
+                              {t.netPnlRub >= 0 ? '+' : ''}
+                              {t.netPnlRub.toLocaleString('ru-RU')} ₽ ({t.netReturnPct >= 0 ? '+' : ''}
+                              {t.netReturnPct.toFixed(2)}%)
+                            </td>
+                            <td className="py-2 px-3 font-sans whitespace-nowrap">
+                              <span
+                                className={
+                                  t.status === 'OPEN'
+                                    ? 'text-blue-700 font-medium'
+                                    : t.exitReason === 'STOP_LOSS' || t.exitReason === 'GAP_STOP'
+                                    ? 'text-rose-700'
+                                    : t.exitReason === 'TAKE_PROFIT' || t.exitReason === 'GAP_TAKE'
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-600'
+                                }
+                              >
+                                {EXIT_REASON_LABELS[t.exitReason] ?? t.exitReason}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {filteredTrades.length > visibleTradesLimit && (
+                  <div className="flex items-center justify-center gap-3 pt-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleTradesLimit((n) => n + 100)}
+                      className="px-3.5 py-1.5 border border-slate-300 bg-white text-slate-800 rounded hover:bg-slate-50"
+                    >
+                      Показать ещё 100
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleTradesLimit(filteredTrades.length)}
+                      className="px-3.5 py-1.5 text-slate-600 hover:text-slate-900"
+                    >
+                      Показать все ({filteredTrades.length})
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -612,11 +1038,12 @@ export function PortfolioView() {
                   <th className="text-right py-2">Sharpe</th>
                   <th className="text-right py-2">Max DD</th>
                   <th className="text-right py-2">Сделок</th>
+                  <th className="text-right py-2">Сделки</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
                 {history.map((h) => (
-                  <tr key={h.id}>
+                  <tr key={h.id} className="hover:bg-slate-50/70">
                     <td className="py-2 font-sans text-slate-900">{h.name}</td>
                     <td className="py-2 text-slate-600">{h.strategyCodes.join(', ')}</td>
                     <td className="text-right">{(h.initialCapitalRub / 1e6).toFixed(1)}M ₽</td>
@@ -630,6 +1057,16 @@ export function PortfolioView() {
                     <td className="text-right">{h.summaryMetrics.sharpeRatio.toFixed(2)}</td>
                     <td className="text-right">{h.summaryMetrics.maxDrawdownPct.toFixed(2)}%</td>
                     <td className="text-right">{h.executedTradesCount}</td>
+                    <td className="text-right font-sans">
+                      <button
+                        type="button"
+                        onClick={() => openSavedSim(h)}
+                        disabled={running}
+                        className="text-teal-700 hover:text-teal-900 font-medium disabled:opacity-50"
+                      >
+                        Открыть
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -104,4 +104,35 @@ describe('Парсер Point-in-Time МСФО Smart-Lab (dataCollector)', () => 
       ]
     );
   });
+
+  it('сохраняет отрицательный P/E убыточных отчётов, чтобы устаревшая прибыль не попадала в H4', () => {
+    const lossHtml = `
+      <table>
+        <tr class="header_row">
+          <th colspan="2">Мечел</th>
+          <td><strong>2022</strong></td>
+          <td><strong>2025</strong></td>
+          <td><strong>LTM</strong> <span>?</span></td>
+        </tr>
+        <tr field="date">
+          <th>Дата отчета</th><th></th>
+          <td>21.02.2024</td><td>05.03.2026</td><td>28.08.2026</td>
+        </tr>
+        <tr field="p_e">
+          <th>P/E</th><th></th>
+          <td>1.01</td><td>-0.38</td><td>-0.25</td>
+        </tr>
+        <tr field="fcf_yield">
+          <th>Доходность FCF, %</th><th></th>
+          <td>20.0%</td><td>-40.0%</td><td>-51.2%</td>
+        </tr>
+      </table>
+    `;
+    const rows = parseSmartLabFinancialTable('MTLR', lossHtml, '2026-12-02');
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0].pe, 1.01);
+    assert.equal(rows[1].pe, -0.38);
+    assert.equal(rows[2].pe, -0.25);
+    assert.equal(rows[2].evEbitda, 0);
+  });
 });

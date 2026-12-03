@@ -16,13 +16,15 @@ import {
   researchExperiments,
   strategies,
 } from '../db/schema.ts';
-import { count, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, count, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import {
   DataAuditFinding,
   FullDataAuditReport,
   isTradingWeekday,
+  nextMoexTradingDay,
   validateMarketBar,
 } from './dataValidator.ts';
+import { pitPeriodRank } from './moexCalendar.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
 
@@ -206,11 +208,7 @@ async function runPool<T, R>(items: T[], concurrency: number, worker: (item: T) 
 }
 
 function nextWeekdayIso(dateStr: string): string {
-  const dt = new Date(`${dateStr}T00:00:00Z`);
-  do {
-    dt.setUTCDate(dt.getUTCDate() + 1);
-  } while (dt.getUTCDay() === 0 || dt.getUTCDay() === 6);
-  return dt.toISOString().slice(0, 10);
+  return nextMoexTradingDay(dateStr);
 }
 
 function parseRuDate(ddmmyyyy: string): string | null {
@@ -527,21 +525,24 @@ async function fetchQuarterlyFuturesSeries(
 
   return Array.from(bestByDate.entries())
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([tradeDate, b]) => ({
-      secid: futSpec.secid,
-      tradeDate,
-      timeframe: '1d',
-      open: Number(b.open.toFixed(2)),
-      high: Number(b.high.toFixed(2)),
-      low: Number(b.low.toFixed(2)),
-      close: Number(b.close.toFixed(2)),
-      adjClose: Number(b.close.toFixed(2)),
-      volume: b.volume,
-      turnoverRub: b.turnoverRub,
-      openInterest: b.openInterest,
-      isValid: true,
-      qualityFlag: 'OK',
-    }));
+    .map(([tradeDate, b]) => {
+      const limitLocked = b.high <= b.low && b.turnoverRub > 0;
+      return {
+        secid: futSpec.secid,
+        tradeDate,
+        timeframe: '1d',
+        open: Number(b.open.toFixed(2)),
+        high: Number(b.high.toFixed(2)),
+        low: Number(b.low.toFixed(2)),
+        close: Number(b.close.toFixed(2)),
+        adjClose: Number(b.close.toFixed(2)),
+        volume: b.volume,
+        turnoverRub: b.turnoverRub,
+        openInterest: b.openInterest,
+        isValid: true,
+        qualityFlag: limitLocked ? 'DATA_WARNING' : 'OK',
+      };
+    });
 }
 
 /** Разбирает строку HTML-таблицы Smart-Lab с учётом атрибута `colspan`, выравнивая индексы колонок. */
@@ -617,13 +618,14 @@ export function parseSmartLabFinancialTable(
     if (!pubDate || pubDate < '2022-01-01' || pubDate > todayIso) continue;
 
     const pe = peRow ? parseRuNum(peRow[col] ?? '') : null;
-    if (!pe || pe <= 0) continue;
+    if (pe === null || pe === 0) continue;
 
-    const evEbitda = (evEbitdaRow ? parseRuNum(evEbitdaRow[col] ?? '') : null) ?? Number((pe * 0.75).toFixed(2));
-    const pb = (pbRow ? parseRuNum(pbRow[col] ?? '') : null) ?? 1.0;
-    const fcfYield = (fcfYieldRow ? parseRuNum(fcfYieldRow[col] ?? '') : null) ?? 8.0;
-    const debtEbitda = (debtEbitdaRow ? parseRuNum(debtEbitdaRow[col] ?? '') : null) ?? 0.5;
-    const roe = (roeRow ? parseRuNum(roeRow[col] ?? '') : null) ?? 18.0;
+    const parsedEvEbitda = evEbitdaRow ? parseRuNum(evEbitdaRow[col] ?? '') : null;
+    const evEbitda = parsedEvEbitda ?? 0;
+    const pb = (pbRow ? parseRuNum(pbRow[col] ?? '') : null) ?? 0;
+    const fcfYield = (fcfYieldRow ? parseRuNum(fcfYieldRow[col] ?? '') : null) ?? 0;
+    const debtEbitda = (debtEbitdaRow ? parseRuNum(debtEbitdaRow[col] ?? '') : null) ?? 0;
+    const roe = (roeRow ? parseRuNum(roeRow[col] ?? '') : null) ?? 0;
 
     const revCur = revRow ? parseRuNum(revRow[col] ?? '') : null;
     const revPrev = findPrevMetricValue(revRow, col);
@@ -673,9 +675,11 @@ export function mergeSmartLabPitSnapshots(
       bySecidAndDate.set(key, row);
     }
   }
-  return Array.from(bySecidAndDate.values()).sort((a, b) =>
-    a.effectiveTradeDate.localeCompare(b.effectiveTradeDate)
-  );
+  return Array.from(bySecidAndDate.values()).sort((a, b) => {
+    const rankDiff = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
+    if (rankDiff !== 0) return rankDiff;
+    return a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
+  });
 }
 
 async function fetchSmartLabDividendsAndPit(
@@ -819,8 +823,13 @@ async function fetchSmartLabDividendsAndPit(
     }
   };
 
+  const delistingBySecid = new Map(
+    UNIVERSE_SPECS.filter((s) => s.delistingDate).map((s) => [s.secid, s.delistingDate!])
+  );
+
   await runPool(equitySecids, 2, async (secid) => {
     const slTicker = getSmartLabTicker(secid);
+    const delistingDate = delistingBySecid.get(secid);
 
     // 1. Real Dividends
     try {
@@ -838,7 +847,9 @@ async function fetchSmartLabDividendsAndPit(
         const period = tds[3];
         const amount = parseRuNum(tds[4]);
         const priceAtCut = parseRuNum(tds[5]);
-        if (!exDate || exDate < '2022-01-01' || !amount || amount <= 0) continue;
+        if (!exDate || exDate < '2022-01-01' || (delistingDate && exDate > delistingDate) || !amount || amount <= 0) {
+          continue;
+        }
 
         const adjFactor =
           priceAtCut && priceAtCut > amount ? Number(((priceAtCut - amount) / priceAtCut).toFixed(4)) : 1;
@@ -875,7 +886,9 @@ async function fetchSmartLabDividendsAndPit(
       } catch {
         // Ignore quarterly fetch failure
       }
-      const merged = mergeSmartLabPitSnapshots([...parsedAnnual, ...parsedQuarterly]);
+      const merged = mergeSmartLabPitSnapshots([...parsedAnnual, ...parsedQuarterly]).filter(
+        (row) => !delistingDate || row.publicationDate <= delistingDate
+      );
       pitRows.push(...merged);
     } catch {
       // Ignore individual ticker HTML fetch failure cleanly
@@ -1652,8 +1665,11 @@ export async function syncLatestFromMoexIss(): Promise<{
       if (res.length > 0) inserted++;
     }
 
-    // Refresh Smart-Lab corporate events & Point-in-Time IFRS financials (per-ticker safe replacement)
-    const { events, pitRows } = await fetchSmartLabDividendsAndPit(activeEquities);
+    // Refresh Smart-Lab corporate events & Point-in-Time IFRS financials (all equities with delisting guard)
+    const allEquitySecids = UNIVERSE_SPECS.filter(
+      (s) => s.assetType === 'stock' || s.assetType === 'pref'
+    ).map((s) => s.secid);
+    const { events, pitRows } = await fetchSmartLabDividendsAndPit(allEquitySecids);
     if (pitRows.length > 0) {
       const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
       await db.transaction(async (tx) => {
@@ -1662,6 +1678,25 @@ export async function syncLatestFromMoexIss(): Promise<{
           await tx.insert(pitFinancials).values(pitRows.slice(i, i + 500));
         }
       });
+    }
+    for (const delisted of UNIVERSE_SPECS.filter((s) => !s.isActive && s.delistingDate)) {
+      await db
+        .delete(pitFinancials)
+        .where(
+          and(
+            eq(pitFinancials.secid, delisted.secid),
+            sql`${pitFinancials.publicationDate} > ${delisted.delistingDate}`
+          )
+        );
+      await db
+        .delete(corporateEvents)
+        .where(
+          and(
+            eq(corporateEvents.secid, delisted.secid),
+            eq(corporateEvents.eventType, 'dividend'),
+            sql`${corporateEvents.exDate} > ${delisted.delistingDate}`
+          )
+        );
     }
     if (events.length > 0) {
       const existingEvents = await db
@@ -1805,12 +1840,56 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
     }
   }
 
+  // Audit PIT IFRS coverage & freshness across all active equities
+  const activeEquities = instRows.filter(
+    (i) => i.isActive && (i.assetType === 'stock' || i.assetType === 'pref')
+  );
+  const pitBySecid = new Map<string, typeof pitRows>();
+  for (const p of pitRows) {
+    if (!pitBySecid.has(p.secid)) pitBySecid.set(p.secid, []);
+    pitBySecid.get(p.secid)!.push(p);
+  }
+
+  const latestRefDate =
+    barRows.length > 0
+      ? barRows.reduce((maxD, b) => (b.tradeDate > maxD ? b.tradeDate : maxD), barRows[0].tradeDate)
+      : new Date().toISOString().slice(0, 10);
+
+  let freshPitCount = 0;
+  const missingPitTickers: string[] = [];
+  const stalePitTickers: Array<{ secid: string; period: string; pubDate: string }> = [];
+  const netCashTickers: string[] = [];
+
+  for (const eqInst of activeEquities) {
+    const list = (pitBySecid.get(eqInst.secid) ?? []).slice().sort((a, b) => {
+      const rDiff = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
+      return rDiff !== 0 ? rDiff : a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
+    });
+    if (list.length === 0) {
+      missingPitTickers.push(eqInst.secid);
+      continue;
+    }
+    const latest = list[list.length - 1];
+    const ageDays = Math.round(
+      (Date.parse(`${latestRefDate}T00:00:00Z`) - Date.parse(`${latest.publicationDate}T00:00:00Z`)) /
+        86400_000
+    );
+    if (ageDays > 550) {
+      stalePitTickers.push({ secid: eqInst.secid, period: latest.reportPeriod, pubDate: latest.publicationDate });
+    } else {
+      freshPitCount++;
+    }
+    if (latest.evEbitda < 0 && latest.debtEbitda <= 0) {
+      netCashTickers.push(eqInst.secid);
+    }
+  }
+
   if (pitLookaheadViolations === 0) {
     findings.push({
       secid: 'PIT-IFRS',
       check: 'Point-in-Time отчётность (H4)',
       severity: 'OK',
-      details: `Все ${pitRows.length} реальных МСФО-снимков вступают в силу строго после даты публикации (0 нарушений look-ahead).`,
+      details: `Все ${pitRows.length} реальных МСФО-снимков вступают в силу строго после даты публикации (0 нарушений look-ahead). Актуальная отчётность (< 550д): ${freshPitCount} из ${activeEquities.length} активных акций${netCashTickers.length > 0 ? ` · Чистый кэш (EV/EBITDA < 0): ${netCashTickers.join(', ')}` : ''}.`,
     });
   } else {
     findings.push({
@@ -1818,6 +1897,23 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
       check: 'Point-in-Time отчётность (H4)',
       severity: 'ERROR',
       details: `Обнаружено ${pitLookaheadViolations} снимков с датой действия <= даты публикации.`,
+    });
+  }
+
+  if (missingPitTickers.length > 0) {
+    findings.push({
+      secid: 'PIT-GAP',
+      check: 'Отсутствующие МСФО-отчёты Smart-Lab',
+      severity: 'WARNING',
+      details: `Нет снимков PIT для: ${missingPitTickers.join(', ')}. Стратегия H4 автоматически пропускает эти бумаги.`,
+    });
+  }
+  for (const st of stalePitTickers) {
+    findings.push({
+      secid: st.secid,
+      check: 'Устаревшая отчётность МСФО (H4)',
+      severity: 'WARNING',
+      details: `Последний доступный отчёт Smart-Lab ${st.period} от ${st.pubDate} (> 550д назад — эмитент не публикует свежую МСФО; H4 заблокирован).`,
     });
   }
 

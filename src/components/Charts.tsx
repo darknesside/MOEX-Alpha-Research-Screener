@@ -165,7 +165,7 @@ export function PriceSignalChart({
   );
 }
 
-/** Сравнительная кривая капитала (база = 100) до и после издержек с границей разделения TRAIN и TEST/OOS. */
+/** Сравнительная кривая капитала (база = 100) до и после издержек с границей разделения TRAIN/TEST и полосой просадки. */
 export function DualEquityChart({
   points,
   trainEndDate,
@@ -173,6 +173,8 @@ export function DualEquityChart({
   points: Array<{ date: string; netEquity: number; grossEquity: number; split: 'TRAIN' | 'TEST' }>;
   trainEndDate: string;
 }) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
   if (points.length < 2) {
     return (
       <div className="h-60 flex items-center justify-center border border-slate-200 bg-slate-50 text-sm text-slate-500">
@@ -182,21 +184,31 @@ export function DualEquityChart({
   }
 
   const W = 760;
-  const H = 240;
+  const H = 276;
   const padL = 52;
   const padR = 16;
   const padT = 18;
-  const padB = 28;
+  const eqH = 172;
+  const ddTop = 204;
+  const ddH = 44;
   const innerW = W - padL - padR;
-  const innerH = H - padT - padB;
 
   const allVals = points.flatMap((p) => [p.netEquity, p.grossEquity]);
   const minV = Math.min(...allVals) * 0.985;
   const maxV = Math.max(...allVals) * 1.015;
   const spanV = Math.max(1e-6, maxV - minV);
 
+  // Вычисляем текущую просадку (%) по чистой кривой капитала
+  let peak = points[0].netEquity;
+  const drawdowns = points.map((p) => {
+    if (p.netEquity > peak) peak = p.netEquity;
+    return peak > 0 ? ((p.netEquity - peak) / peak) * 100 : 0;
+  });
+  const minDd = Math.min(-1, ...drawdowns);
+
   const xAt = (idx: number) => padL + (idx / (points.length - 1)) * innerW;
-  const yAt = (v: number) => padT + ((maxV - v) / spanV) * innerH;
+  const yAt = (v: number) => padT + ((maxV - v) / spanV) * eqH;
+  const ddYAt = (dd: number) => ddTop + (Math.abs(dd) / Math.abs(minDd)) * ddH;
 
   const grossPath = points
     .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.grossEquity).toFixed(1)}`)
@@ -204,28 +216,45 @@ export function DualEquityChart({
   const netPath = points
     .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.netEquity).toFixed(1)}`)
     .join(' ');
+  const ddLine = drawdowns
+    .map((dd, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${ddYAt(dd).toFixed(1)}`)
+    .join(' ');
+  const ddArea = `M ${xAt(0).toFixed(1)} ${ddTop} ${drawdowns
+    .map((dd, i) => `L ${xAt(i).toFixed(1)} ${ddYAt(dd).toFixed(1)}`)
+    .join(' ')} L ${xAt(points.length - 1).toFixed(1)} ${ddTop} Z`;
 
   const splitIdx = points.findIndex((p) => p.date > trainEndDate);
   const splitX = splitIdx > 0 ? xAt(splitIdx) : null;
   const baseLineY = yAt(100);
+  const activeIdx = hoverIdx !== null ? hoverIdx : points.length - 1;
+  const activePt = points[activeIdx];
+  const activeDd = drawdowns[activeIdx];
 
   return (
     <div className="border border-slate-200 bg-white rounded-md p-4">
-      <div className="flex flex-wrap items-center justify-between gap-4 text-xs mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs mb-2">
         <span className="font-medium text-slate-800">
           Кривая капитала (база = 100): TRAIN vs TEST (OOS)
         </span>
-        <div className="flex items-center gap-4 text-slate-600">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-slate-400 inline-block" /> Валовая (до издержек)
+        <div className="flex flex-wrap items-center gap-4 text-slate-600">
+          <span className="font-mono tabular-nums text-slate-700">
+            {activePt.date} · Net {activePt.netEquity.toFixed(1)} · Gross {activePt.grossEquity.toFixed(1)} · DD{' '}
+            {activeDd.toFixed(2)}% ({activePt.split})
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-blue-700 inline-block" /> Чистая (после комиссий и проскальзывания)
+            <span className="w-3 h-0.5 bg-slate-400 inline-block" /> Валовая
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-0.5 bg-blue-700 inline-block" /> Чистая
           </span>
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-60">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="w-full h-64 select-none"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
         {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
           const val = minV + spanV * t;
           const y = yAt(val);
@@ -243,8 +272,8 @@ export function DualEquityChart({
 
         {splitX !== null && (
           <g>
-            <rect x={splitX} y={padT} width={W - padR - splitX} height={innerH} fill="#F1F5F9" opacity="0.7" />
-            <line x1={splitX} y1={padT} x2={splitX} y2={padT + innerH} stroke="#0F172A" strokeDasharray="4 3" strokeWidth="1.2" />
+            <rect x={splitX} y={padT} width={W - padR - splitX} height={eqH} fill="#F1F5F9" opacity="0.7" />
+            <line x1={splitX} y1={padT} x2={splitX} y2={ddTop + ddH} stroke="#0F172A" strokeDasharray="4 3" strokeWidth="1.2" />
             <text x={splitX + 6} y={padT + 12} className="fill-slate-700 text-[10px] font-mono font-semibold">
               TEST / OOS
             </text>
@@ -254,11 +283,50 @@ export function DualEquityChart({
         <path d={grossPath} fill="none" stroke="#94A3B8" strokeWidth="1.4" strokeDasharray="3 2" />
         <path d={netPath} fill="none" stroke="#1D4ED8" strokeWidth="2" />
 
+        {/* Полоса просадки */}
+        <line x1={padL} y1={ddTop} x2={W - padR} y2={ddTop} stroke="#CBD5E1" strokeWidth="1" />
+        <text x={padL - 8} y={ddTop + 8} textAnchor="end" className="fill-slate-400 text-[9px] font-mono">
+          DD%
+        </text>
+        <text x={padL - 8} y={ddTop + ddH} textAnchor="end" className="fill-rose-600 text-[9px] font-mono">
+          {minDd.toFixed(1)}%
+        </text>
+        <path d={ddArea} fill="#FECDD3" opacity="0.65" />
+        <path d={ddLine} fill="none" stroke="#E11D48" strokeWidth="1.2" />
+
+        {hoverIdx !== null && (
+          <g>
+            <line
+              x1={xAt(hoverIdx)}
+              y1={padT}
+              x2={xAt(hoverIdx)}
+              y2={ddTop + ddH}
+              stroke="#64748B"
+              strokeWidth="1"
+              strokeDasharray="2 2"
+            />
+            <circle cx={xAt(hoverIdx)} cy={yAt(activePt.netEquity)} r={3.5} fill="#1D4ED8" stroke="#FFFFFF" strokeWidth="1.5" />
+            <circle cx={xAt(hoverIdx)} cy={yAt(activePt.grossEquity)} r={3} fill="#64748B" stroke="#FFFFFF" strokeWidth="1.2" />
+          </g>
+        )}
+
+        {points.map((p, i) => (
+          <rect
+            key={`${p.date}_${i}`}
+            x={xAt(i) - innerW / Math.max(1, points.length) / 2}
+            y={padT}
+            width={Math.max(4, innerW / Math.max(1, points.length))}
+            height={ddTop + ddH - padT}
+            fill="transparent"
+            onMouseEnter={() => setHoverIdx(i)}
+          />
+        ))}
+
         {[0, Math.floor(points.length / 2), points.length - 1].map((idx) => (
           <text
             key={idx}
             x={xAt(idx)}
-            y={H - 8}
+            y={H - 6}
             textAnchor={idx === 0 ? 'start' : idx === points.length - 1 ? 'end' : 'middle'}
             className="fill-slate-500 text-[10px] font-mono"
           >
@@ -270,44 +338,96 @@ export function DualEquityChart({
   );
 }
 
-/** График динамики стоимости мультилинейного портфеля в рублях. */
+/** График динамики стоимости мультилинейного портфеля в рублях, бенчмарка IMOEX и полосы просадки. */
 export function PortfolioEquityChart({
   points,
+  benchmarkLabel = 'IMOEX (база портфеля)',
 }: {
-  points: Array<{ date: string; equityRub: number; drawdownPct: number; investedPct: number }>;
+  points: Array<{
+    date: string;
+    equityRub: number;
+    drawdownPct: number;
+    investedPct: number;
+    benchmarkRub?: number;
+  }>;
+  benchmarkLabel?: string;
 }) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
   if (points.length < 2) return null;
 
   const W = 760;
-  const H = 250;
+  const H = 286;
   const padL = 74;
   const padR = 16;
   const padT = 18;
-  const padB = 28;
+  const eqH = 180;
+  const ddTop = 212;
+  const ddH = 44;
   const innerW = W - padL - padR;
-  const innerH = H - padT - padB;
 
-  const minE = Math.min(...points.map((p) => p.equityRub)) * 0.985;
-  const maxE = Math.max(...points.map((p) => p.equityRub)) * 1.015;
+  const hasBenchmark = points.some((p) => typeof p.benchmarkRub === 'number' && p.benchmarkRub > 0);
+  const allVals = points.flatMap((p) =>
+    typeof p.benchmarkRub === 'number' && p.benchmarkRub > 0 ? [p.equityRub, p.benchmarkRub] : [p.equityRub]
+  );
+  const minE = Math.min(...allVals) * 0.985;
+  const maxE = Math.max(...allVals) * 1.015;
   const spanE = Math.max(1, maxE - minE);
+  const minDd = Math.min(-1, ...points.map((p) => p.drawdownPct));
 
   const xAt = (idx: number) => padL + (idx / (points.length - 1)) * innerW;
-  const yAt = (v: number) => padT + ((maxE - v) / spanE) * innerH;
+  const yAt = (v: number) => padT + ((maxE - v) / spanE) * eqH;
+  const ddYAt = (dd: number) => ddTop + (Math.abs(dd) / Math.abs(minDd)) * ddH;
 
   const eqPath = points
     .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.equityRub).toFixed(1)}`)
     .join(' ');
-  const areaPath = `${eqPath} L ${xAt(points.length - 1).toFixed(1)} ${padT + innerH} L ${xAt(0).toFixed(1)} ${padT + innerH} Z`;
+  const areaPath = `${eqPath} L ${xAt(points.length - 1).toFixed(1)} ${padT + eqH} L ${xAt(0).toFixed(1)} ${padT + eqH} Z`;
+  const benchPath = hasBenchmark
+    ? points
+        .filter((p) => typeof p.benchmarkRub === 'number' && p.benchmarkRub > 0)
+        .map((p) => {
+          const idx = points.indexOf(p);
+          return `${idx === 0 ? 'M' : 'L'} ${xAt(idx).toFixed(1)} ${yAt(p.benchmarkRub as number).toFixed(1)}`;
+        })
+        .join(' ')
+    : '';
+  const ddLine = points
+    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${ddYAt(p.drawdownPct).toFixed(1)}`)
+    .join(' ');
+  const ddArea = `M ${xAt(0).toFixed(1)} ${ddTop} ${points
+    .map((p, i) => `L ${xAt(i).toFixed(1)} ${ddYAt(p.drawdownPct).toFixed(1)}`)
+    .join(' ')} L ${xAt(points.length - 1).toFixed(1)} ${ddTop} Z`;
+
+  const activeIdx = hoverIdx !== null ? hoverIdx : points.length - 1;
+  const activePt = points[activeIdx];
 
   return (
     <div className="border border-slate-200 bg-white rounded-md p-4">
-      <div className="flex items-center justify-between text-xs mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs mb-2">
         <span className="font-medium text-slate-800">Ежедневная оценка стоимости портфеля (₽)</span>
-        <span className="font-mono tabular-nums text-slate-600">
-          {points[0].date} — {points[points.length - 1].date}
-        </span>
+        <div className="flex flex-wrap items-center gap-4 text-slate-600">
+          <span className="font-mono tabular-nums text-slate-700">
+            {activePt.date} · Портфель {(activePt.equityRub / 1e6).toFixed(2)}M ₽
+            {hasBenchmark && activePt.benchmarkRub
+              ? ` · IMOEX ${(activePt.benchmarkRub / 1e6).toFixed(2)}M ₽`
+              : ''}
+            {` · Просадка ${activePt.drawdownPct.toFixed(2)}% · Загрузка ${activePt.investedPct.toFixed(0)}%`}
+          </span>
+          {hasBenchmark && (
+            <span className="inline-flex items-center gap-1.5 text-slate-500">
+              <span className="w-3 h-0.5 bg-slate-500 inline-block border-t border-dashed border-slate-500" />
+              {benchmarkLabel}
+            </span>
+          )}
+        </div>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-60">
+
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="w-full h-64 select-none"
+        onMouseLeave={() => setHoverIdx(null)}
+      >
         <defs>
           <linearGradient id="portFill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#0F766E" stopOpacity="0.16" />
@@ -326,13 +446,59 @@ export function PortfolioEquityChart({
             </g>
           );
         })}
+
         <path d={areaPath} fill="url(#portFill)" />
+        {benchPath && (
+          <path d={benchPath} fill="none" stroke="#64748B" strokeWidth="1.4" strokeDasharray="4 3" />
+        )}
         <path d={eqPath} fill="none" stroke="#0F766E" strokeWidth="2" />
+
+        {/* Полоса просадки портфеля */}
+        <line x1={padL} y1={ddTop} x2={W - padR} y2={ddTop} stroke="#CBD5E1" strokeWidth="1" />
+        <text x={padL - 8} y={ddTop + 8} textAnchor="end" className="fill-slate-400 text-[9px] font-mono">
+          DD%
+        </text>
+        <text x={padL - 8} y={ddTop + ddH} textAnchor="end" className="fill-rose-600 text-[9px] font-mono">
+          {minDd.toFixed(1)}%
+        </text>
+        <path d={ddArea} fill="#FECDD3" opacity="0.6" />
+        <path d={ddLine} fill="none" stroke="#E11D48" strokeWidth="1.2" />
+
+        {hoverIdx !== null && (
+          <g>
+            <line
+              x1={xAt(hoverIdx)}
+              y1={padT}
+              x2={xAt(hoverIdx)}
+              y2={ddTop + ddH}
+              stroke="#64748B"
+              strokeWidth="1"
+              strokeDasharray="2 2"
+            />
+            <circle cx={xAt(hoverIdx)} cy={yAt(activePt.equityRub)} r={3.5} fill="#0F766E" stroke="#FFFFFF" strokeWidth="1.5" />
+            {hasBenchmark && activePt.benchmarkRub ? (
+              <circle cx={xAt(hoverIdx)} cy={yAt(activePt.benchmarkRub)} r={3} fill="#64748B" stroke="#FFFFFF" strokeWidth="1.2" />
+            ) : null}
+          </g>
+        )}
+
+        {points.map((p, i) => (
+          <rect
+            key={`${p.date}_${i}`}
+            x={xAt(i) - innerW / Math.max(1, points.length) / 2}
+            y={padT}
+            width={Math.max(4, innerW / Math.max(1, points.length))}
+            height={ddTop + ddH - padT}
+            fill="transparent"
+            onMouseEnter={() => setHoverIdx(i)}
+          />
+        ))}
+
         {[0, Math.floor(points.length / 2), points.length - 1].map((idx) => (
           <text
             key={idx}
             x={xAt(idx)}
-            y={H - 8}
+            y={H - 6}
             textAnchor={idx === 0 ? 'start' : idx === points.length - 1 ? 'end' : 'middle'}
             className="fill-slate-500 text-[10px] font-mono"
           >

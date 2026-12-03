@@ -47,10 +47,26 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
 
     assert.equal(out.name, 'Тестовый портфель');
     assert.ok(out.executedTradesCount > 0);
+    assert.equal(out.trades.length, out.executedTradesCount);
+    const totalAttrTrades = out.strategyAttribution.reduce((s, a) => s + a.tradesCount, 0);
+    assert.equal(totalAttrTrades, out.executedTradesCount);
     assert.ok(out.equityCurve.length > 5);
+    assert.equal(out.equityCurve[out.equityCurve.length - 1].date, ds.allDates[ds.allDates.length - 1]);
+    assert.ok(typeof out.equityCurve[0].benchmarkRub === 'number' && out.equityCurve[0].benchmarkRub > 0);
     assert.ok(out.summaryMetrics.finalCapitalRub > 0);
     assert.ok(out.summaryMetrics.totalCommissionsRub > 0);
     assert.ok(out.summaryMetrics.totalSlippageRub > 0);
+    assert.ok(Number.isFinite(out.summaryMetrics.benchmarkReturnPct));
+    assert.ok(Number.isFinite(out.summaryMetrics.alphaPct));
+    assert.ok(Number.isFinite(out.summaryMetrics.beta));
+
+    for (const tr of out.trades) {
+      assert.ok(tr.secid);
+      assert.ok(tr.entryPrice > 0);
+      assert.ok(tr.exitPrice > 0);
+      assert.ok(tr.notionalRub > 0);
+      assert.ok(tr.status === 'CLOSED' || tr.status === 'OPEN');
+    }
 
     // Закрытая гипотеза H5 не должна иметь исполненных сделок
     const h5Attr = out.strategyAttribution.find((s) => s.strategyCode === 'H5');
@@ -72,6 +88,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       dateTo: ds.allDates[ds.allDates.length - 1],
     });
     assert.equal(illiquidOut.executedTradesCount, 0);
+    assert.equal(illiquidOut.trades.length, 0);
     assert.ok(illiquidOut.skippedDueToLiquidity > 0);
   });
 });

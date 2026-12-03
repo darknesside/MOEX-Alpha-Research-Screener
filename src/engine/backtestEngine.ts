@@ -23,6 +23,7 @@ import {
   YearlyStat,
 } from '../types/quant.ts';
 import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
+import { getNextQuarterlyFortsExpiry } from './moexCalendar.ts';
 import { evaluateSignalsWithStats } from './signalEngine.ts';
 import { BROKER_TARIFFS, calcBrokerRoundTripCommissionBps } from './brokerTariffs.ts';
 
@@ -107,11 +108,12 @@ function computeStatisticalTests(
   atrFilteredCount: number,
   allTrades: InternalTrade[],
   fundingMode: BacktestRequest['fundingMode'],
-  latestKeyRatePct: number | null
+  latestKeyRatePct: number | null,
+  trialsCount?: number
 ) {
   const returns = testTrades.map((t) => t.netReturnPct);
   const n = returns.length;
-  const multipleTestingTrials = 6;
+  const multipleTestingTrials = Math.max(1, Math.round(trialsCount ?? 6));
   const avgFundingCostBps =
     allTrades.length > 0
       ? Number((allTrades.reduce((s, t) => s + t.fundingCostBps, 0) / allTrades.length).toFixed(2))
@@ -282,10 +284,10 @@ function calcMetrics(trades: InternalTrade[], totalSessionCount: number): Backte
       : 0;
   const downSd = Math.sqrt(downVar);
 
-  const avgHold = totalHoldDays / trades.length;
-  const tradesPerYear = Math.min(80, Math.max(12, 252 / Math.max(1, avgHold)));
-  const sharpe = sd > 1e-6 ? (meanNet / sd) * Math.sqrt(tradesPerYear) : 0;
-  const sortino = downSd > 1e-6 ? (meanNet / downSd) * Math.sqrt(tradesPerYear) : sharpe;
+  const spanYears = Math.max(0.25, totalSessionCount / 252);
+  const empiricalTradesPerYear = Math.max(1, Math.min(252, trades.length / spanYears));
+  const sharpe = sd > 1e-6 ? (meanNet / sd) * Math.sqrt(empiricalTradesPerYear) : 0;
+  const sortino = downSd > 1e-6 ? (meanNet / downSd) * Math.sqrt(empiricalTradesPerYear) : sharpe;
 
   const grossTotal = (grossEq - 1) * 100;
   const netTotal = (netEq - 1) * 100;
@@ -396,8 +398,19 @@ function executeTradeCore(
       const stopPct = resolveThresholdPct(req.params.stopLossMode, req.params.stopLossValue, sig.atrPct);
       const takePct = resolveThresholdPct(req.params.takeProfitMode, req.params.takeProfitValue, sig.atrPct);
 
-      let actualExitIdx = maxExitIdx;
-      let exitDate = maxExitDate;
+      // For H1 futures carry, force exit strictly before the FORTS 3rd-Thursday expiry to prevent phantom roll jumps
+      let effectiveMaxExitIdx = maxExitIdx;
+      if (req.strategyCode === 'H1') {
+        const nextFortsExp = getNextQuarterlyFortsExpiry(entryDate);
+        if (entryDate < nextFortsExp) {
+          while (effectiveMaxExitIdx > i + 1 && relevantDates[effectiveMaxExitIdx] >= nextFortsExp) {
+            effectiveMaxExitIdx--;
+          }
+        }
+      }
+
+      let actualExitIdx = effectiveMaxExitIdx;
+      let exitDate = relevantDates[effectiveMaxExitIdx];
       let exitReason: ExitReason = 'HOLDING_EXPIRY';
       let grossReturnPct = 0;
       let exitPrice = entryPrice;
@@ -425,7 +438,7 @@ function executeTradeCore(
           : ((pairEntryPrice / pairMeta.lotSize) / entryPrice - 1) * 100;
 
         let resolved = false;
-        for (let dIdx = i + 1; dIdx <= maxExitIdx; dIdx++) {
+        for (let dIdx = i + 1; dIdx <= effectiveMaxExitIdx; dIdx++) {
           const curDate = relevantDates[dIdx];
           const sBar = spotMap?.get(curDate);
           const pBar = pairMap?.get(curDate);
@@ -458,7 +471,7 @@ function executeTradeCore(
             resolved = true;
             break;
           }
-          if (dIdx === maxExitIdx) {
+          if (dIdx === effectiveMaxExitIdx) {
             actualExitIdx = dIdx;
             exitDate = curDate;
             exitPrice = sPrice;
@@ -485,7 +498,7 @@ function executeTradeCore(
             : null;
 
         let resolved = false;
-        for (let dIdx = i + 1; dIdx <= maxExitIdx; dIdx++) {
+        for (let dIdx = i + 1; dIdx <= effectiveMaxExitIdx; dIdx++) {
           const curDate = relevantDates[dIdx];
           const curBar = spotMap?.get(curDate);
           if (!curBar || curBar.close <= 0 || curBar.open <= 0) continue;
@@ -534,7 +547,7 @@ function executeTradeCore(
             break;
           }
 
-          if (dIdx === maxExitIdx) {
+          if (dIdx === effectiveMaxExitIdx) {
             actualExitIdx = dIdx;
             exitDate = curDate;
             exitPrice = barClose;
@@ -668,6 +681,19 @@ function executeTradeCore(
 }
 
 /**
+ * Возвращает полный список сделок канонического движка бэктеста для заданного запроса
+ * (используется в детальной карточке сигнала, чтобы аналогичные сделки 1:1 совпадали с Бэктест-лабораторией).
+ */
+export function runCanonicalBacktestTrades(
+  dataset: MarketDataset,
+  req: BacktestRequest
+): TradeRecord[] {
+  const relevantDates = dataset.allDates.filter((d) => d >= req.dateFrom && d <= req.dateTo);
+  const { trades } = executeTradeCore(dataset, req, relevantDates);
+  return trades.map(({ slotWeight: _w, ...rest }) => rest);
+}
+
+/**
  * Выполняет полный исторический бэктест стратегии на загруженном датасете:
  * разделение TRAIN/TEST с правилом Purge/Embargo, контроль Stop-Loss/Take-Profit, расчёт всех метрик и чеклиста подтверждения.
  */
@@ -740,7 +766,8 @@ export function runBacktestOnDataset(
     atrFilteredCount,
     trades,
     req.fundingMode ?? 'cbr_dynamic',
-    latestKeyRate
+    latestKeyRate,
+    req.multipleTestingTrials
   );
 
   // Yearly breakdown

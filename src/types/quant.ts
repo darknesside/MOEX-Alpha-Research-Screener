@@ -78,6 +78,7 @@ export interface BacktestRequest {
   slippageModel: SlippageModel;
   slippageBps: number;
   runWalkForward?: boolean;
+  multipleTestingTrials?: number;
   forceRerunClosed?: boolean;
   notes?: string;
 }
@@ -245,6 +246,37 @@ export interface BacktestOutput {
   };
 }
 
+/** Причина завершения позиции в симуляторе портфеля (включая открытые на конец периода). */
+export type PortfolioTradeExitReason = ExitReason | 'OPEN_AT_END';
+
+/** Исполненная (закрытая или открытая на конец периода) сделка в симуляторе портфеля. */
+export interface PortfolioTradeRecord {
+  id: number;
+  strategyCode: string;
+  secid: string;
+  pairSecid: string | null;
+  direction: SignalDirection;
+  signalDate: string;
+  entryDate: string;
+  exitDate: string;
+  holdingDays: number;
+  entryPrice: number;
+  exitPrice: number;
+  pairEntryPrice: number | null;
+  pairExitPrice: number | null;
+  notionalRub: number;
+  grossPnlRub: number;
+  commissionRub: number;
+  slippageRub: number;
+  fundingCostRub: number;
+  netPnlRub: number;
+  netReturnPct: number;
+  deviationValue: number;
+  signalStrength: number;
+  exitReason: PortfolioTradeExitReason;
+  status: 'CLOSED' | 'OPEN';
+}
+
 /** Параметры запуска портфельного симулятора с ограничениями капитала и ликвидности. */
 export interface PortfolioSimRequest {
   name: string;
@@ -259,6 +291,7 @@ export interface PortfolioSimRequest {
   commissionBuyBps?: number;
   commissionSellBps?: number;
   exchangeFeeBps?: number;
+  futuresContractFeeRub?: number;
   fundingMode?: FundingMode;
   fundingRateAnnualPct?: number;
   brokerBorrowSpreadPct?: number;
@@ -285,6 +318,9 @@ export interface PortfolioSimOutput {
     finalCapitalRub: number;
     totalNetReturnPct: number;
     cagrPct: number;
+    benchmarkReturnPct?: number;
+    alphaPct?: number;
+    beta?: number;
     sharpeRatio: number;
     sortinoRatio: number;
     maxDrawdownPct: number;
@@ -295,12 +331,14 @@ export interface PortfolioSimOutput {
     totalSlippageRub: number;
   };
   executedTradesCount: number;
+  openTradesCount?: number;
   skippedDueToLiquidity: number;
   skippedDueToCapital: number;
   skippedDueToRiskLimit: number;
   equityCurve: Array<{
     date: string;
     equityRub: number;
+    benchmarkRub?: number;
     cashRub: number;
     investedPct: number;
     drawdownPct: number;
@@ -312,6 +350,7 @@ export interface PortfolioSimOutput {
     contributionPct: number;
     winRatePct: number;
   }>;
+  trades: PortfolioTradeRecord[];
 }
 
 export interface PaperTradeRow {
