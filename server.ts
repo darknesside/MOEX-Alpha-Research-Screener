@@ -31,6 +31,11 @@ import {
   syncLatestFromMoexIss,
 } from './src/engine/dataCollector.ts';
 import {
+  calcTradeExecutionCosts,
+  computeTradeBorrowFraction,
+  computeTradeGrossReturnRatio,
+} from './src/engine/tradeAccounting.ts';
+import {
   getKeyRateForDate,
   getMarketCacheStatus,
   loadMarketDataset,
@@ -678,22 +683,23 @@ app.post('/api/paper-trades', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const tariff = getBrokerTariff(brokerTariffId);
-    const isPair = direction === 'Pair / Spread';
-    const legs = isPair ? 2 : 1;
-    const entryCommBps =
-      direction === 'Short'
-        ? tariff.commissionSellBps + tariff.exchangeFeeBps
-        : isPair
-        ? tariff.commissionBuyBps + tariff.commissionSellBps + tariff.exchangeFeeBps * 2
-        : tariff.commissionBuyBps + tariff.exchangeFeeBps;
-    const commissionRub = Number((notionalRub * (entryCommBps / 10000)).toFixed(2));
+    const entryCosts = calcTradeExecutionCosts({
+      strategyCode,
+      direction,
+      contractNotionalRub: pairSecid && strategyCode === 'H1' ? actualEntryPrice : null,
+      commissionBuyBps: tariff.commissionBuyBps,
+      commissionSellBps: tariff.commissionSellBps,
+      exchangeFeeBps: tariff.exchangeFeeBps,
+      futuresContractFeeRub: tariff.futuresContractFeeRub,
+    });
+    const commissionRub = Number((notionalRub * (entryCosts.entryAllCommissionBps / 10000)).toFixed(2));
 
     // Entry slippage vs planned open price (positive means worse fill)
     const rawSlipRatio =
       direction === 'Short'
         ? (plannedEntryPrice - actualEntryPrice) / plannedEntryPrice
         : (actualEntryPrice - plannedEntryPrice) / plannedEntryPrice;
-    const slippageRub = Number((notionalRub * rawSlipRatio * legs).toFixed(2));
+    const slippageRub = Number((notionalRub * rawSlipRatio * entryCosts.slippageLegsMultiplier).toFixed(2));
 
     const [created] = await db
       .insert(paperTrades)
@@ -769,38 +775,40 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
 
     const tariff = getBrokerTariff(existing.brokerTariffId);
     const isPair = existing.direction === 'Pair / Spread';
-    const exitCommBps =
-      existing.direction === 'Short'
-        ? tariff.commissionBuyBps + tariff.exchangeFeeBps
-        : isPair
-        ? tariff.commissionBuyBps + tariff.commissionSellBps + tariff.exchangeFeeBps * 2
-        : tariff.commissionSellBps + tariff.exchangeFeeBps;
-    const exitCommRub = existing.notionalRub * (exitCommBps / 10000);
+    const exitCosts = calcTradeExecutionCosts({
+      strategyCode: existing.strategyCode,
+      direction: existing.direction,
+      contractNotionalRub: pairEntryPrice,
+      commissionBuyBps: tariff.commissionBuyBps,
+      commissionSellBps: tariff.commissionSellBps,
+      exchangeFeeBps: tariff.exchangeFeeBps,
+      futuresContractFeeRub: tariff.futuresContractFeeRub,
+    });
+    const exitCommRub = existing.notionalRub * (exitCosts.exitAllCommissionBps / 10000);
     const totalCommissionRub = Number((existing.commissionRub + exitCommRub).toFixed(2));
 
     const calDays = Math.max(
       1,
       Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${existing.entryDate}T00:00:00Z`)) / 86400_000)
     );
-    const borrowFraction = existing.direction === 'Short' ? 1.0 : isPair ? 0.5 : 0;
+    const borrowFraction = computeTradeBorrowFraction(existing.strategyCode, existing.direction, 0);
     const fundingCostRub =
       borrowFraction > 0
         ? Number((existing.notionalRub * (fundingRateAnnualPct / 100) * (calDays / 365) * borrowFraction).toFixed(2))
         : 0;
 
     let grossReturnRatio = 0;
-    if (existing.direction === 'Long') {
+    if (isPair && (!pairEntryPrice || !pairExitPrice || pairEntryPrice <= 0 || pairExitPrice <= 0)) {
       grossReturnRatio = actualExitPrice / existing.actualEntryPrice - 1;
-    } else if (existing.direction === 'Short') {
-      grossReturnRatio = existing.actualEntryPrice / actualExitPrice - 1;
-    } else if (isPair) {
-      if (pairEntryPrice && pairEntryPrice > 0 && pairExitPrice && pairExitPrice > 0) {
-        const legARet = actualExitPrice / existing.actualEntryPrice - 1;
-        const legBRet = pairExitPrice / pairEntryPrice - 1;
-        grossReturnRatio = 0.5 * (legARet - legBRet);
-      } else {
-        grossReturnRatio = actualExitPrice / existing.actualEntryPrice - 1;
-      }
+    } else {
+      grossReturnRatio = computeTradeGrossReturnRatio({
+        strategyCode: existing.strategyCode,
+        direction: existing.direction,
+        entryPrice: existing.actualEntryPrice,
+        exitPrice: actualExitPrice,
+        pairEntryPrice,
+        pairExitPrice,
+      });
     }
 
     const grossPnlRub = existing.notionalRub * grossReturnRatio;

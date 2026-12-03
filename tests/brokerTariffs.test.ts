@@ -28,16 +28,25 @@ describe('Брокерские тарифы (brokerTariffs)', () => {
     assert.equal(def.id, BROKER_TARIFFS[0].id);
   });
 
-  it('рассчитывает round-trip комиссию в б.п. для одноногой сделки и парного/спредового арбитража', () => {
+  it('рассчитывает round-trip комиссию раздельно для SINGLE, H7_PAIR (без FORTS) и H1_FUT_SPREAD', () => {
     const bcs = getBrokerTariff('bcs_trader'); // buy=3, sell=3, exch=3, fut=0.55
-    // Одноногая сделка: (3 + 3 + 3*2) * 1 = 12.00 б.п.
-    assert.equal(calcBrokerRoundTripCommissionBps(bcs, false), 12);
+    // Одноногая сделка: 3 + 3 + 3*2 = 12.00 б.п.
+    assert.equal(calcBrokerRoundTripCommissionBps(bcs, 'SINGLE'), 12);
 
-    // Парная/фьючерсная сделка: 12 * 2 + round((0.55/25000)*10000) = 24 + 0.22 = 24.22 б.п.
-    assert.equal(calcBrokerRoundTripCommissionBps(bcs, true), 24.22);
+    // Парный спред двух акций H7: wA + wB = 1.0 -> 12.00 б.п., без фьючерсного сбора FORTS
+    assert.equal(calcBrokerRoundTripCommissionBps(bcs, 'H7_PAIR'), 12);
+
+    // Базисный спред H1: 12 б.п. спот + (0.55 / 25000 * 10000) * 2 = 12 + 0.44 = 12.44 б.п.
+    assert.equal(calcBrokerRoundTripCommissionBps(bcs, 'H1_FUT_SPREAD'), 12.44);
+
+    // При фактическом номинале контракта 50 000 ₽ сбор FORTS вдвое ниже в б.п.: 12 + 0.22 = 12.22 б.п.
+    assert.equal(
+      calcBrokerRoundTripCommissionBps(bcs, 'H1_FUT_SPREAD', { contractNotionalRub: 50000 }),
+      12.22
+    );
 
     // Тариф БКС Инвестор (0% покупка / 0.30% продажа)
     const bcsInv = getBrokerTariff('bcs_investor');
-    assert.equal(calcBrokerRoundTripCommissionBps(bcsInv, false), 30);
+    assert.equal(calcBrokerRoundTripCommissionBps(bcsInv, 'SINGLE'), 30);
   });
 });

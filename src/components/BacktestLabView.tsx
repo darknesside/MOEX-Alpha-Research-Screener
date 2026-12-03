@@ -416,7 +416,11 @@ export function BacktestLabView({
             <label>
               <span className="text-slate-600 block mb-1">Отраслевой ориентир</span>
               <select
-                value={params.benchmarkMode ?? 'equal_weight_basket'}
+                value={
+                  params.benchmarkMode === 'cap_weight_basket'
+                    ? 'turnover_weighted_basket'
+                    : (params.benchmarkMode ?? 'equal_weight_basket')
+                }
                 onChange={(e) =>
                   setParams({
                     ...params,
@@ -426,7 +430,7 @@ export function BacktestLabView({
                 className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white"
               >
                 <option value="equal_weight_basket">Равновзвеш. корзина (LOO)</option>
-                <option value="cap_weight_basket">Взвеш. по обороту (LOO)</option>
+                <option value="turnover_weighted_basket">Корзина по обороту (turnover LOO)</option>
                 <option value="sector_index">Отраслевой индекс MOEX</option>
               </select>
             </label>
@@ -1319,7 +1323,13 @@ export function BacktestLabView({
                     Статистическая устойчивость (OOS)
                   </h4>
                   <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-600">Deflated Sharpe Ratio (M={result.statisticalTests.multipleTestingTrials})</span>
+                    <span className="text-slate-600">
+                      Deflated Sharpe Ratio (M={result.statisticalTests.multipleTestingTrials}
+                      {result.statisticalTests.effectiveSampleSize
+                        ? `, N_eff=${result.statisticalTests.effectiveSampleSize}`
+                        : ''}
+                      )
+                    </span>
                     <span
                       className={`font-mono tabular-nums font-semibold ${
                         result.statisticalTests.deflatedSharpeRatio >= 0.7
@@ -1331,7 +1341,12 @@ export function BacktestLabView({
                     </span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-600">Monte Carlo Permutation p-value</span>
+                    <span className="text-slate-600">
+                      Block Permutation p-value
+                      {result.statisticalTests.bootstrapBlockSizeDays
+                        ? ` (блок ${result.statisticalTests.bootstrapBlockSizeDays}д)`
+                        : ''}
+                    </span>
                     <span
                       className={`font-mono tabular-nums font-semibold ${
                         result.statisticalTests.permutationPValue <= 0.05

@@ -316,7 +316,10 @@ export function evaluateSignalsWithStats(
               const pb1 = pMap?.get(dCur);
               const pb0 = pMap?.get(dPrev);
               if (pb1 && pb0 && pb0.adjClose > 0) {
-                const w = mode === 'cap_weight_basket' ? Math.max(1, pb0.turnoverRub) : 1;
+                const w =
+                  mode === 'turnover_weighted_basket' || mode === 'cap_weight_basket'
+                    ? Math.max(1, pb0.turnoverRub)
+                    : 1;
                 rSum += w * (pb1.adjClose / pb0.adjClose - 1);
                 wSum += w;
               }
@@ -754,6 +757,7 @@ export function evaluateSignalsWithStats(
             impliedCarrySpreadPct: Number(impliedCarrySpreadPct.toFixed(2)),
             basisRub: Number(basisRub.toFixed(2)),
             futLotSize: fut.lotSize,
+            futContractNotionalRub: Number(futBar.adjClose.toFixed(2)),
             zScore: Number(zScore.toFixed(2)),
           },
         });

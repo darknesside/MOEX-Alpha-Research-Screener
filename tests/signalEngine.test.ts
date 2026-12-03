@@ -424,4 +424,37 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     );
     assert.equal(staleH4.some((s) => s.secid === 'LKOH'), false);
   });
+
+  it('поддерживает turnover_weighted_basket в H2 с обратной совместимостью алиаса cap_weight_basket', () => {
+    const ds = createTestMarketDataset({
+      sessionsCount: 60,
+      customSeries: {
+        SBER: (idx, d) => {
+          let px = 280 + Math.sin(idx * 0.3) * 1.5;
+          if (idx === 53) px *= 0.97;
+          if (idx === 54) px *= 0.94;
+          if (idx === 55) px *= 0.90;
+          return makeBar(d, px, { turnoverRub: 10_000_000_000 });
+        },
+        SBERP: (idx, d) => makeBar(d, 278 + Math.sin(idx * 0.3) * 1.5, { turnoverRub: 3_500_000_000 }),
+        VTBR: (idx, d) => makeBar(d, 85 + Math.sin(idx * 0.3) * 0.4, { turnoverRub: 4_000_000_000 }),
+      },
+    });
+    const sigDate = ds.allDates[55];
+    const sigNew = evaluateSignalsForDate(
+      ds,
+      'H2',
+      { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, benchmarkMode: 'turnover_weighted_basket' },
+      sigDate
+    );
+    const sigLegacy = evaluateSignalsForDate(
+      ds,
+      'H2',
+      { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, benchmarkMode: 'cap_weight_basket' },
+      sigDate
+    );
+    assert.ok(sigNew.some((s) => s.secid === 'SBER' && s.direction === 'Long'));
+    assert.equal(sigNew.length, sigLegacy.length);
+    assert.equal(sigNew[0].deviationValue, sigLegacy[0].deviationValue);
+  });
 });

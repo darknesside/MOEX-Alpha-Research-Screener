@@ -91,4 +91,60 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.equal(illiquidOut.trades.length, 0);
     assert.ok(illiquidOut.skippedDueToLiquidity > 0);
   });
+
+  it('начисляет ежедневное фондирование РЕПО на открытые Short-позиции (OPEN_AT_END) и считает ликвидационную стоимость', () => {
+    // На idx = 50 создадим резкий скачок вверх, чтобы сработал Short, а horizon = 12 оставит сделку открытой на dateTo (idx = 56)
+    const ds = createTestMarketDataset({
+      sessionsCount: 57,
+      customSeries: {
+        SBER: (idx, d) => {
+          const base = 280;
+          const bump = idx === 49 ? 8 : idx === 50 ? 25 : 0;
+          return makeBar(d, base + bump, { turnoverRub: 10_000_000_000 });
+        },
+        SBERP: (_idx, d) => makeBar(d, 278, { turnoverRub: 3_500_000_000 }),
+        VTBR: (_idx, d) => makeBar(d, 85, { turnoverRub: 4_000_000_000 }),
+        MOEXFN: (_idx, d) => makeBar(d, 9800, { turnoverRub: 15_000_000_000 }),
+      },
+    });
+    // Изменим holdingDays для H2 на 15, чтобы позиция точно осталась OPEN на дату окончания
+    const h2 = ds.strategiesList.find((s) => s.code === 'H2')!;
+    h2.defaultParams = {
+      ...(h2.defaultParams as Record<string, unknown>),
+      lookbackDays: 20,
+      zScoreThreshold: 1.5,
+      holdingDays: 15,
+      benchmarkMode: 'sector_index',
+      allowShort: true,
+    };
+
+    const out = runPortfolioSimulation(ds, {
+      name: 'Open End Valuation',
+      initialCapitalRub: 10_000_000,
+      positionSizePct: 20,
+      maxSingleStockPct: 40,
+      maxStrategyPct: 60,
+      maxConcurrentPositions: 4,
+      maxAdvParticipationPct: 5,
+      commissionBps: 5.0,
+      commissionBuyBps: 5.0,
+      commissionSellBps: 5.0,
+      exchangeFeeBps: 3.0,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 24.0,
+      slippageBps: 5.0,
+      strategyCodes: ['H2'],
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+    });
+
+    const openShorts = out.trades.filter((t) => t.status === 'OPEN' && t.direction === 'Short');
+    assert.ok(openShorts.length > 0, 'Ожидалась открытая на конец теста Short-позиция');
+    assert.ok(openShorts[0].fundingCostRub > 0, 'У открытой Short-позиции должно быть начислено РЕПО-фондирование');
+    assert.ok((out.summaryMetrics.estimatedLiquidationCostRub ?? 0) > 0);
+    assert.ok(
+      (out.summaryMetrics.liquidationCapitalRub ?? Infinity) < out.summaryMetrics.finalCapitalRub,
+      'Ликвидационная стоимость с учётом закрытия должна быть строго меньше MTM-капитала'
+    );
+  });
 });

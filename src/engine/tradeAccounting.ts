@@ -1,0 +1,294 @@
+/**
+ * @file Единый модуль торговой бухгалтерии и расчёта P&L/издержек для Backtest Engine,
+ * Portfolio Simulator, Screener Service и журнала бумажных сделок.
+ * Гарантирует 100% математическую согласованность направления позиций H1/H7,
+ * линейного расчёта доходности Short от начального номинала и раздельных комиссий ног.
+ */
+import type { SignalDirection } from '../types/quant.ts';
+
+/** Класс торговой конструкции для раздельного учёта комиссий и сборов. */
+export type InstrumentTradeClass = 'SINGLE' | 'H7_PAIR' | 'H1_FUT_SPREAD';
+
+/** Определяет класс торговой конструкции по коду стратегии и направлению. */
+export function resolveTradeClass(
+  strategyCode: string,
+  direction: SignalDirection | string
+): InstrumentTradeClass {
+  if (direction === 'Pair / Spread') {
+    if (strategyCode === 'H1') return 'H1_FUT_SPREAD';
+    return 'H7_PAIR';
+  }
+  return 'SINGLE';
+}
+
+/**
+ * Единое правило направления ног для базисного арбитража H1:
+ * - Z > 0 (фьючерс дорогой относительно spot+carry): Long акция + Short фьючерс (`sign = +1`);
+ * - Z <= 0 (фьючерс дешёвый относительно spot+carry): Short акция + Long фьючерс (`sign = -1`).
+ */
+export function getH1LegDirections(deviationValue: number): {
+  sign: 1 | -1;
+  spotDirection: 'Long' | 'Short';
+  futuresDirection: 'Long' | 'Short';
+} {
+  if (deviationValue > 0) {
+    return {
+      sign: 1,
+      spotDirection: 'Long',
+      futuresDirection: 'Short',
+    };
+  }
+  return {
+    sign: -1,
+    spotDirection: 'Short',
+    futuresDirection: 'Long',
+  };
+}
+
+/**
+ * Единая формула валовой доходности позиции (в долях от начального номинала, 0.05 = +5%):
+ * - Long: (exit - entry) / entry
+ * - Short: (entry - exit) / entry (линейный P&L от начального номинала, без 1/x искажения)
+ * - H1 (Spot + FORTS): sign * ((spotExit/spotEntry - 1) - (futExit/futEntry - 1))
+ * - H7 (Pair Stock + Stock): sign * (wA * (legAExit/legAEntry - 1) - wB * (legBExit/legBEntry - 1))
+ */
+export function computeTradeGrossReturnRatio(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  entryPrice: number;
+  exitPrice: number;
+  pairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+  deviationValue?: number;
+  hedgeRatio?: number | null;
+}): number {
+  const {
+    strategyCode,
+    direction,
+    entryPrice,
+    exitPrice,
+    pairEntryPrice,
+    pairExitPrice,
+    deviationValue = 0,
+    hedgeRatio = 1,
+  } = params;
+
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice < 0) {
+    return 0;
+  }
+
+  if (direction === 'Long') {
+    return (exitPrice - entryPrice) / entryPrice;
+  }
+
+  if (direction === 'Short') {
+    return (entryPrice - exitPrice) / entryPrice;
+  }
+
+  if (direction === 'Pair / Spread') {
+    if (
+      pairEntryPrice === null ||
+      pairEntryPrice === undefined ||
+      pairExitPrice === null ||
+      pairExitPrice === undefined ||
+      pairEntryPrice <= 0 ||
+      pairExitPrice < 0
+    ) {
+      return 0;
+    }
+
+    const rSpot = exitPrice / entryPrice - 1;
+    const rPair = pairExitPrice / pairEntryPrice - 1;
+
+    if (strategyCode === 'H7') {
+      const h = hedgeRatio && hedgeRatio > 0 ? hedgeRatio : 1;
+      const wA = 1 / (1 + h);
+      const wB = h / (1 + h);
+      const sign = deviationValue > 0 ? -1 : 1;
+      return sign * (wA * rSpot - wB * rPair);
+    }
+
+    // H1: Spot leg vs FORTS futures leg (matched initial notional)
+    const { sign } = getH1LegDirections(deviationValue);
+    return sign * (rSpot - rPair);
+  }
+
+  return 0;
+}
+
+/**
+ * Доля номинала позиции, подлежащая фондированию по ставке овернайт РЕПО:
+ * - Short акции: 1.0 (100% номинала)
+ * - H7 (две акции): доля короткой ноги `wA` или `wB`
+ * - H1 (акция + фьючерс): 1.0 только при `Short акция + Long фьючерс` (`Z <= 0`);
+ *   при `Long акция + Short фьючерс` (`Z > 0`) заимствование акций не требуется (0).
+ */
+export function computeTradeBorrowFraction(
+  strategyCode: string,
+  direction: SignalDirection | string,
+  deviationValue: number,
+  hedgeRatio?: number | null
+): number {
+  if (direction === 'Short') return 1.0;
+  if (direction === 'Pair / Spread') {
+    if (strategyCode === 'H7') {
+      const h = hedgeRatio && hedgeRatio > 0 ? hedgeRatio : 1;
+      return deviationValue > 0 ? 1 / (1 + h) : h / (1 + h);
+    }
+    if (strategyCode === 'H1') {
+      return getH1LegDirections(deviationValue).spotDirection === 'Short' ? 1.0 : 0;
+    }
+  }
+  return 0;
+}
+
+export interface ExecutionCostInput {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  deviationValue?: number;
+  hedgeRatio?: number | null;
+  /** Реальный номинал контракта FORTS в ₽ (для H1 — `futPrice`, уже отражает `spot * lotSize`). */
+  contractNotionalRub?: number | null;
+  commissionBuyBps: number;
+  commissionSellBps: number;
+  exchangeFeeBps: number;
+  futuresContractFeeRub: number;
+  slippageBpsPerSide?: number;
+  notionalRub?: number;
+}
+
+export interface ExecutionCostBreakdown {
+  tradeClass: InstrumentTradeClass;
+  entryCommissionBps: number;
+  exitCommissionBps: number;
+  entryExchangeBps: number;
+  exitExchangeBps: number;
+  entryFuturesFeeBps: number;
+  exitFuturesFeeBps: number;
+  entryOtherBps: number;
+  exitOtherBps: number;
+  otherCostsBps: number;
+  /** Суммарная комиссия входа в б.п. (брокер + биржа + FORTS). */
+  entryAllCommissionBps: number;
+  /** Суммарная комиссия выхода в б.п. (брокер + биржа + FORTS). */
+  exitAllCommissionBps: number;
+  /** Полный round-trip комиссий и сборов в б.п. */
+  commissionBpsTotal: number;
+  slippageLegsMultiplier: number;
+  entrySlippageBps: number;
+  exitSlippageBps: number;
+  slippageBpsTotal: number;
+  futuresContractsCount: number;
+  contractNotionalRubUsed: number | null;
+}
+
+const DEFAULT_FALLBACK_CONTRACT_NOTIONAL_RUB = 25000;
+
+/**
+ * Рассчитывает транзакционные издержки по каждой ноге раздельно:
+ * - `SINGLE`: 1 нога акций (покупка/продажа по направлению + биржевой сбор, без FORTS);
+ * - `H7_PAIR`: 2 взвешенные ноги акций (`wA + wB = 1.0`, без фьючерсного сбора FORTS);
+ * - `H1_FUT_SPREAD`: 1 нога акций (комиссия/сбор TQBR) + 1 нога FORTS (фикс. сбор в ₽ за контракт
+ *   от фактического номинала контракта `contractNotionalRub`, без двойной фондовой комиссии).
+ */
+export function calcTradeExecutionCosts(input: ExecutionCostInput): ExecutionCostBreakdown {
+  const tradeClass = resolveTradeClass(input.strategyCode, input.direction);
+  const deviationValue = input.deviationValue ?? 0;
+  const slippagePerSide = input.slippageBpsPerSide ?? 0;
+  const buyBps = Math.max(0, input.commissionBuyBps);
+  const sellBps = Math.max(0, input.commissionSellBps);
+  const exchBps = Math.max(0, input.exchangeFeeBps);
+  const futFeeRub = Math.max(0, input.futuresContractFeeRub);
+
+  let entryCommissionBps = 0;
+  let exitCommissionBps = 0;
+  let entryExchangeBps = 0;
+  let exitExchangeBps = 0;
+  let entryFuturesFeeBps = 0;
+  let exitFuturesFeeBps = 0;
+  let slippageLegsMultiplier = 1;
+  let contractNotionalRubUsed: number | null = null;
+  let futuresContractsCount = 0;
+
+  if (tradeClass === 'SINGLE') {
+    const isShort = input.direction === 'Short';
+    entryCommissionBps = isShort ? sellBps : buyBps;
+    exitCommissionBps = isShort ? buyBps : sellBps;
+    entryExchangeBps = exchBps;
+    exitExchangeBps = exchBps;
+    slippageLegsMultiplier = 1;
+  } else if (tradeClass === 'H7_PAIR') {
+    const h = input.hedgeRatio && input.hedgeRatio > 0 ? input.hedgeRatio : 1;
+    const wA = 1 / (1 + h);
+    const wB = h / (1 + h);
+    const wLong = deviationValue > 0 ? wB : wA;
+    const wShort = deviationValue > 0 ? wA : wB;
+
+    entryCommissionBps = wLong * buyBps + wShort * sellBps;
+    exitCommissionBps = wLong * sellBps + wShort * buyBps;
+    entryExchangeBps = exchBps * (wLong + wShort);
+    exitExchangeBps = exchBps * (wLong + wShort);
+    slippageLegsMultiplier = 1;
+  } else {
+    // H1_FUT_SPREAD: 1 Spot Stock Leg (100% notional) + 1 FORTS Futures Leg (100% notional)
+    const { spotDirection } = getH1LegDirections(deviationValue);
+    const isSpotLong = spotDirection === 'Long';
+    entryCommissionBps = isSpotLong ? buyBps : sellBps;
+    exitCommissionBps = isSpotLong ? sellBps : buyBps;
+    entryExchangeBps = exchBps;
+    exitExchangeBps = exchBps;
+
+    contractNotionalRubUsed =
+      input.contractNotionalRub && input.contractNotionalRub > 0
+        ? input.contractNotionalRub
+        : DEFAULT_FALLBACK_CONTRACT_NOTIONAL_RUB;
+
+    const futSideBps = (futFeeRub / contractNotionalRubUsed) * 10000;
+    entryFuturesFeeBps = futSideBps;
+    exitFuturesFeeBps = futSideBps;
+    slippageLegsMultiplier = 2;
+
+    if (input.notionalRub && input.notionalRub > 0) {
+      futuresContractsCount = input.notionalRub / contractNotionalRubUsed;
+    }
+  }
+
+  const r2 = (v: number) => Number(v.toFixed(2));
+  const eComm = r2(entryCommissionBps);
+  const xComm = r2(exitCommissionBps);
+  const eExch = r2(entryExchangeBps);
+  const xExch = r2(exitExchangeBps);
+  const eFut = r2(entryFuturesFeeBps);
+  const xFut = r2(exitFuturesFeeBps);
+  const entryOtherBps = r2(eExch + eFut);
+  const exitOtherBps = r2(xExch + xFut);
+  const otherCostsBps = r2(entryOtherBps + exitOtherBps);
+  const entryAllCommissionBps = r2(eComm + entryOtherBps);
+  const exitAllCommissionBps = r2(xComm + exitOtherBps);
+  const commissionBpsTotal = r2(entryAllCommissionBps + exitAllCommissionBps);
+  const entrySlippageBps = r2(slippagePerSide * slippageLegsMultiplier);
+  const exitSlippageBps = r2(slippagePerSide * slippageLegsMultiplier);
+  const slippageBpsTotal = r2(entrySlippageBps + exitSlippageBps);
+
+  return {
+    tradeClass,
+    entryCommissionBps: eComm,
+    exitCommissionBps: xComm,
+    entryExchangeBps: eExch,
+    exitExchangeBps: xExch,
+    entryFuturesFeeBps: eFut,
+    exitFuturesFeeBps: xFut,
+    entryOtherBps,
+    exitOtherBps,
+    otherCostsBps,
+    entryAllCommissionBps,
+    exitAllCommissionBps,
+    commissionBpsTotal,
+    slippageLegsMultiplier,
+    entrySlippageBps,
+    exitSlippageBps,
+    slippageBpsTotal,
+    futuresContractsCount,
+    contractNotionalRubUsed,
+  };
+}

@@ -9,6 +9,8 @@ import {
   calcBrokerRoundTripCommissionBps,
   getBrokerTariff,
 } from '../engine/brokerTariffs.ts';
+import { resolveTradeClass } from '../engine/tradeAccounting.ts';
+import type { SignalDirection } from '../types/quant.ts';
 
 /** Строка активного сигнала скринера, обогащённая данными эмитента и стратегии. */
 export interface ScreenerSignalRow {
@@ -38,6 +40,7 @@ export interface ScreenerSignalRow {
   verificationStatus: string;
   dataQualityFlag: string;
   reasonSummary: string;
+  paramsSnapshot?: Record<string, unknown>;
 }
 
 /** Представление ежедневного скринера с пересчётом чистой доходности под выбранный брокерский тариф. */
@@ -83,10 +86,22 @@ export function ScreenerView({
   const selectedTariff = useMemo(() => getBrokerTariff(brokerTariffId), [brokerTariffId]);
 
   const adjustedSignals = useMemo(() => {
+    const baseTariff = getBrokerTariff('tz_base_345');
     return signals.map((s) => {
-      const isPair = s.direction === 'Pair / Spread';
-      const baseCommBps = 3.45 * 2 * (isPair ? 2 : 1) + (isPair ? 0.5 : 0);
-      const brokerCommBps = calcBrokerRoundTripCommissionBps(selectedTariff, isPair);
+      const tradeClass = resolveTradeClass(s.strategyCode, s.direction);
+      const rawFutNotional = s.paramsSnapshot?.futContractNotionalRub;
+      const contractNotionalRub =
+        typeof rawFutNotional === 'number' && rawFutNotional > 0 ? rawFutNotional : null;
+      const rawHedge = s.paramsSnapshot?.hedgeRatio;
+      const hedgeRatio = typeof rawHedge === 'number' && rawHedge > 0 ? rawHedge : null;
+      const opts = {
+        contractNotionalRub,
+        direction: (s.direction === 'Neutral' ? 'Long' : s.direction) as 'Long' | 'Short' | 'Pair / Spread',
+        deviationValue: s.deviationValue,
+        hedgeRatio,
+      };
+      const baseCommBps = calcBrokerRoundTripCommissionBps(baseTariff, tradeClass, opts);
+      const brokerCommBps = calcBrokerRoundTripCommissionBps(selectedTariff, tradeClass, opts);
       const deltaBps = brokerCommBps - baseCommBps;
       return {
         ...s,

@@ -701,7 +701,7 @@ export function PortfolioView() {
         <div className="space-y-6">
           <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
             <div className="p-4">
-              <div className="text-xs text-slate-500">Итоговый капитал</div>
+              <div className="text-xs text-slate-500">Итоговый капитал (MTM)</div>
               <div className="mt-1 font-mono tabular-nums text-xl font-semibold text-slate-900">
                 {(result.summaryMetrics.finalCapitalRub / 1e6).toFixed(2)} млн ₽
               </div>
@@ -712,6 +712,15 @@ export function PortfolioView() {
                   ? ` · IMOEX ${result.summaryMetrics.benchmarkReturnPct >= 0 ? '+' : ''}${result.summaryMetrics.benchmarkReturnPct.toFixed(1)}%`
                   : ''}
               </div>
+              {result.summaryMetrics.liquidationCapitalRub !== undefined &&
+                (result.openTradesCount ?? 0) > 0 && (
+                  <div className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
+                    Ликвидац.: {(result.summaryMetrics.liquidationCapitalRub / 1e6).toFixed(2)} млн ₽ (
+                    {(result.summaryMetrics.liquidationNetReturnPct ?? 0) >= 0 ? '+' : ''}
+                    {(result.summaryMetrics.liquidationNetReturnPct ?? 0).toFixed(2)}%, закрытие ~
+                    {(result.summaryMetrics.estimatedLiquidationCostRub ?? 0).toLocaleString('ru-RU')} ₽)
+                  </div>
+                )}
             </div>
 
             <div className="p-4">

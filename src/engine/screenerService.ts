@@ -22,6 +22,7 @@ import {
 import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
 import { nextMoexTradingDay } from './moexCalendar.ts';
 import { evaluateSignalsForDate } from './signalEngine.ts';
+import { calcTradeExecutionCosts, computeTradeBorrowFraction } from './tradeAccounting.ts';
 
 /** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
 function getNextBusinessDate(dateStr: string): string {
@@ -181,23 +182,31 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
             ? tickerStat.winRatePct
             : histBt.testMetrics.winRatePct;
 
-        const legs = sig.direction === 'Pair / Spread' ? 2 : 1;
         const slipPerSideBps = computeSlippageBpsPerSide('liquidity', 3.0, sig.avgTurnoverRub);
-        const commissionRoundTripBps = Number((3.45 * 2 * legs).toFixed(2));
-        const slippageRoundTripBps = Number((slipPerSideBps * 2 * legs).toFixed(2));
-        const futuresFeeBps = sig.direction === 'Pair / Spread' && sig.strategyCode === 'H1' ? 0.5 : 0;
-
-        let borrowFraction = 0;
-        if (sig.direction === 'Short') {
-          borrowFraction = 1.0;
-        } else if (sig.direction === 'Pair / Spread') {
-          if (sig.strategyCode === 'H7') {
-            const h = sig.hedgeRatio ?? 1;
-            borrowFraction = sig.deviationValue > 0 ? 1 / (1 + h) : h / (1 + h);
-          } else if (sig.deviationValue < 0) {
-            borrowFraction = 1.0;
-          }
-        }
+        const futNotional =
+          sig.strategyCode === 'H1' && typeof sig.paramsSnapshot.futContractNotionalRub === 'number'
+            ? sig.paramsSnapshot.futContractNotionalRub
+            : null;
+        const costs = calcTradeExecutionCosts({
+          strategyCode: sig.strategyCode,
+          direction: sig.direction,
+          deviationValue: sig.deviationValue,
+          hedgeRatio: sig.hedgeRatio ?? null,
+          contractNotionalRub: futNotional,
+          commissionBuyBps: 3.45,
+          commissionSellBps: 3.45,
+          exchangeFeeBps: 0.0,
+          futuresContractFeeRub: 1.5,
+          slippageBpsPerSide: slipPerSideBps,
+        });
+        const commissionRoundTripBps = costs.commissionBpsTotal;
+        const slippageRoundTripBps = costs.slippageBpsTotal;
+        const borrowFraction = computeTradeBorrowFraction(
+          sig.strategyCode,
+          sig.direction,
+          sig.deviationValue,
+          sig.hedgeRatio ?? null
+        );
 
         const approxCalendarDays = Math.max(1, Math.round(sig.holdingDays * 1.4));
         const estFundingBps =
@@ -206,7 +215,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
             : 0;
 
         const expectedCostBps = Number(
-          (commissionRoundTripBps + slippageRoundTripBps + futuresFeeBps + estFundingBps).toFixed(1)
+          (commissionRoundTripBps + slippageRoundTripBps + estFundingBps).toFixed(1)
         );
         const expectedNet = Number(histMeanNet.toFixed(2));
         const expectedGross = Number((histMeanNet + expectedCostBps / 100).toFixed(2));

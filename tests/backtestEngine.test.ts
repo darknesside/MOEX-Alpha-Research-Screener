@@ -13,6 +13,7 @@ import {
   runGridSearchOptimization,
 } from '../src/engine/backtestEngine.ts';
 import { getNextQuarterlyFortsExpiry } from '../src/engine/moexCalendar.ts';
+import { runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import type { BacktestRequest } from '../src/types/quant.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
@@ -222,5 +223,192 @@ describe('Движок бэктестинга и оптимизатор сетк
       assert.ok(tr.exitDate < exp, `Сделка H1 ${tr.entryDate} -> ${tr.exitDate} пересекла экспирацию ${exp}`);
     }
     assert.equal(bt.statisticalTests?.multipleTestingTrials, 12);
+  });
+});
+
+describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSimulator', () => {
+  it('считает линейную доходность Short (+50% на 100->50 и -50% на 100->150) и передаёт effectiveSampleSize/blockSize', () => {
+    // 100 -> 50 на закрытии сделки Short должно давать ~+50% валовой доходности (а не +100%)
+    const dsWin = createTestMarketDataset({
+      sessionsCount: 70,
+      customSeries: {
+        SBER: (idx, d) => {
+          let close = 100;
+          let open = 100;
+          if (idx === 35) close = 115;
+          if (idx === 36) {
+            open = 100;
+            close = 100;
+          }
+          if (idx === 37) {
+            open = 50;
+            close = 50;
+          }
+          return makeBar(d, close, { open, turnoverRub: 10_000_000_000 });
+        },
+        SBERP: (_idx, d) => makeBar(d, 100, { turnoverRub: 3_500_000_000 }),
+        VTBR: (_idx, d) => makeBar(d, 100, { turnoverRub: 4_000_000_000 }),
+        MOEXFN: (_idx, d) => makeBar(d, 9800, { turnoverRub: 15_000_000_000 }),
+      },
+    });
+    const btWin = runCanonicalBacktestTrades(dsWin, {
+      strategyCode: 'H2',
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 2, minTurnoverRub: 300_000_000, benchmarkMode: 'sector_index', allowShort: true },
+      dateFrom: dsWin.allDates[0],
+      dateTo: dsWin.allDates[dsWin.allDates.length - 1],
+      trainEndDate: dsWin.allDates[25],
+      commissionBuyBps: 0,
+      commissionSellBps: 0,
+      exchangeFeeBps: 0,
+      futuresContractFeeRub: 0,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 0,
+      slippageModel: 'fixed',
+      slippageBps: 0,
+    });
+    const shortWin = btWin.find((t) => t.secid === 'SBER' && t.direction === 'Short' && t.entryPrice === 100 && t.exitPrice === 50);
+    assert.ok(shortWin, 'Ожидалась короткая сделка 100 -> 50');
+    assert.equal(shortWin.grossReturnPct, 50);
+
+    // 100 -> 150 для Short должно давать -50% (а не -33.33%)
+    const dsLoss = createTestMarketDataset({
+      sessionsCount: 70,
+      customSeries: {
+        SBER: (idx, d) => {
+          let close = 100;
+          let open = 100;
+          if (idx === 35) close = 115;
+          if (idx === 36) {
+            open = 100;
+            close = 100;
+          }
+          if (idx === 37) {
+            open = 150;
+            close = 150;
+          }
+          return makeBar(d, close, { open, turnoverRub: 10_000_000_000 });
+        },
+        SBERP: (_idx, d) => makeBar(d, 100, { turnoverRub: 3_500_000_000 }),
+        VTBR: (_idx, d) => makeBar(d, 100, { turnoverRub: 4_000_000_000 }),
+        MOEXFN: (_idx, d) => makeBar(d, 9800, { turnoverRub: 15_000_000_000 }),
+      },
+    });
+    const btLoss = runCanonicalBacktestTrades(dsLoss, {
+      strategyCode: 'H2',
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 2, minTurnoverRub: 300_000_000, benchmarkMode: 'sector_index', allowShort: true },
+      dateFrom: dsLoss.allDates[0],
+      dateTo: dsLoss.allDates[dsLoss.allDates.length - 1],
+      trainEndDate: dsLoss.allDates[25],
+      commissionBuyBps: 0,
+      commissionSellBps: 0,
+      exchangeFeeBps: 0,
+      futuresContractFeeRub: 0,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 0,
+      slippageModel: 'fixed',
+      slippageBps: 0,
+    });
+    const shortLoss = btLoss.find((t) => t.secid === 'SBER' && t.direction === 'Short' && t.entryPrice === 100 && t.exitPrice === 150);
+    assert.ok(shortLoss, 'Ожидалась короткая сделка 100 -> 150');
+    assert.equal(shortLoss.grossReturnPct, -50);
+  });
+
+  it('гарантирует одинаковый знак и экономический P&L H1 в backtestEngine и portfolioSimulator при Z > 0 и Z < 0', () => {
+    const ds = createTestMarketDataset({
+      sessionsCount: 95,
+      startDate: '2024-01-03',
+      customSeries: {
+        SBER: (idx, d) => makeBar(d, 280 + Math.sin(idx * 0.35) * 1.1, { turnoverRub: 10_000_000_000 }),
+        'SBRF-FUT': (idx, d) => {
+          const spot = 280 + Math.sin(idx * 0.35) * 1.1;
+          // На idx=35 сильный положительный перекос (+8% базис), на idx=62 сильный отрицательный (-3% базис)
+          let basisPct = 0.02 + Math.sin(idx * 0.4) * 0.002;
+          if (idx === 35) basisPct = 0.085;
+          if (idx === 62) basisPct = -0.035;
+          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+        },
+      },
+    });
+
+    const h1Meta = ds.strategiesList.find((s) => s.code === 'H1')!;
+    h1Meta.defaultParams = {
+      ...(h1Meta.defaultParams as Record<string, unknown>),
+      lookbackDays: 20,
+      zScoreThreshold: 1.5,
+      holdingDays: 5,
+      minTurnoverRub: 300_000_000,
+      skipDividendCutoffDays: 2,
+    };
+
+    const btTrades = runCanonicalBacktestTrades(ds, {
+      strategyCode: 'H1',
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, skipDividendCutoffDays: 2 },
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+      trainEndDate: ds.allDates[45],
+      commissionBuyBps: 3.0,
+      commissionSellBps: 3.0,
+      exchangeFeeBps: 1.5,
+      futuresContractFeeRub: 0.55,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 18.0,
+      slippageModel: 'fixed',
+      slippageBps: 2.0,
+    });
+
+    const port = runPortfolioSimulation(ds, {
+      name: 'H1 Parity Check',
+      initialCapitalRub: 10_000_000,
+      positionSizePct: 10,
+      maxSingleStockPct: 50,
+      maxStrategyPct: 80,
+      maxConcurrentPositions: 5,
+      maxAdvParticipationPct: 5,
+      commissionBps: 3.0,
+      commissionBuyBps: 3.0,
+      commissionSellBps: 3.0,
+      exchangeFeeBps: 1.5,
+      futuresContractFeeRub: 0.55,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 18.0,
+      skipDividendCutoffDays: 2,
+      slippageBps: 2.0,
+      strategyCodes: ['H1'],
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+    });
+
+    const posBt = btTrades.find((t) => t.deviationValue > 1.5);
+    const negBt = btTrades.find((t) => t.deviationValue < -1.5 && t.entryDate >= '2024-04-01');
+    assert.ok(posBt, 'Должен присутствовать H1-трейд с Z > 0');
+    assert.ok(negBt, 'Должен присутствовать H1-трейд с Z < 0 после idx=62');
+    // Для Z > 0 (Long Spot + Short Fut) заимствование акций = 0 -> fundingCostBps === 0
+    assert.equal(posBt.fundingCostBps, 0);
+    // Для Z < 0 (Short Spot + Long Fut) РЕПО-фондирование > 0
+    assert.ok(negBt.fundingCostBps > 0);
+
+    const posPort = port.trades.find((t) => t.entryDate === posBt.entryDate && t.secid === 'SBER');
+    const negPort = port.trades.find((t) => t.entryDate === negBt.entryDate && t.secid === 'SBER');
+    assert.ok(posPort && negPort, 'Оба H1-сигнала должны присутствовать в портфельной симуляции');
+    assert.equal(Math.sign(posPort.grossPnlRub), Math.sign(posBt.grossReturnPct));
+    assert.equal(Math.sign(negPort.grossPnlRub), Math.sign(negBt.grossReturnPct));
+    assert.equal(posPort.fundingCostRub, 0);
+    assert.ok(negPort.fundingCostRub > 0);
+
+    const btSummary = runBacktestOnDataset(ds, {
+      strategyCode: 'H1',
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000 },
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+      trainEndDate: ds.allDates[45],
+      commissionBuyBps: 3.0,
+      commissionSellBps: 3.0,
+      exchangeFeeBps: 1.5,
+      futuresContractFeeRub: 0.55,
+      slippageModel: 'fixed',
+      slippageBps: 2.0,
+    });
+    assert.ok(typeof btSummary.statisticalTests?.effectiveSampleSize === 'number');
+    assert.ok(typeof btSummary.statisticalTests?.bootstrapBlockSizeDays === 'number');
   });
 });

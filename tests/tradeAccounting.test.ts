@@ -1,0 +1,145 @@
+/**
+ * @file Контрольные модульные тесты единой торговой бухгалтерии (src/engine/tradeAccounting.ts):
+ * - линейная формула P&L для Short: (entry - exit) / entry;
+ * - согласованные направления ног и знаки P&L для H1 (Z > 0 и Z < 0);
+ * - раздельный расчёт комиссий и проскальзывания для SINGLE, H7 (2 акции без FORTS)
+ *   и H1 (1 акция + 1 фьючерс FORTS от реального номинала контракта).
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calcTradeExecutionCosts,
+  computeTradeBorrowFraction,
+  computeTradeGrossReturnRatio,
+  getH1LegDirections,
+  resolveTradeClass,
+} from '../src/engine/tradeAccounting.ts';
+
+describe('Единая торговая бухгалтерия (tradeAccounting)', () => {
+  it('считает стандартный линейный P&L для Short от начального номинала (100->50 = +50%, 100->150 = -50%)', () => {
+    const winRatio = computeTradeGrossReturnRatio({
+      strategyCode: 'H2',
+      direction: 'Short',
+      entryPrice: 100,
+      exitPrice: 50,
+    });
+    assert.ok(Math.abs(winRatio - 0.5) < 1e-12, `Ожидалось +50% (0.5), получено ${winRatio}`);
+
+    const lossRatio = computeTradeGrossReturnRatio({
+      strategyCode: 'H2',
+      direction: 'Short',
+      entryPrice: 100,
+      exitPrice: 150,
+    });
+    assert.ok(Math.abs(lossRatio - -0.5) < 1e-12, `Ожидалось -50% (-0.5), получено ${lossRatio}`);
+
+    // Long для симметрии: 100 -> 150 = +50%, 100 -> 50 = -50%
+    assert.ok(
+      Math.abs(
+        computeTradeGrossReturnRatio({
+          strategyCode: 'H2',
+          direction: 'Long',
+          entryPrice: 100,
+          exitPrice: 150,
+        }) - 0.5
+      ) < 1e-12
+    );
+  });
+
+  it('согласует направление ног, P&L и РЕПО-заимствование H1 для положительного и отрицательного Z-score', () => {
+    // Z > 0: фьючерс дорогой -> Long акция + Short фьючерс (без заимствования акций)
+    const posDir = getH1LegDirections(2.1);
+    assert.equal(posDir.sign, 1);
+    assert.equal(posDir.spotDirection, 'Long');
+    assert.equal(posDir.futuresDirection, 'Short');
+    assert.equal(computeTradeBorrowFraction('H1', 'Pair / Spread', 2.1), 0);
+
+    // Если спот вырос с 100 до 104 (+4%), а фьючерс снизился с 10500 до 10290 (-2%) -> +6%
+    const posRet = computeTradeGrossReturnRatio({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 104,
+      pairEntryPrice: 10500,
+      pairExitPrice: 10290,
+      deviationValue: 2.1,
+    });
+    assert.ok(Math.abs(posRet - 0.06) < 1e-9);
+
+    // Z < 0: фьючерс дешёвый -> Short акция + Long фьючерс (100% заимствование акций под РЕПО)
+    const negDir = getH1LegDirections(-2.1);
+    assert.equal(negDir.sign, -1);
+    assert.equal(negDir.spotDirection, 'Short');
+    assert.equal(negDir.futuresDirection, 'Long');
+    assert.equal(computeTradeBorrowFraction('H1', 'Pair / Spread', -2.1), 1.0);
+
+    // Если спот упал с 100 до 97 (-3%, шорт +3%), а фьючерс вырос с 10100 до 10302 (+2%, лонг +2%) -> +5%
+    const negRet = computeTradeGrossReturnRatio({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 97,
+      pairEntryPrice: 10100,
+      pairExitPrice: 10302,
+      deviationValue: -2.1,
+    });
+    assert.ok(Math.abs(negRet - 0.05) < 1e-9);
+  });
+
+  it('разделяет модель комиссий H7 (2 акции без FORTS) и H1 (акция + фьючерс от реального номинала контракта)', () => {
+    assert.equal(resolveTradeClass('H2', 'Long'), 'SINGLE');
+    assert.equal(resolveTradeClass('H7', 'Pair / Spread'), 'H7_PAIR');
+    assert.equal(resolveTradeClass('H1', 'Pair / Spread'), 'H1_FUT_SPREAD');
+
+    // H7: две ноги акций (wA + wB = 1), сбор FORTS должен быть строго 0
+    const h7Costs = calcTradeExecutionCosts({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      deviationValue: 2.0,
+      hedgeRatio: 1.0,
+      commissionBuyBps: 3.0,
+      commissionSellBps: 3.0,
+      exchangeFeeBps: 3.0,
+      futuresContractFeeRub: 2.0,
+      slippageBpsPerSide: 3.0,
+    });
+    assert.equal(h7Costs.entryFuturesFeeBps, 0);
+    assert.equal(h7Costs.exitFuturesFeeBps, 0);
+    assert.equal(h7Costs.commissionBpsTotal, 12.0); // 3+3+3*2 = 12 б.п., без двойного завышения и без FORTS
+    assert.equal(h7Costs.slippageLegsMultiplier, 1);
+
+    // H1: 1 нога акций + 1 нога FORTS; сбор FORTS зависит от фактического номинала контракта, а не фикс. 25 000 ₽
+    const h1SmallContract = calcTradeExecutionCosts({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      deviationValue: 2.0,
+      contractNotionalRub: 1500, // например GMKN-FUT (~1500 ₽)
+      commissionBuyBps: 3.0,
+      commissionSellBps: 3.0,
+      exchangeFeeBps: 3.0,
+      futuresContractFeeRub: 0.6,
+      slippageBpsPerSide: 3.0,
+      notionalRub: 150_000,
+    });
+    const h1LargeContract = calcTradeExecutionCosts({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      deviationValue: 2.0,
+      contractNotionalRub: 75000, // например LKOH-FUT (~75 000 ₽)
+      commissionBuyBps: 3.0,
+      commissionSellBps: 3.0,
+      exchangeFeeBps: 3.0,
+      futuresContractFeeRub: 0.6,
+      slippageBpsPerSide: 3.0,
+      notionalRub: 150_000,
+    });
+    // 0.6 / 1500 * 10000 = 4.0 б.п./сторону = 8.0 б.п. круг FORTS + 12 б.п. спот = 20.0 б.п.
+    assert.equal(h1SmallContract.entryFuturesFeeBps, 4.0);
+    assert.equal(h1SmallContract.commissionBpsTotal, 20.0);
+    assert.equal(h1SmallContract.futuresContractsCount, 100);
+    // 0.6 / 75000 * 10000 = 0.08 б.п./сторону = 0.16 б.п. круг FORTS + 12 б.п. спот = 12.16 б.п.
+    assert.equal(h1LargeContract.entryFuturesFeeBps, 0.08);
+    assert.equal(h1LargeContract.commissionBpsTotal, 12.16);
+    assert.equal(h1LargeContract.futuresContractsCount, 2);
+  });
+});

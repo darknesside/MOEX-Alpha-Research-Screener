@@ -2,6 +2,7 @@
  * @file Пресеты тарифов российских брокеров (БКС, ВТБ, Т-Инвестиции, Финам, эталон ТЗ)
  * и функции расчёта суммарной комиссии с учётом биржевых сборов и фьючерсов FORTS.
  */
+import { calcTradeExecutionCosts, type InstrumentTradeClass } from './tradeAccounting.ts';
 
 /** Описание тарифного плана брокера для моделирования издержек в бэктесте и дневнике. */
 export interface BrokerTariffPreset {
@@ -147,15 +148,41 @@ export function getBrokerTariff(id?: string): BrokerTariffPreset {
 }
 
 /**
- * Рассчитывает полную round-trip комиссию (вход + выход) в базисных пунктах (б.п.).
- * Для парных/спредовых сделок учитываются обе ноги и ориентировочный сбор FORTS.
+ * Рассчитывает полную round-trip комиссию (вход + выход) в базисных пунктах (б.п.)
+ * с раздельным учётом одноногих сделок (`SINGLE`), парного арбитража акций (`H7_PAIR`, без сбора FORTS)
+ * и базисного арбитража (`H1_FUT_SPREAD`, 1 нога акций + 1 нога FORTS по фактическому номиналу контракта).
  */
 export function calcBrokerRoundTripCommissionBps(
   tariff: Pick<BrokerTariffPreset, 'commissionBuyBps' | 'commissionSellBps' | 'exchangeFeeBps' | 'futuresContractFeeRub'>,
-  isPairOrSpread: boolean
+  tradeClassOrIsPair: InstrumentTradeClass | boolean,
+  options?: {
+    contractNotionalRub?: number | null;
+    direction?: 'Long' | 'Short' | 'Pair / Spread';
+    deviationValue?: number;
+    hedgeRatio?: number | null;
+  }
 ): number {
-  const legs = isPairOrSpread ? 2 : 1;
-  const equitySide = tariff.commissionBuyBps + tariff.commissionSellBps + tariff.exchangeFeeBps * 2;
-  const futExtra = isPairOrSpread ? Number(((tariff.futuresContractFeeRub / 25000) * 10000).toFixed(2)) : 0;
-  return Number((equitySide * legs + futExtra).toFixed(2));
+  const tradeClass: InstrumentTradeClass =
+    typeof tradeClassOrIsPair === 'boolean'
+      ? tradeClassOrIsPair
+        ? 'H1_FUT_SPREAD'
+        : 'SINGLE'
+      : tradeClassOrIsPair;
+
+  const strategyCode =
+    tradeClass === 'H1_FUT_SPREAD' ? 'H1' : tradeClass === 'H7_PAIR' ? 'H7' : 'H2';
+  const direction =
+    options?.direction ?? (tradeClass === 'SINGLE' ? 'Long' : 'Pair / Spread');
+
+  return calcTradeExecutionCosts({
+    strategyCode,
+    direction,
+    deviationValue: options?.deviationValue,
+    hedgeRatio: options?.hedgeRatio,
+    contractNotionalRub: options?.contractNotionalRub,
+    commissionBuyBps: tariff.commissionBuyBps,
+    commissionSellBps: tariff.commissionSellBps,
+    exchangeFeeBps: tariff.exchangeFeeBps,
+    futuresContractFeeRub: tariff.futuresContractFeeRub,
+  }).commissionBpsTotal;
 }

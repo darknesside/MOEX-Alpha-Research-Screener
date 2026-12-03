@@ -41,7 +41,11 @@ export interface StrategyParamSchema {
   zScoreThreshold: number;
   holdingDays: number;
   minTurnoverRub: number;
-  benchmarkMode?: 'sector_index' | 'equal_weight_basket' | 'cap_weight_basket';
+  benchmarkMode?:
+    | 'sector_index'
+    | 'equal_weight_basket'
+    | 'turnover_weighted_basket'
+    | 'cap_weight_basket';
   factorCode?: string;
   pairUniverse?: PairUniverseMode;
   bbPeriod?: number;
@@ -221,6 +225,8 @@ export interface BacktestOutput {
     deflatedSharpeRatio: number;
     permutationPValue: number;
     multipleTestingTrials: number;
+    effectiveSampleSize?: number;
+    bootstrapBlockSizeDays?: number;
     regimeFilteredCount: number;
     dividendFilteredCount: number;
     atrFilteredCount?: number;
@@ -317,6 +323,9 @@ export interface PortfolioSimOutput {
   summaryMetrics: {
     finalCapitalRub: number;
     totalNetReturnPct: number;
+    liquidationCapitalRub?: number;
+    liquidationNetReturnPct?: number;
+    estimatedLiquidationCostRub?: number;
     cagrPct: number;
     benchmarkReturnPct?: number;
     alphaPct?: number;
