@@ -1,6 +1,10 @@
 name: MOEX Daily Screener & Data Quality Pipeline
 
 on:
+  push:
+    branches: [main, "codex/**"]
+  pull_request:
+    branches: [main]
   schedule:
     # Запуск ежедневно в 19:25 МСК (16:25 UTC) после закрытия основной сессии TQBR
     - cron: "25 16 * * 1-5"
