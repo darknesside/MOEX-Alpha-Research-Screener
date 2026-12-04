@@ -618,7 +618,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
               if (q && !p.secid.toUpperCase().includes(q) && !p.reportPeriod.toUpperCase().includes(q)) {
                 return false;
               }
-              if (pitFilter === 'NET_CASH' && !(p.evEbitda < 0 && p.debtEbitda <= 0)) {
+              if (pitFilter === 'NET_CASH' && !(p.evEbitda !== null && p.debtEbitda !== null && p.evEbitda < 0 && p.debtEbitda <= 0)) {
                 return false;
               }
               if (pitFilter === 'STALE' && !isStaleDate(p.effectiveTradeDate)) {
