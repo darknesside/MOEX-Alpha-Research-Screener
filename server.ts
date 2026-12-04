@@ -86,14 +86,21 @@ async function bootstrapIfNeeded() {
       .select({ value: count() })
       .from(researchExperiments)
       .where(eq(researchExperiments.userUid, 'system-seed'));
-    const [{ value: funnelCount }] = await db
-      .select({ value: count() })
+    const [latestFunnel] = await db
+      .select({ details: ingestionLogs.errorDetails })
       .from(ingestionLogs)
-      .where(and(eq(ingestionLogs.sourceCode, 'screener'), eq(ingestionLogs.runType, 'signal-funnel')));
+      .where(and(eq(ingestionLogs.sourceCode, 'screener'), eq(ingestionLogs.runType, 'signal-funnel')))
+      .orderBy(desc(ingestionLogs.id))
+      .limit(1);
+    const latestDetails = Array.isArray(latestFunnel?.details) ? latestFunnel.details[0] : null;
+    const hasH7ResearchValidation =
+      latestDetails !== null &&
+      typeof latestDetails === 'object' &&
+      'h7ResearchValidation' in latestDetails;
 
-    // Existing installations may already have seeded experiments but predate the funnel.
-    // Run one refresh on first workspace load so the diagnostics panel is populated automatically.
-    if (expCount < 7 || funnelCount === 0) {
+    // Existing installations may have the older funnel but no H7 research validation yet.
+    // Run one refresh on first workspace load after this upgrade; subsequent opens do not rerun it.
+    if (expCount < 7 || !hasH7ResearchValidation) {
       const dataset = await loadMarketDataset();
       await refreshDailyScreener(dataset);
     }
