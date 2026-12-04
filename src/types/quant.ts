@@ -93,7 +93,8 @@ export interface BacktestMetrics {
   meanTradeReturnPct: number;
   medianTradeReturnPct: number;
   winRatePct: number;
-  profitFactor: number;
+  /** null means there were profitable trades but no losing trades. */
+  profitFactor: number | null;
   sharpeRatio: number;
   sortinoRatio: number;
   maxDrawdownPct: number;
