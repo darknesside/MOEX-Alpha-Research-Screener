@@ -179,7 +179,6 @@ interface AlignedPairPoint {
   priceB: number;
   turnoverA: number;
   turnoverB: number;
-  keyRatePct: number;
 }
 
 function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketDataset, options: {
