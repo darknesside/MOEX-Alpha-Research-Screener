@@ -5,7 +5,7 @@
 портфельный симулятор, paper trading, аудит качества данных и опциональные Telegram-дайджесты.
 
 Ориентирована на **однопользовательскую локальную работу** (один workspace, без логина).
-Сервер слушает только `127.0.0.1`.
+Локально сервер слушает `127.0.0.1`; в hosted preview (если платформа задаёт `PORT`) — `0.0.0.0` для доступа через reverse proxy.
 
 ---
 
@@ -50,7 +50,8 @@ npm run dev          # http://127.0.0.1:3000
 |---|---|---|
 | `SQL_HOST` / `SQL_USER` / `SQL_PASSWORD` / `SQL_DB_NAME` | да | PostgreSQL |
 | `SQL_ADMIN_USER` / `SQL_ADMIN_PASSWORD` | нет | права ALTER для миграций |
-| `PORT` | нет (3000) | порт HTTP |
+| `PORT` | нет (3000) | порт HTTP; при заданном `PORT` сервер слушает `0.0.0.0` для hosted preview |
+| `HOST` | нет | явный адрес bind; например `127.0.0.1` для loopback или `0.0.0.0` для preview |
 | `APP_URL` | рекомендуется | базовый URL приложения |
 | `TELEGRAM_BOT_TOKEN` | нет | рассылка дайджеста |
 | `GEMINI_API_KEY` | нет | опциональные AI-вызовы |
@@ -150,8 +151,9 @@ Workflow `.github/workflows/daily-screener.yml` на push/PR и по cron:
 
 ## Безопасность (локальный режим)
 
-- Сервер биндится на `127.0.0.1`.
-- Мутации (POST/PATCH/DELETE) отклоняются при cross-site `Origin` / `Sec-Fetch-Site`.
+- По умолчанию локальный запуск биндится на `127.0.0.1`; hosted-среда с `PORT` — на `0.0.0.0` (можно переопределить через `HOST`). Не публикуйте приложение в интернете без аутентификации и дополнительной защиты.
+- Мутации (POST/PATCH/DELETE) отклоняются при cross-site `Origin` / `Sec-Fetch-Site`; за доверенным reverse proxy сравнение выполняется с `X-Forwarded-Host`.
+- Встроенный Vite middleware работает без HMR WebSocket: обычное обновление страницы остаётся доступным, горячая перезагрузка отключена.
 - Внешние HTTP-запросы только на allowlist-хосты (`iss.moex.com`, `www.cbr.ru`, …)
   с проверкой TLS (включая Russian Trusted Root CA для ISS).
 - Один локальный workspace (`default-workspace`), без multi-user auth.
