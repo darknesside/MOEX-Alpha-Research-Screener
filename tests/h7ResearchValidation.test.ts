@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { runEngleGrangerTest } from '../src/engine/h7ResearchValidation.ts';
+import { runEngleGrangerTest, summarizeH7WalkForwardFolds } from '../src/engine/h7ResearchValidation.ts';
 
 function seededNoise(seed: number) {
   let state = seed >>> 0;
@@ -32,6 +32,29 @@ describe('H7 independent research validation', () => {
     assert.ok(result.criticalValues.onePct < result.criticalValues.fivePct);
     assert.ok(result.criticalValues.fivePct < result.criticalValues.tenPct);
     assert.equal(result.rejectsNoCointegrationAt5Pct, true);
+  });
+
+
+  it('summarizes walk-forward robustness using only folds that actually traded', () => {
+    const summary = summarizeH7WalkForwardFolds([
+      { trades: 0, meanNetPct: 0 },
+      { trades: 5, meanNetPct: 0.2 },
+      { trades: 3, meanNetPct: -0.1 },
+      { trades: 2, meanNetPct: 0.4 },
+    ]);
+
+    assert.equal(summary.foldsWithTrades, 3);
+    assert.equal(summary.positiveFoldSharePct, 66.7);
+    assert.equal(summary.medianFoldNetPct, 0.2);
+    assert.equal(summary.worstFoldNetPct, -0.1);
+  });
+
+  it('returns null fold returns when no fold has trades', () => {
+    const summary = summarizeH7WalkForwardFolds([{ trades: 0, meanNetPct: 0 }]);
+    assert.equal(summary.foldsWithTrades, 0);
+    assert.equal(summary.positiveFoldSharePct, null);
+    assert.equal(summary.medianFoldNetPct, null);
+    assert.equal(summary.worstFoldNetPct, null);
   });
 
   it('returns null when the pair is too short or misaligned', () => {
