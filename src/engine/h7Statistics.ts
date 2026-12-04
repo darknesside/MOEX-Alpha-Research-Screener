@@ -85,7 +85,8 @@ export function engleGrangerAdf(residuals: number[], maxLag = 5) {
     const y: number[] = [];
     const laggedLevel: number[] = [];
     const laggedDiffs: number[][] = Array.from({ length: lag }, () => []);
-    for (let t = lag + 1; t < n; t++) {
+    // Hold the effective sample constant across lag candidates (as in standard ADF autolag selection).
+    for (let t = maxAllowedLag + 1; t < n; t++) {
       y.push(differences[t - 1]);
       laggedLevel.push(residuals[t - 1]);
       for (let j = 1; j <= lag; j++) laggedDiffs[j - 1].push(differences[t - 1 - j]);
