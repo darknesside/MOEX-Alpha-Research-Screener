@@ -308,19 +308,27 @@ describe('Движок сигналов H1–H7 и защитные фильтр
   });
 
   it('генерирует сигналы H5, H6 и H7 (парный спред с режимами all и ord_pref)', () => {
+    const commonWalk: number[] = [];
+    const stationarySpread: number[] = [];
+    let walk = 0;
+    let spread = 0;
+    for (let idx = 0; idx < 60; idx++) {
+      walk += Math.sin(idx * 1.37) * 0.0015 + Math.cos(idx * 0.43) * 0.001;
+      spread = 0.65 * spread + Math.sin(idx * 1.91) * 0.0012;
+      commonWalk.push(walk);
+      stationarySpread.push(spread);
+    }
     const ds = createTestMarketDataset({
       sessionsCount: 60,
       customSeries: {
         SBER: (idx, d) => {
-          // Общий фактор обеспечивает высокую коинтеграцию/корреляцию со SBERP (> 0.7)
-          const common = Math.sin(idx * 0.45) * 8 + Math.cos(idx * 0.75) * 5;
-          const div = idx === 54 ? -4 : idx === 55 ? -9.5 : 0;
+          // Common I(1)-like component plus stationary spread; current shock tests entry Z-score.
+          const div = idx === 55 ? -9.5 : 0;
           const turn = idx >= 54 ? 10_000_000_000 * 3.0 : 10_000_000_000;
-          return makeBar(d, 280 + common + div, { turnoverRub: turn });
+          return makeBar(d, 280 * Math.exp(commonWalk[idx] + stationarySpread[idx]) + div, { turnoverRub: turn });
         },
         SBERP: (idx, d) => {
-          const common = Math.sin(idx * 0.45) * 7.8 + Math.cos(idx * 0.75) * 4.8;
-          return makeBar(d, 278 + common, { turnoverRub: 3_500_000_000 });
+          return makeBar(d, 278 * Math.exp(commonWalk[idx]), { turnoverRub: 3_500_000_000 });
         },
         LKOH: (idx, d) => {
           const common = Math.sin(idx * 0.45) * 160 + Math.cos(idx * 0.75) * 100;
