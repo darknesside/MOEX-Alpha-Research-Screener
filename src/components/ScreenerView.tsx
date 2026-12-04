@@ -53,6 +53,8 @@ export interface ScreenerFunnelRow {
   atrFilteredCount: number;
   liquidityFilteredCount: number;
   modelDataFilteredCount: number;
+  temporalGapFilteredCount: number;
+  staleFxObservationCount: number;
   correlationFilteredCount: number;
   regimeFilteredCount: number;
   zScoreEvaluatedCount: number;
@@ -404,6 +406,8 @@ export function ScreenerView({
                       <th className="py-2 px-2 text-right">Дивиденды</th>
                       <th className="py-2 px-2 text-right">ATR</th>
                       <th className="py-2 px-2 text-right">Нет факторов/PIT</th>
+                      <th className="py-2 px-2 text-right">Разрывы сессий</th>
+                      <th className="py-2 px-2 text-right">Устаревший FX</th>
                       <th className="py-2 px-2 text-right">Корреляция</th>
                       <th className="py-2 px-2 text-right">Z проверено</th>
                       <th className="py-2 px-2 text-right">Порог пройден</th>
@@ -426,6 +430,8 @@ export function ScreenerView({
                         <td className="py-2 px-2 text-right tabular-nums">{row.dividendFilteredCount}</td>
                         <td className="py-2 px-2 text-right tabular-nums">{row.atrFilteredCount}</td>
                         <td className="py-2 px-2 text-right tabular-nums">{row.modelDataFilteredCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.temporalGapFilteredCount ?? 0}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.staleFxObservationCount ?? 0}</td>
                         <td className="py-2 px-2 text-right tabular-nums">{row.correlationFilteredCount}</td>
                         <td className="py-2 px-2 text-right tabular-nums">{row.zScoreEvaluatedCount}</td>
                         <td className="py-2 px-2 text-right tabular-nums">{row.thresholdPassedCount}</td>
