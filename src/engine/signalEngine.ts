@@ -881,7 +881,7 @@ export function evaluateSignalsWithStats(
       const barsB = dataset.barsBySecid.get(pair.legB) ?? [];
       const idxA = dataset.barIdxMapBySecid.get(pair.legA)?.get(dateStr) ?? -1;
       const idxB = dataset.barIdxMapBySecid.get(pair.legB)?.get(dateStr) ?? -1;
-      if (idxA < lookback + 2 || idxB < lookback + 2) { insufficientHistoryCount++; continue; }
+      if (idxA < Math.max(40, lookback) || idxB < Math.max(40, lookback)) { insufficientHistoryCount++; continue; }
 
       const barA = barsA[idxA];
       const barB = barsB[idxB];
