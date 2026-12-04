@@ -549,7 +549,7 @@ export function ScreenerView({
                   <div>
                     <h3 className="text-sm font-semibold text-slate-800">H7 · Коинтеграция и walk-forward проверка</h3>
                     <p className="mt-1 text-[11px] text-slate-500">
-                      Срез {diagnostics.h7ResearchValidation.asOfDate}. Отдельный исследовательский расчёт; действующие сигналы и торговые правила не изменены.
+                      Срез {diagnostics.h7ResearchValidation.asOfDate}. Исследовательская диагностика использует ту же level-OLS и Engle–Granger проверку, что и активный H7; walk-forward остаётся отдельной оценкой.
                       Engle–Granger: level OLS с константой, residual ADF с подбором лагов AIC, конечновыборочные критические значения MacKinnon (2010), N=2.
                     </p>
                   </div>
@@ -559,6 +559,7 @@ export function ScreenerView({
                         <tr>
                           <th className="py-2 pr-3">Пара</th>
                           <th className="py-2 px-2 text-right">N</th>
+                          <th className="py-2 px-2 text-right">Разрывы</th>
                           <th className="py-2 px-2 text-right">β level</th>
                           <th className="py-2 px-2 text-right">EG t-stat</th>
                           <th className="py-2 px-2 text-right">Крит. 5%</th>
@@ -576,6 +577,7 @@ export function ScreenerView({
                           <tr key={pair.legA + pair.legB} className="border-b border-slate-100 last:border-0">
                             <td className="py-2 pr-3 font-medium text-slate-800">{pair.legA}/{pair.legB}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.sampleSize}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{pair.temporalGapBreakCount ?? 0}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.levelHedgeRatio?.toFixed(3) ?? '—'}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.cointegration?.statistic.toFixed(3) ?? '—'}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.cointegration?.criticalValues.fivePct.toFixed(3) ?? '—'}</td>
