@@ -592,13 +592,16 @@ export function evaluateSignalsWithStats(
             atrPct,
             reasonSummary: `Текущий PIT P/E=${impliedPeToday.toFixed(2)}x ниже исторического среднего ${meanPe.toFixed(2)}x (Z=${peZ.toFixed(2)}) по отчётности ${latestPit.reportPeriod}, раскрытой ${latestPit.publicationDate}.`,
             riskNotes: [
-              `Использована отчётность ${latestPit.standard} за ${latestPit.reportPeriod} (вступила в силу ${latestPit.effectiveTradeDate})`,
+              `Использована отчётность ${latestPit.standard} за ${latestPit.reportPeriod} (дата в источнике ${latestPit.publicationDate}; применение с ${latestPit.effectiveTradeDate})`,
+              'Источник Smart-Lab отдаёт текущую таблицу исторических показателей без доступной истории версий; ретроспективные пересчёты/рестейтменты не исключены, строгий PIT не подтверждён',
               'Фундаментальная недооценка может сохраняться дольше горизонта сделки',
               `FCF Yield: ${latestPit.fcfYield.toFixed(1)}%, Debt/EBITDA: ${latestPit.debtEbitda.toFixed(2)}x${netCashNote}`,
             ],
             paramsSnapshot: {
               pitPeriod: latestPit.reportPeriod,
               publicationDate: latestPit.publicationDate,
+              pitSourceVersioned: false,
+              strictPitVerified: false,
               impliedPe: Number(impliedPeToday.toFixed(2)),
               histMeanPe: Number(meanPe.toFixed(2)),
               fcfYield: latestPit.fcfYield,
