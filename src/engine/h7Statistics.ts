@@ -75,7 +75,7 @@ function macKinnonEgCriticalValues(sampleSize: number): { onePct: number; fivePc
   return { onePct: values[0], fivePct: values[1], tenPct: values[2] };
 }
 
-export export function engleGrangerAdf(residuals: number[], maxLag = 5) {
+export function engleGrangerAdf(residuals: number[], maxLag = 5) {
   const n = residuals.length;
   const differences = residuals.slice(1).map((value, i) => value - residuals[i]);
   const maxAllowedLag = Math.min(maxLag, Math.max(0, Math.floor((n - 12) / 5)));
