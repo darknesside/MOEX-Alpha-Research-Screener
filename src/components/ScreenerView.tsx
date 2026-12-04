@@ -65,6 +65,36 @@ export interface ScreenerFunnelRow {
   signalsWithPositiveOosEvidence: number;
 }
 
+export interface H7ResearchPairDiagnostic {
+  pair: string;
+  legA: string;
+  legB: string;
+  sampleSize: number;
+  levelHedgeRatio?: number;
+  cointegration: null | {
+    statistic: number;
+    selectedLag: number;
+    sampleSize: number;
+    criticalValues: { onePct: number; fivePct: number; tenPct: number };
+    rejectsNoCointegrationAt5Pct: boolean;
+    rejectsNoCointegrationAt10Pct: boolean;
+    criticalValueMethod: string;
+  };
+  halfLife: null | { lambda: number | null; halfLifeDays: number | null; status: string };
+  hedgeStability: null | { observations: number; meanBeta: number | null; betaCvPct: number | null; minBeta: number | null; maxBeta: number | null };
+  walkForward: null | {
+    tradesCount: number;
+    meanGrossReturnPct: number | null;
+    meanNetReturnPct: number | null;
+    winRatePct: number | null;
+    totalCostBpsMean: number | null;
+    meanHoldingDays: number | null;
+    folds: number;
+    positiveFolds: number;
+  };
+  status: string;
+}
+
 export interface ScreenerDiagnostics {
   signalDate: string;
   generatedAt: string;
@@ -76,6 +106,12 @@ export interface ScreenerDiagnostics {
     brokerBorrowSpreadPct: number;
   };
   strategies: ScreenerFunnelRow[];
+  h7ResearchValidation?: {
+    methodology: string;
+    asOfDate: string;
+    signalRulesChanged: boolean;
+    pairs: H7ResearchPairDiagnostic[];
+  };
 }
 
 /** Представление ежедневного скринера с пересчётом чистой доходности под выбранный брокерский тариф. */
@@ -340,6 +376,61 @@ export function ScreenerView({
               <p className="text-[11px] text-slate-500">
                 Счётчики показывают причины отсева на текущей дате, а не независимые доли: один кандидат прекращает проверку на первом непройденном фильтре. Для закрытых гипотез диагностика не строится.
               </p>
+              {diagnostics.h7ResearchValidation && (
+                <div className="mt-5 border-t border-slate-200 pt-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-800">H7 · Коинтеграция и walk-forward проверка</h3>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Срез {diagnostics.h7ResearchValidation.asOfDate}. Отдельный исследовательский расчёт; действующие сигналы и торговые правила не изменены.
+                      Engle–Granger: level OLS с константой, residual ADF с подбором лагов AIC, конечновыборочные критические значения MacKinnon (2010), N=2.
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[900px] text-xs text-left">
+                      <thead className="text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2 pr-3">Пара</th>
+                          <th className="py-2 px-2 text-right">N</th>
+                          <th className="py-2 px-2 text-right">β level</th>
+                          <th className="py-2 px-2 text-right">EG t-stat</th>
+                          <th className="py-2 px-2 text-right">Крит. 5%</th>
+                          <th className="py-2 px-2 text-right">Half-life, дн.</th>
+                          <th className="py-2 px-2 text-right">CV β, %</th>
+                          <th className="py-2 px-2 text-right">OOS сделок</th>
+                          <th className="py-2 px-2 text-right">Net / сделку</th>
+                          <th className="py-2 px-2">Статус</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {diagnostics.h7ResearchValidation.pairs.map((pair) => (
+                          <tr key={pair.legA + pair.legB} className="border-b border-slate-100 last:border-0">
+                            <td className="py-2 pr-3 font-medium text-slate-800">{pair.legA}/{pair.legB}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{pair.sampleSize}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{pair.levelHedgeRatio?.toFixed(3) ?? '—'}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{pair.cointegration?.statistic.toFixed(3) ?? '—'}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{pair.cointegration?.criticalValues.fivePct.toFixed(3) ?? '—'}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{pair.halfLife?.halfLifeDays?.toFixed(1) ?? '—'}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{pair.hedgeStability?.betaCvPct?.toFixed(1) ?? '—'}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{pair.walkForward?.tradesCount ?? '—'}</td>
+                            <td className={`py-2 px-2 text-right tabular-nums font-medium ${(pair.walkForward?.meanNetReturnPct ?? 0) > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {pair.walkForward?.meanNetReturnPct == null ? '—' : `${pair.walkForward.meanNetReturnPct >= 0 ? '+' : ''}${pair.walkForward.meanNetReturnPct.toFixed(3)}%`}
+                            </td>
+                            <td className="py-2 px-2">
+                              {pair.status === 'research_candidate' ? 'Кандидат для дальнейшего теста' : pair.status === 'insufficient_history' ? 'Недостаточно истории' : 'Не подтверждена'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Walk-forward: обучение 120 сессий, тестовые блоки по 20 сессий; вход при |Z| ≥ 1,9, выход при |Z| ≤ 0,25 или через 7 сессий.
+                    В net учтены 3,45 б.п. комиссии на сторону каждой ноги, liquidity-slippage и историческая ставка ЦБ + 2,5% для короткой ноги.
+                    Это close-to-close исследовательская аппроксимация, не фактическое исполнение. Для статуса кандидата требуется ≥20 OOS-сделок, положительная средняя net, EG на 5%, CV β ≤25% и half-life ≤20 сессий.
+                  </p>
+                </div>
+              )}
+
             </>
           ) : (
             <p className="text-xs text-slate-500">Диагностика появится после первого пересчёта скринера. Нажмите «Обновить сигналы».</p>
