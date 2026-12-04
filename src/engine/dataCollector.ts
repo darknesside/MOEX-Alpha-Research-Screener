@@ -1878,10 +1878,8 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
       missingPitTickers.push(eqInst.secid);
       continue;
     }
-    const latest = [...list].reverse().find(
-      (row) => row.evEbitda !== null && row.fcfYield !== null && row.debtEbitda !== null
-    );
-    if (!latest) {
+    const latest = list[list.length - 1];
+    if (latest.evEbitda === null || latest.fcfYield === null || latest.debtEbitda === null) {
       missingPitTickers.push(eqInst.secid);
       continue;
     }
