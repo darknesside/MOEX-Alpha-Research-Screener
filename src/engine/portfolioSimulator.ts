@@ -15,7 +15,7 @@ import {
 import { MarketDataset } from './marketCache.ts';
 import { getNextQuarterlyFortsExpiry } from './moexCalendar.ts';
 import { evaluateSignalsForDate } from './signalEngine.ts';
-import { resolveEffectiveFundingRatePct } from './backtestEngine.ts';
+import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
 import { getBrokerTariff } from './brokerTariffs.ts';
 import {
   calcTradeExecutionCosts,
@@ -59,6 +59,26 @@ function resolveThresholdPct(
   if (mode === 'pct') return value;
   const baseAtr = atrPct && atrPct > 0 ? atrPct : 2.0;
   return Number((baseAtr * value).toFixed(3));
+}
+
+/** Average valid turnover over the trailing execution window ending on the supplied date. */
+function averageValidTurnover(dataset: MarketDataset, secid: string, date: string, window = 20): number {
+  const bars = dataset.barsBySecid.get(secid) ?? [];
+  const index = dataset.barIdxMapBySecid.get(secid)?.get(date) ?? -1;
+  if (index < 0) return 0;
+  const values = bars.slice(Math.max(0, index - window + 1), index + 1)
+    .filter((bar) => bar.isValid)
+    .map((bar) => bar.turnoverRub);
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+}
+
+/** Portfolio execution uses the same liquidity impact curve as BacktestLab. */
+function resolvePortfolioSlippageBps(dataset: MarketDataset, strategyCode: string, secid: string, pairSecid: string | null, date: string, baseBps: number): number {
+  const primaryTurnover = averageValidTurnover(dataset, secid, date);
+  const isTwoLeg = (strategyCode === 'H1' || strategyCode === 'H7') && pairSecid !== null && dataset.barsBySecid.has(pairSecid);
+  const pairTurnover = isTwoLeg ? averageValidTurnover(dataset, pairSecid!, date) : primaryTurnover;
+  const effectiveTurnover = isTwoLeg ? Math.min(primaryTurnover, pairTurnover) : primaryTurnover;
+  return computeSlippageBpsPerSide('liquidity', baseBps, effectiveTurnover);
 }
 
 /**
@@ -296,7 +316,7 @@ export function runPortfolioSimulation(
           commissionSellBps: sellBps,
           exchangeFeeBps: exchBps,
           futuresContractFeeRub,
-          slippageBpsPerSide: req.slippageBps,
+          slippageBpsPerSide: resolvePortfolioSlippageBps(dataset, sig.strategyCode, sig.secid, sig.pairSecid, today, req.slippageBps),
         });
 
         const exitCommRub = pos.notionalRub * (exitCosts.exitAllCommissionBps / 10000);
@@ -501,7 +521,7 @@ export function runPortfolioSimulation(
         commissionSellBps: sellBps,
         exchangeFeeBps: exchBps,
         futuresContractFeeRub,
-        slippageBpsPerSide: req.slippageBps,
+        slippageBpsPerSide: resolvePortfolioSlippageBps(dataset, pos.strategyCode, pos.secid, pos.pairSecid, today, req.slippageBps),
       });
 
       const entryCommRub = targetNotional * (entryCosts.entryAllCommissionBps / 10000);
@@ -604,7 +624,7 @@ export function runPortfolioSimulation(
         commissionSellBps: sellBps,
         exchangeFeeBps: exchBps,
         futuresContractFeeRub,
-        slippageBpsPerSide: req.slippageBps,
+        slippageBpsPerSide: resolvePortfolioSlippageBps(dataset, pos.strategyCode, pos.secid, pos.pairSecid, lastDate, req.slippageBps),
       });
       const estExitCommRub = pos.notionalRub * (estExitCosts.exitAllCommissionBps / 10000);
       const estExitSlipRub = pos.notionalRub * (estExitCosts.exitSlippageBps / 10000);
