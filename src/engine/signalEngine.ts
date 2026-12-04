@@ -4,11 +4,13 @@
  * Point-in-Time оценка P/E (H4), закрытые гипотезы (H5/H6) и парный трейдинг (H7).
  */
 import { PairUniverseMode, SignalDirection, StrategyParamSchema } from '../types/quant.ts';
-import { BarPoint, MarketDataset, getKeyRateForDate } from './marketCache.ts';
+import { H7_PAIR_DEFINITIONS } from './h7Pairs.ts';
+import { engleGrangerAdf, fitLevelHedgeRatio } from './h7Statistics.ts';
+import { deduplicateH4PitSnapshots, getH4PitPeriodFrequency } from './h4EarningsSensitivity.ts';
+import { BarPoint, MarketDataset, getKeyRateForDate, areConsecutiveMarketSessions } from './marketCache.ts';
 import {
   calcDaysToQuarterlyFortsExpiry,
   getPrevQuarterlyFortsExpiry,
-  pitPeriodRank,
 } from './moexCalendar.ts';
 
 /** Оценённый сигнал, сформированный по закрытию торговой сессии `signalDate`. */
@@ -69,28 +71,6 @@ const COMMODITY_FACTOR_MAP: Record<string, string> = {
   MTLR: 'COPPER',
   ALRS: 'GOLD',
 };
-
-/** Описание торговой пары для стратегии парного арбитража H7. */
-export interface PairDefinition {
-  legA: string;
-  legB: string;
-  kind: 'ord_pref' | 'sector_peers';
-  label: string;
-}
-
-/** Справочник пар ао/ап и фундаментальных отраслевых аналогов на Московской бирже для H7. */
-export const H7_PAIR_DEFINITIONS: PairDefinition[] = [
-  { legA: 'SBER', legB: 'SBERP', kind: 'ord_pref', label: 'Сбербанк ао / ап' },
-  { legA: 'SNGS', legB: 'SNGSP', kind: 'ord_pref', label: 'Сургутнефтегаз ао / ап' },
-  { legA: 'BANE', legB: 'BANEP', kind: 'ord_pref', label: 'Башнефть ао / ап' },
-  { legA: 'RTKM', legB: 'RTKMP', kind: 'ord_pref', label: 'Ростелеком ао / ап' },
-  { legA: 'LKOH', legB: 'ROSN', kind: 'sector_peers', label: 'ЛУКОЙЛ / Роснефть' },
-  { legA: 'CHMF', legB: 'NLMK', kind: 'sector_peers', label: 'Северсталь / НЛМК' },
-  { legA: 'MAGN', legB: 'NLMK', kind: 'sector_peers', label: 'ММК / НЛМК' },
-  { legA: 'TATN', legB: 'ROSN', kind: 'sector_peers', label: 'Татнефть / Роснефть' },
-  { legA: 'PLZL', legB: 'SELG', kind: 'sector_peers', label: 'Полюс / Селигдар' },
-  { legA: 'OZON', legB: 'YDEX', kind: 'sector_peers', label: 'Ozon / Яндекс' },
-];
 
 function addCalendarDays(dateStr: string, days: number): string {
   const dt = new Date(`${dateStr}T00:00:00Z`);
@@ -224,6 +204,8 @@ export interface SignalEvaluationResult {
   correlationFilteredCount: number;
   zScoreEvaluatedCount: number;
   thresholdPassedCount: number;
+  temporalGapFilteredCount: number;
+  staleFxObservationCount: number;
 }
 
 /**
@@ -258,12 +240,14 @@ export function evaluateSignalsWithStats(
   let correlationFilteredCount = 0;
   let zScoreEvaluatedCount = 0;
   let thresholdPassedCount = 0;
+  let temporalGapFilteredCount = 0;
+  let staleFxObservationCount = 0;
 
   // Market Regime Filter via real MOEX RVI Volatility Index
   const rviBar = dataset.barBySecidDate.get('RVI')?.get(dateStr);
   const currentRvi = rviBar?.close ?? null;
   if (useRegimeFilter && currentRvi !== null && currentRvi > maxRvi) {
-    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0, candidateCount: 0, validDataCount: 0, insufficientHistoryCount: 0, liquidityFilteredCount: 0, modelDataFilteredCount: 0, correlationFilteredCount: 0, zScoreEvaluatedCount: 0, thresholdPassedCount: 0 };
+    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0, candidateCount: 0, validDataCount: 0, insufficientHistoryCount: 0, liquidityFilteredCount: 0, modelDataFilteredCount: 0, correlationFilteredCount: 0, zScoreEvaluatedCount: 0, thresholdPassedCount: 0, temporalGapFilteredCount: 0, staleFxObservationCount: 0 };
   }
 
   // Evaluate Equities for H2, H3, H4, H5, H6
@@ -317,15 +301,26 @@ export function evaluateSignalsWithStats(
         const peerMetas = equityMetas.filter((p) => p.sector === inst.sector && p.secid !== inst.secid);
         const sectorIdxSecid = SECTOR_INDEX_MAP[inst.sector] ?? 'IMOEX';
 
-        const stockRets: number[] = [];
-        const benchRets: number[] = [];
+        let stockRets: number[] = [];
+        let benchRets: number[] = [];
 
         for (let k = barIdx - lookback + 1; k <= barIdx; k++) {
           const stockNow = stockBars[k];
           const stockPrev = stockBars[k - 1];
-          if (!stockNow?.isValid || !stockPrev?.isValid || stockPrev.adjClose <= 0) continue;
+          if (!stockNow?.isValid || !stockPrev?.isValid || stockPrev.adjClose <= 0) {
+            if (stockRets.length > 0) temporalGapFilteredCount++;
+            stockRets = [];
+            benchRets = [];
+            continue;
+          }
           const dCur = stockNow.tradeDate;
           const dPrev = stockPrev.tradeDate;
+          if (!areConsecutiveMarketSessions(dataset, dPrev, dCur)) {
+            temporalGapFilteredCount++;
+            stockRets = [];
+            benchRets = [];
+            continue;
+          }
           const rStock = stockNow.adjClose / stockPrev.adjClose - 1;
           let rBench: number | null = null;
 
@@ -355,7 +350,12 @@ export function evaluateSignalsWithStats(
             if (wSum > 0) rBench = rSum / wSum;
           }
           // Missing benchmark observations are not zero returns: exclude the date.
-          if (rBench === null || !Number.isFinite(rBench)) continue;
+          if (rBench === null || !Number.isFinite(rBench)) {
+            if (stockRets.length > 0) temporalGapFilteredCount++;
+            stockRets = [];
+            benchRets = [];
+            continue;
+          }
           stockRets.push(rStock);
           benchRets.push(rBench);
         }
@@ -437,19 +437,30 @@ export function evaluateSignalsWithStats(
         const fxMap = dataset.barBySecidDate.get('USDRUB');
         if (!factorMap || !fxMap) { modelDataFilteredCount++; continue; }
 
-        const alignedPoints: Array<{ stockAdj: number; factorClose: number; fxClose: number }> = [];
+        const alignedPoints: Array<{ date: string; stockAdj: number; factorClose: number; fxClose: number }> = [];
         const startIdx = Math.max(0, barIdx - lookback - 4);
         for (let k = startIdx; k <= barIdx; k++) {
-          const dCur = stockBars[k].tradeDate;
+          const stockPoint = stockBars[k];
+          const dCur = stockPoint.tradeDate;
           const fCur = factorMap.get(dCur);
-          const fxCur = getFxCloseForDate(fxMap, dCur);
-          if (!stockBars[k]?.isValid || !fCur?.isValid || fCur.close <= 0 || !fxCur || fxCur <= 0 || stockBars[k].adjClose <= 0) {
+          const fxPoint = fxMap.get(dCur);
+          if (!stockPoint?.isValid || !fCur?.isValid || fCur.close <= 0 || !fxPoint?.isValid || fxPoint.close <= 0 || stockPoint.adjClose <= 0) {
+            if (alignedPoints.length > 0) temporalGapFilteredCount++;
+            if (!fxPoint?.isValid && getFxCloseForDate(fxMap, dCur) !== null) staleFxObservationCount++;
+            alignedPoints.length = 0;
+            modelDataFilteredCount++;
             continue;
           }
+          const previous = alignedPoints[alignedPoints.length - 1];
+          if (previous && !areConsecutiveMarketSessions(dataset, previous.date, dCur)) {
+            temporalGapFilteredCount++;
+            alignedPoints.length = 0;
+          }
           alignedPoints.push({
-            stockAdj: stockBars[k].adjClose,
+            date: dCur,
+            stockAdj: stockPoint.adjClose,
             factorClose: fCur.close,
-            fxClose: fxCur,
+            fxClose: fxPoint.close,
           });
         }
 
@@ -463,7 +474,7 @@ export function evaluateSignalsWithStats(
           factorRubRets.push((cur.factorClose * cur.fxClose) / (prev.factorClose * prev.fxClose) - 1);
         }
 
-        if (stockRets.length < 20) { modelDataFilteredCount++; continue; }
+        if (stockRets.length < Math.max(20, Math.ceil(lookback * 0.8))) { modelDataFilteredCount++; continue; }
         const { beta, corr } = computeBetaAndCorr(factorRubRets, stockRets);
         const residuals = stockRets.map((r, i) => r - beta * factorRubRets[i]);
         const cumRes3d: number[] = [];
@@ -518,13 +529,9 @@ export function evaluateSignalsWithStats(
 
       // --- H4: Stock vs Own Historical PIT Valuation ---
       if (strategyCode === 'H4') {
-        const snapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
-          .filter((p) => p.effectiveTradeDate <= dateStr)
-          .sort((a, b) => {
-            const rankDiff = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
-            if (rankDiff !== 0) return rankDiff;
-            return a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
-          });
+        const availableSnapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
+          .filter((p) => p.effectiveTradeDate <= dateStr);
+        const snapshots = deduplicateH4PitSnapshots(availableSnapshots);
         if (snapshots.length < 2) { modelDataFilteredCount++; continue; }
 
         // The newest published report is authoritative: do not fall back to stale positive
@@ -560,7 +567,12 @@ export function evaluateSignalsWithStats(
         if (!pubBar || pubBar.adjClose <= 0) { modelDataFilteredCount++; continue; }
 
         const impliedPeToday = latestPit.pe * (barToday.adjClose / pubBar.adjClose);
-        const histPeValues = snapshots.map((s) => s.pe).filter((pe) => pe > 0);
+        const latestFrequency = getH4PitPeriodFrequency(latestPit.reportPeriod);
+        if (latestFrequency === 'unknown') { modelDataFilteredCount++; continue; }
+        const histPeValues = snapshots
+          .filter((snapshot) => getH4PitPeriodFrequency(snapshot.reportPeriod) === latestFrequency)
+          .map((snapshot) => snapshot.pe)
+          .filter((pe) => pe > 0);
         if (histPeValues.length < 2) { modelDataFilteredCount++; continue; }
 
         const meanPe = mean(histPeValues);
@@ -595,11 +607,15 @@ export function evaluateSignalsWithStats(
               `Использована отчётность ${latestPit.standard} за ${latestPit.reportPeriod} (дата в источнике ${latestPit.publicationDate}; применение с ${latestPit.effectiveTradeDate})`,
               'Источник Smart-Lab отдаёт текущую таблицу исторических показателей без доступной истории версий; ретроспективные пересчёты/рестейтменты не исключены, строгий PIT не подтверждён',
               'Implied P/E пересчитывается пропорционально изменению цены при предположении неизменной EPS после отчёта; фактическая прибыль могла измениться',
+              'Исторический P/E сравнивается только с отчётными периодами той же частоты; источники не предоставляют полную историю версий',
               'Фундаментальная недооценка может сохраняться дольше горизонта сделки',
               `FCF Yield: ${latestPit.fcfYield.toFixed(1)}%, Debt/EBITDA: ${latestPit.debtEbitda.toFixed(2)}x${netCashNote}`,
             ],
             paramsSnapshot: {
               pitPeriod: latestPit.reportPeriod,
+              pitReportingFrequency: latestFrequency,
+              pitSnapshotsAvailable: availableSnapshots.length,
+              pitSnapshotsAfterDeduplication: snapshots.length,
               publicationDate: latestPit.publicationDate,
               pitSourceVersioned: false,
               strictPitVerified: false,
@@ -865,7 +881,7 @@ export function evaluateSignalsWithStats(
       const barsB = dataset.barsBySecid.get(pair.legB) ?? [];
       const idxA = dataset.barIdxMapBySecid.get(pair.legA)?.get(dateStr) ?? -1;
       const idxB = dataset.barIdxMapBySecid.get(pair.legB)?.get(dateStr) ?? -1;
-      if (idxA < lookback + 2 || idxB < lookback + 2) { insufficientHistoryCount++; continue; }
+      if (idxA < Math.max(40, lookback) || idxB < Math.max(40, lookback)) { insufficientHistoryCount++; continue; }
 
       const barA = barsA[idxA];
       const barB = barsB[idxB];
@@ -888,14 +904,32 @@ export function evaluateSignalsWithStats(
       const mapB = dataset.barBySecidDate.get(pair.legB)!;
       const alignedA: number[] = [];
       const alignedB: number[] = [];
+      const alignedDates: string[] = [];
       for (let k = idxA - lookback; k <= idxA; k++) {
         const ptA = barsA[k];
         const ptB = mapB.get(ptA.tradeDate);
-        if (!ptB || !ptA.isValid || !ptB.isValid || ptA.adjClose <= 0 || ptB.adjClose <= 0) continue;
+        if (!ptA?.isValid || !ptB?.isValid || ptA.adjClose <= 0 || ptB.adjClose <= 0) {
+          if (alignedA.length > 0) temporalGapFilteredCount++;
+          alignedA.length = 0;
+          alignedB.length = 0;
+          alignedDates.length = 0;
+          continue;
+        }
+        const previousDate = alignedDates[alignedDates.length - 1];
+        if (previousDate && !areConsecutiveMarketSessions(dataset, previousDate, ptA.tradeDate)) {
+          temporalGapFilteredCount++;
+          alignedA.length = 0;
+          alignedB.length = 0;
+          alignedDates.length = 0;
+        }
         alignedA.push(ptA.adjClose);
         alignedB.push(ptB.adjClose);
+        alignedDates.push(ptA.tradeDate);
       }
-      if (alignedA.length < Math.max(20, Math.floor(lookback * 0.7))) { insufficientHistoryCount++; continue; }
+      if (alignedA.length < Math.max(40, Math.floor(lookback * 0.7)) || alignedDates[alignedDates.length - 1] !== dateStr) {
+        insufficientHistoryCount++;
+        continue;
+      }
 
       const retA: number[] = [];
       const retB: number[] = [];
@@ -903,20 +937,31 @@ export function evaluateSignalsWithStats(
         retA.push(Math.log(alignedA[i] / alignedA[i - 1]));
         retB.push(Math.log(alignedB[i] / alignedB[i - 1]));
       }
-      const { beta: rawBeta, corr } = computeBetaAndCorr(retB, retA);
+      const { corr } = computeBetaAndCorr(retB, retA);
       const minCorr = pair.kind === 'ord_pref' ? 0.3 : 0.4;
       if (corr < minCorr) { correlationFilteredCount++; continue; }
 
-      const hedgeRatio =
-        pair.kind === 'ord_pref'
-          ? Math.max(0.55, Math.min(1.65, rawBeta))
-          : Math.max(0.4, Math.min(2.2, rawBeta));
-
-      const spreads: number[] = [];
-      for (let i = 0; i < alignedA.length; i++) {
-        spreads.push(Math.log(alignedA[i]) - hedgeRatio * Math.log(alignedB[i]));
+      const logA = alignedA.map((price) => Math.log(price));
+      const logB = alignedB.map((price) => Math.log(price));
+      // Fit and validate on prior closes only; today's close is evaluated out-of-sample
+      // against the frozen hedge ratio and spread distribution.
+      const trainLogA = logA.slice(0, -1);
+      const trainLogB = logB.slice(0, -1);
+      const levelFit = fitLevelHedgeRatio(trainLogA, trainLogB);
+      if (!levelFit || !(levelFit.beta > 0)) { modelDataFilteredCount++; continue; }
+      const hedgeBounds = pair.kind === 'ord_pref' ? [0.55, 1.65] : [0.4, 2.2];
+      if (levelFit.beta < hedgeBounds[0] || levelFit.beta > hedgeBounds[1]) {
+        modelDataFilteredCount++;
+        continue;
       }
-      const latestSpread = spreads[spreads.length - 1];
+      const cointegration = engleGrangerAdf(levelFit.residuals);
+      if (!cointegration?.rejectsNoCointegrationAt5Pct) {
+        correlationFilteredCount++;
+        continue;
+      }
+      const hedgeRatio = levelFit.beta;
+      const spreads = levelFit.residuals;
+      const latestSpread = logA[logA.length - 1] - levelFit.intercept - hedgeRatio * logB[logB.length - 1];
       const sd = Math.max(0.002, stdDev(spreads));
       const zScore = (latestSpread - mean(spreads)) / sd;
 
@@ -953,7 +998,7 @@ export function evaluateSignalsWithStats(
           riskNotes: [
             `Отношение хеджирования β=${hedgeRatio.toFixed(2)}, корреляция на окне ${lookback}д: ${corr.toFixed(2)}`,
             'Короткая нога облагается ставкой РЕПО ЦБ РФ + спред брокера и двойной комиссией',
-            'Методология пары пока не подтверждает коинтеграцию: beta оценивается по доходностям, но применяется к логарифмам уровней цен; корреляция доходностей не доказывает стационарность спреда',
+            'Коинтеграция проверяется Engle–Granger на уровне цен; результат чувствителен к длине выборки и структурным сдвигам',
             `Мин. ликвидность ноги: ${(minLegTurn / 1e9).toFixed(2)} млрд ₽/д`,
           ],
           paramsSnapshot: {
@@ -961,8 +1006,10 @@ export function evaluateSignalsWithStats(
             legAPrice: Number(barA.close.toFixed(2)),
             legBPrice: Number(barB.close.toFixed(2)),
             hedgeRatio: Number(hedgeRatio.toFixed(3)),
-            hedgeRatioMethod: 'rolling_return_beta_applied_to_log_price_levels',
-            cointegrationValidated: false,
+            hedgeRatioMethod: 'rolling_level_ols_with_engle_granger_adf',
+            cointegrationValidated: true,
+            cointegrationAdfStatistic: Number(cointegration.statistic.toFixed(4)),
+            cointegrationCriticalValue5Pct: Number(cointegration.criticalValues.fivePct.toFixed(4)),
             corr: Number(corr.toFixed(3)),
             zScore: Number(zScore.toFixed(2)),
             ...(pairAtrPct !== null ? { atrPct: pairAtrPct } : {}),
@@ -985,6 +1032,8 @@ export function evaluateSignalsWithStats(
     correlationFilteredCount,
     zScoreEvaluatedCount,
     thresholdPassedCount,
+    temporalGapFilteredCount,
+    staleFxObservationCount,
   };
 }
 

@@ -75,6 +75,8 @@ export interface MarketDataset {
   cacheHit: boolean;
   allDates: string[];
   dateToIndex: Map<string, number>;
+  /** MOEX-traded session calendar, excluding foreign factor-only dates. */
+  moexDateToIndex?: Map<string, number>;
   instrumentsBySecid: Map<string, InstrumentMeta>;
   barsBySecid: Map<string, BarPoint[]>;
   barBySecidDate: Map<string, Map<string, BarPoint>>;
@@ -117,6 +119,14 @@ export function getKeyRateForDate(dataset: MarketDataset, dateStr: string): numb
     else hi = mid - 1;
   }
   return series[Math.max(0, hi)].ratePct;
+}
+
+/** True only when two dates are adjacent in the dataset's observed MOEX session calendar. */
+export function areConsecutiveMarketSessions(dataset: MarketDataset, previousDate: string, currentDate: string): boolean {
+  const calendar = dataset.moexDateToIndex ?? dataset.dateToIndex;
+  const previousIndex = calendar.get(previousDate);
+  const currentIndex = calendar.get(currentDate);
+  return previousIndex !== undefined && currentIndex === previousIndex + 1;
 }
 
 /** Возвращает диагностику состояния кэша в памяти для UI и API. */
@@ -165,6 +175,7 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
     }
 
     const dateSet = new Set<string>();
+    const moexDateSet = new Set<string>();
     const barsBySecid = new Map<string, BarPoint[]>();
     const barBySecidDate = new Map<string, Map<string, BarPoint>>();
     const barIdxMapBySecid = new Map<string, Map<string, number>>();
@@ -175,6 +186,10 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
         keyRateSeries.push({ date: b.tradeDate, ratePct: b.close });
       } else {
         dateSet.add(b.tradeDate);
+        const assetType = instrumentsBySecid.get(b.secid)?.assetType;
+        if (assetType === 'stock' || assetType === 'pref' || assetType === 'future' || assetType === 'index') {
+          moexDateSet.add(b.tradeDate);
+        }
       }
 
       if (!barsBySecid.has(b.secid)) {
@@ -205,6 +220,9 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
     const allDates = Array.from(dateSet).sort();
     const dateToIndex = new Map<string, number>();
     allDates.forEach((d, idx) => dateToIndex.set(d, idx));
+    const moexDates = Array.from(moexDateSet).sort();
+    const moexDateToIndex = new Map<string, number>();
+    moexDates.forEach((d, idx) => moexDateToIndex.set(d, idx));
 
     const pitBySecid = new Map<string, PitSnapshot[]>();
     for (const p of pitRows) {
@@ -239,6 +257,7 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
       cacheHit: false,
       allDates,
       dateToIndex,
+      moexDateToIndex,
       instrumentsBySecid,
       barsBySecid,
       barBySecidDate,

@@ -227,6 +227,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.equal(lkohH4.paramsSnapshot.pitSourceVersioned, false);
     assert.equal(lkohH4.paramsSnapshot.strictPitVerified, false);
     assert.equal(lkohH4.paramsSnapshot.epsAssumedUnchangedSinceReport, true);
+    assert.equal(lkohH4.paramsSnapshot.pitReportingFrequency, 'nine_month');
+    assert.ok(typeof lkohH4.paramsSnapshot.pitSnapshotsAfterDeduplication === 'number');
     assert.ok(lkohH4.riskNotes.some((note) => note.includes('строгий PIT не подтверждён')));
     assert.ok(lkohH4.riskNotes.some((note) => note.includes('неизменной EPS')));
     // Будущий PIT-снимок не должен протекать в сигнал на sigDate
@@ -306,19 +308,32 @@ describe('Движок сигналов H1–H7 и защитные фильтр
   });
 
   it('генерирует сигналы H5, H6 и H7 (парный спред с режимами all и ord_pref)', () => {
+    const commonWalk: number[] = [];
+    const stationarySpread: number[] = [];
+    let randomState = 20261204;
+    const noise = () => {
+      randomState = (1664525 * randomState + 1013904223) >>> 0;
+      return (randomState / 0x100000000 - 0.5) * 2;
+    };
+    let walk = 0;
+    let spread = 0;
+    for (let idx = 0; idx < 60; idx++) {
+      walk += noise() * 0.025;
+      spread = 0.62 * spread + noise() * 0.012;
+      commonWalk.push(walk);
+      stationarySpread.push(spread);
+    }
     const ds = createTestMarketDataset({
       sessionsCount: 60,
       customSeries: {
         SBER: (idx, d) => {
-          // Общий фактор обеспечивает высокую коинтеграцию/корреляцию со SBERP (> 0.7)
-          const common = Math.sin(idx * 0.45) * 8 + Math.cos(idx * 0.75) * 5;
-          const div = idx === 54 ? -4 : idx === 55 ? -9.5 : 0;
+          // Common I(1)-like component plus stationary spread; current shock tests entry Z-score.
+          const div = idx === 55 ? -20 : 0;
           const turn = idx >= 54 ? 10_000_000_000 * 3.0 : 10_000_000_000;
-          return makeBar(d, 280 + common + div, { turnoverRub: turn });
+          return makeBar(d, 280 * Math.exp(1.4 * commonWalk[idx] + stationarySpread[idx]) + div, { turnoverRub: turn });
         },
         SBERP: (idx, d) => {
-          const common = Math.sin(idx * 0.45) * 7.8 + Math.cos(idx * 0.75) * 4.8;
-          return makeBar(d, 278 + common, { turnoverRub: 3_500_000_000 });
+          return makeBar(d, 278 * Math.exp(commonWalk[idx]), { turnoverRub: 3_500_000_000 });
         },
         LKOH: (idx, d) => {
           const common = Math.sin(idx * 0.45) * 160 + Math.cos(idx * 0.75) * 100;
@@ -352,20 +367,70 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const h7All = evaluateSignalsForDate(
       ds,
       'H7',
-      { lookbackDays: 25, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, pairUniverse: 'all' },
+      { lookbackDays: 55, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, pairUniverse: 'all' },
       d55
     );
     const sberPair = h7All.find((s) => s.secid === 'SBER' && s.pairSecid === 'SBERP');
     assert.ok(sberPair);
     assert.ok(sberPair.hedgeRatio !== null && sberPair.hedgeRatio! >= 0.55 && sberPair.hedgeRatio! <= 1.65);
+    assert.equal(sberPair.paramsSnapshot.hedgeRatioMethod, 'rolling_level_ols_with_engle_granger_adf');
+    assert.equal(sberPair.paramsSnapshot.cointegrationValidated, true);
 
     const h7OrdPref = evaluateSignalsForDate(
       ds,
       'H7',
-      { lookbackDays: 25, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, pairUniverse: 'ord_pref' },
+      { lookbackDays: 55, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, pairUniverse: 'ord_pref' },
       d55
     );
     assert.equal(h7OrdPref.some((s) => s.secid === 'LKOH'), false);
+  });
+
+
+  it('отсекает H2/H3 наблюдения, если внутри расчётного окна пропущена сессия', () => {
+    const h2ds = createTestMarketDataset({ sessionsCount: 60 });
+    const sberBars = h2ds.barsBySecid.get('SBER')!;
+    const removedSber = sberBars.splice(53, 1)[0];
+    h2ds.barBySecidDate.get('SBER')!.delete(removedSber.tradeDate);
+    const sberIndex = h2ds.barIdxMapBySecid.get('SBER')!;
+    sberIndex.clear();
+    sberBars.forEach((bar, index) => sberIndex.set(bar.tradeDate, index));
+    const h2 = evaluateSignalsWithStats(
+      h2ds, 'H2',
+      { lookbackDays: 20, zScoreThreshold: 1.0, holdingDays: 5, minTurnoverRub: 300_000_000, benchmarkMode: 'sector_index' },
+      h2ds.allDates[55]
+    );
+    assert.equal(h2.signals.some((signal) => signal.secid === 'SBER'), false);
+    assert.ok(h2.temporalGapFilteredCount > 0);
+
+    const h3ds = createTestMarketDataset({ sessionsCount: 60 });
+    const brentBars = h3ds.barsBySecid.get('BRENT')!;
+    const removedBrent = brentBars.splice(53, 1)[0];
+    h3ds.barBySecidDate.get('BRENT')!.delete(removedBrent.tradeDate);
+    const brentIndex = h3ds.barIdxMapBySecid.get('BRENT')!;
+    brentIndex.clear();
+    brentBars.forEach((bar, index) => brentIndex.set(bar.tradeDate, index));
+    const h3 = evaluateSignalsWithStats(
+      h3ds, 'H3',
+      { lookbackDays: 20, zScoreThreshold: 1.0, holdingDays: 5, minTurnoverRub: 300_000_000, factorCode: 'BRENT' },
+      h3ds.allDates[55]
+    );
+    assert.equal(h3.signals.some((signal) => signal.secid === 'LKOH'), false);
+    assert.ok(h3.temporalGapFilteredCount > 0);
+
+    const fxDs = createTestMarketDataset({ sessionsCount: 60 });
+    const fxBars = fxDs.barsBySecid.get('USDRUB')!;
+    const removedFx = fxBars.splice(55, 1)[0];
+    fxDs.barBySecidDate.get('USDRUB')!.delete(removedFx.tradeDate);
+    const fxIndex = fxDs.barIdxMapBySecid.get('USDRUB')!;
+    fxIndex.clear();
+    fxBars.forEach((bar, index) => fxIndex.set(bar.tradeDate, index));
+    const staleFx = evaluateSignalsWithStats(
+      fxDs, 'H3',
+      { lookbackDays: 20, zScoreThreshold: 1.0, holdingDays: 5, minTurnoverRub: 300_000_000, factorCode: 'BRENT' },
+      fxDs.allDates[55]
+    );
+    assert.equal(staleFx.signals.some((signal) => signal.secid === 'LKOH'), false);
+    assert.ok(staleFx.staleFxObservationCount > 0);
   });
 
   it('применяет фильтры рыночного режима (RVI), дивидендной отсечки и макс. ATR%', () => {

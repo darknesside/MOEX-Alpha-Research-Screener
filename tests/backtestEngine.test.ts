@@ -136,25 +136,36 @@ describe('Движок бэктестинга и оптимизатор сетк
   });
 
   it('рассчитывает парный бэктест H7 и 2D Grid-Search оптимизацию (включая bestCell и isOverfit)', () => {
+    const commonWalk: number[] = [];
+    const stationarySpread: number[] = [];
+    let randomState = 20261204;
+    const noise = () => {
+      randomState = (1664525 * randomState + 1013904223) >>> 0;
+      return (randomState / 0x100000000 - 0.5) * 2;
+    };
+    let walk = 0;
+    let spread = 0;
+    for (let idx = 0; idx < 110; idx++) {
+      walk += noise() * 0.025;
+      spread = 0.3 * spread + noise() * 0.006;
+      commonWalk.push(walk);
+      stationarySpread.push(spread);
+    }
     const ds = createTestMarketDataset({
       sessionsCount: 110,
       customSeries: {
         SBER: (idx, d) => {
-          const common = Math.sin(idx * 0.45) * 7 + Math.cos(idx * 0.7) * 4;
-          const bump = idx % 18 === 0 ? -9 : idx % 18 === 1 ? -3 : 0;
-          return makeBar(d, 280 + common + bump, { turnoverRub: 10_000_000_000 });
+          const bump = idx >= 70 && idx % 12 === 0 ? -9 : idx >= 70 && idx % 12 === 1 ? -3 : 0;
+          return makeBar(d, 280 * Math.exp(1.4 * commonWalk[idx] + stationarySpread[idx]) + bump, { turnoverRub: 10_000_000_000 });
         },
-        SBERP: (idx, d) => {
-          const common = Math.sin(idx * 0.45) * 6.8 + Math.cos(idx * 0.7) * 3.9;
-          return makeBar(d, 278 + common, { turnoverRub: 3_500_000_000 });
-        },
+        SBERP: (idx, d) => makeBar(d, 278 * Math.exp(commonWalk[idx]), { turnoverRub: 3_500_000_000 }),
       },
     });
 
     const baseReq: BacktestRequest = {
       strategyCode: 'H7',
       params: {
-        lookbackDays: 20,
+        lookbackDays: 45,
         zScoreThreshold: 1.5,
         holdingDays: 5,
         minTurnoverRub: 300_000_000,

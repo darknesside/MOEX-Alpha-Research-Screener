@@ -22,30 +22,44 @@ function daysBetween(from: string, to: string): number {
  * Keep the latest PIT version available as of the caller's cutoff for each
  * report period, using the standard of the latest available report.
  */
+/** Maps report periods to comparable reporting frequencies. */
+export function getH4PitPeriodFrequency(reportPeriod: string): string {
+  const clean = reportPeriod.trim().toUpperCase();
+  if (/LTM/.test(clean)) return 'ltm';
+  if (/[- ]?Q[1-4]/.test(clean)) return 'quarterly';
+  if (/[- ]?H1/.test(clean)) return 'half_year';
+  if (/[- ]?9M/.test(clean)) return 'nine_month';
+  if (/^(?:\d{4}Y|\d{4}[- ]?FY|\d{4})$/.test(clean)) return 'annual';
+  return 'unknown';
+}
+
+/** Keep the latest PIT version per normalized report period and one reporting standard. */
 export function deduplicateH4PitSnapshots(snapshots: PitSnapshot[]): PitSnapshot[] {
   if (snapshots.length === 0) return [];
-  const ordered = [...snapshots].sort((a, b) => {
-    const rank = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
-    if (rank !== 0) return rank;
-    const effective = a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
-    return effective !== 0 ? effective : a.publicationDate.localeCompare(b.publicationDate);
-  });
-  const latestStandard = ordered[ordered.length - 1].standard;
+  // Report-period rank identifies the newest financial period; publication date only
+  // selects the latest PIT version within that period (e.g. a restatement).
+  const chronological = [...snapshots].sort((a, b) =>
+    pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod) ||
+    a.effectiveTradeDate.localeCompare(b.effectiveTradeDate) ||
+    a.publicationDate.localeCompare(b.publicationDate)
+  );
+  const latestStandard = chronological[chronological.length - 1].standard;
   const byPeriod = new Map<string, PitSnapshot>();
-  for (const snapshot of ordered) {
+  for (const snapshot of chronological) {
     if (snapshot.standard !== latestStandard) continue;
-    const current = byPeriod.get(snapshot.reportPeriod);
-    if (!current ||
-      snapshot.effectiveTradeDate > current.effectiveTradeDate ||
+    const rank = pitPeriodRank(snapshot.reportPeriod);
+    const periodKey = rank > 0 ? String(rank) : snapshot.reportPeriod.trim().toUpperCase();
+    const current = byPeriod.get(periodKey);
+    if (!current || snapshot.effectiveTradeDate > current.effectiveTradeDate ||
       (snapshot.effectiveTradeDate === current.effectiveTradeDate && snapshot.publicationDate > current.publicationDate)) {
-      byPeriod.set(snapshot.reportPeriod, snapshot);
+      byPeriod.set(periodKey, snapshot);
     }
   }
-  return [...byPeriod.values()].sort((a, b) => {
-    const rank = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
-    if (rank !== 0) return rank;
-    return a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
-  });
+  return [...byPeriod.values()].sort((a, b) =>
+    pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod) ||
+    a.effectiveTradeDate.localeCompare(b.effectiveTradeDate) ||
+    a.publicationDate.localeCompare(b.publicationDate)
+  );
 }
 
 export function calculateH4EarningsSensitivity(

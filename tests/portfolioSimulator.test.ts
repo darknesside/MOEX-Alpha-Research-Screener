@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Портфельный симулятор (portfolioSimulator)', () => {
@@ -96,6 +96,28 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.equal(illiquidOut.executedTradesCount, 0);
     assert.equal(illiquidOut.trades.length, 0);
     assert.ok(illiquidOut.skippedDueToLiquidity > 0);
+  });
+
+  it('uses turnover-sensitive liquidity slippage for both legs and the less-liquid leg controls H7', () => {
+    const illiquid = createTestMarketDataset({
+      sessionsCount: 30,
+      customSeries: {
+        SBER: (_idx, d) => makeBar(d, 280, { turnoverRub: 100_000_000 }),
+        SBERP: (_idx, d) => makeBar(d, 278, { turnoverRub: 250_000_000 }),
+      },
+    });
+    const liquid = createTestMarketDataset({
+      sessionsCount: 30,
+      customSeries: {
+        SBER: (_idx, d) => makeBar(d, 280, { turnoverRub: 10_000_000_000 }),
+        SBERP: (_idx, d) => makeBar(d, 278, { turnoverRub: 4_000_000_000 }),
+      },
+    });
+    const illiquidBps = resolvePortfolioSlippageBps(illiquid, 'H7', 'SBER', 'SBERP', illiquid.allDates[29], 3);
+    const liquidBps = resolvePortfolioSlippageBps(liquid, 'H7', 'SBER', 'SBERP', liquid.allDates[29], 3);
+    assert.equal(illiquidBps, 9);
+    assert.equal(liquidBps, 2.6);
+    assert.ok(illiquidBps > liquidBps);
   });
 
   it('начисляет ежедневное фондирование РЕПО на открытые Short-позиции (OPEN_AT_END) и считает ликвидационную стоимость', () => {
