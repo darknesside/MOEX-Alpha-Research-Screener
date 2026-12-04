@@ -418,7 +418,7 @@ export function BacktestLabView({
               <select
                 value={
                   params.benchmarkMode === 'cap_weight_basket'
-                    ? 'turnover_weighted_basket'
+                    ? 'equal_weight_basket'
                     : (params.benchmarkMode ?? 'equal_weight_basket')
                 }
                 onChange={(e) =>
