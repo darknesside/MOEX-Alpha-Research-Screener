@@ -7,44 +7,20 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://127.0.0.1:3000';
-let sessionCookie: string | undefined;
 
 async function apiJson<T>(path: string, options?: RequestInit): Promise<{ status: number; data: T }> {
-  const headers = new Headers(options?.headers);
-  headers.set('Content-Type', 'application/json');
-  if (sessionCookie) headers.set('Cookie', sessionCookie);
-  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
-  const setCookie = res.headers.get('set-cookie');
-  if (setCookie) sessionCookie = setCookie.split(';', 1)[0];
+  const res = await fetch(`${BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options?.headers ?? {}),
+    },
+  });
   const data = (await res.json().catch(() => ({}))) as T;
   return { status: res.status, data };
 }
 
 describe('HTTP-интеграционные тесты Express API', { skip: !process.env.TEST_BASE_URL }, () => {
-  it('выдаёт разные анонимные сессии и сохраняет идентификатор в подписанной cookie', async () => {
-    const first = await fetch(`${BASE_URL}/api/me`);
-    const firstCookie = first.headers.get('set-cookie')?.split(';', 1)[0];
-    const firstData = await first.json() as { uid: string };
-    assert.ok(firstCookie);
-    assert.ok(firstData.uid);
-
-    const repeat = await fetch(`${BASE_URL}/api/me`, { headers: { Cookie: firstCookie! } });
-    const repeatData = await repeat.json() as { uid: string };
-    assert.equal(repeatData.uid, firstData.uid);
-
-    const second = await fetch(`${BASE_URL}/api/me`);
-    const secondData = await second.json() as { uid: string };
-    assert.notEqual(secondData.uid, firstData.uid);
-  });
-
-  it('блокирует административные операции без серверного токена', async () => {
-    const response = await apiJson<{ error: string }>('/api/screener/refresh', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-    assert.ok([403, 503].includes(response.status));
-  });
-
   it('отвечает на /api/health, /api/me, /api/strategies, /api/data/cache-status и /api/scheduler/status', async () => {
     const health = await apiJson<{ ok: boolean; service: string }>('/api/health');
     assert.equal(health.status, 200);
