@@ -1111,6 +1111,27 @@ export function runBacktestOnDataset(
     })
     .sort((a, b) => b.netReturnPct - a.netReturnPct);
 
+  // OOS ticker breakdown: only TEST trades may support instrument-level verification.
+  const oosTickerTrades = trades.filter((t) => t.split === 'TEST');
+  const byTestTicker = new Map<string, InternalTrade[]>();
+  for (const t of oosTickerTrades) {
+    const key = t.strategyCode === 'H7' && t.pairSecid ? `${t.secid}/${t.pairSecid}` : t.secid;
+    if (!byTestTicker.has(key)) byTestTicker.set(key, []);
+    byTestTicker.get(key)!.push(t);
+  }
+  const testTickerBreakdown: TickerStat[] = Array.from(byTestTicker.entries())
+    .map(([secid, list]) => {
+      const m = calcMetrics(list, totalDates, 0, lastDateIdx);
+      return {
+        secid,
+        tradesCount: list.length,
+        netReturnPct: m.netReturnPct,
+        meanTradeReturnPct: m.meanTradeReturnPct,
+        winRatePct: m.winRatePct,
+      };
+    })
+    .sort((a, b) => b.netReturnPct - a.netReturnPct);
+
   // Direction breakdown
   const byDir = new Map<string, InternalTrade[]>();
   for (const t of trades) {
@@ -1319,6 +1340,7 @@ export function runBacktestOnDataset(
     testMetrics,
     yearlyBreakdown,
     tickerBreakdown,
+    testTickerBreakdown,
     directionBreakdown,
     costSensitivity,
     brokerComparison,

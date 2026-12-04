@@ -121,6 +121,11 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.equal(res.costSensitivity.length, 4);
     assert.equal(res.withoutBestTrades.length, 3);
     assert.ok(res.statisticalTests !== undefined);
+    assert.equal(
+      (res.testTickerBreakdown ?? []).reduce((sum, stat) => sum + stat.tradesCount, 0),
+      res.testMetrics.tradesCount,
+      'OOS ticker breakdown must contain only TEST trades'
+    );
 
     // Проверка инварианта Purge/Embargo: ни одна TRAIN-сделка не выходит за trainEndDate
     for (const t of res.sampleTrades) {
@@ -171,6 +176,14 @@ describe('Движок бэктестинга и оптимизатор сетк
     const h7Bt = runBacktestOnDataset(ds, baseReq);
     assert.ok(h7Bt.tradesCount > 0);
     assert.ok(h7Bt.sampleTrades.every((t) => t.direction === 'Pair / Spread' && t.fundingCostBps >= 0));
+    assert.ok(
+      (h7Bt.testTickerBreakdown ?? []).every((stat) => stat.secid.includes('/')),
+      'H7 OOS evidence must be grouped by exact pair, not by a single leg'
+    );
+    assert.equal(
+      (h7Bt.testTickerBreakdown ?? []).reduce((sum, stat) => sum + stat.tradesCount, 0),
+      h7Bt.testMetrics.tradesCount
+    );
 
     const grid = runGridSearchOptimization(ds, {
       baseRequest: baseReq,
