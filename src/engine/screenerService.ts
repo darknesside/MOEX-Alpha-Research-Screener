@@ -6,6 +6,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   corporateEvents,
+  ingestionLogs,
   marketBars,
   pitFinancials,
   researchExperiments,
@@ -21,7 +22,7 @@ import {
 } from './backtestEngine.ts';
 import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
 import { nextMoexTradingDay } from './moexCalendar.ts';
-import { evaluateSignalsForDate } from './signalEngine.ts';
+import { evaluateSignalsWithStats } from './signalEngine.ts';
 import { calcTradeExecutionCosts, computeTradeBorrowFraction } from './tradeAccounting.ts';
 
 /** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
@@ -98,6 +99,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       2.5
     );
     const generatedRows: Array<typeof screenerSignals.$inferInsert> = [];
+    const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; positiveOosExpectancy: boolean }> = [];
 
     // Ensure ALL hypotheses H1..H7 (including archived H5/H6) have real baseline runs saved on real MOEX history
     for (const strat of dataset.strategiesList) {
@@ -190,8 +192,28 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
 
       if (strat.isClosed) continue;
 
-      // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening
-      const rawSignals = evaluateSignalsForDate(dataset, strat.code, params, latestDate);
+      // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening.
+      // Keep the full filter funnel so "zero signals" can be explained rather than guessed.
+      const evaluation = evaluateSignalsWithStats(dataset, strat.code, params, latestDate);
+      const rawSignals = evaluation.signals;
+      funnelRows.push({
+        strategyCode: strat.code,
+        strategyName: strat.name,
+        candidateCount: evaluation.candidateCount,
+        validDataCount: evaluation.validDataCount,
+        insufficientHistoryCount: evaluation.insufficientHistoryCount,
+        dividendFilteredCount: evaluation.dividendFilteredCount,
+        atrFilteredCount: evaluation.atrFilteredCount,
+        liquidityFilteredCount: evaluation.liquidityFilteredCount,
+        modelDataFilteredCount: evaluation.modelDataFilteredCount,
+        correlationFilteredCount: evaluation.correlationFilteredCount,
+        regimeFilteredCount: evaluation.regimeFilteredCount,
+        zScoreEvaluatedCount: evaluation.zScoreEvaluatedCount,
+        thresholdPassedCount: evaluation.thresholdPassedCount,
+        signalsGenerated: rawSignals.length,
+        oosTrades: histBt.testMetrics.tradesCount,
+        positiveOosExpectancy: histBt.testMetrics.meanTradeReturnPct > 0,
+      });
 
       for (const sig of rawSignals) {
         const lookupKey =
@@ -294,9 +316,34 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       await db.insert(screenerSignals).values(generatedRows);
     }
 
+    const diagnostics = {
+      signalDate: latestDate,
+      generatedAt: new Date().toISOString(),
+      costAssumptions: {
+        commissionBuyBps: 3.45,
+        commissionSellBps: 3.45,
+        slippageModel: 'liquidity',
+        slippageBps: 3.0,
+        brokerBorrowSpreadPct: 2.5,
+      },
+      strategies: funnelRows,
+    };
+    await db.insert(ingestionLogs).values({
+      sourceCode: 'screener',
+      runType: 'signal-funnel',
+      recordsFetched: funnelRows.reduce((sum, row) => sum + row.candidateCount, 0),
+      recordsInserted: generatedRows.length,
+      warningsCount: funnelRows.reduce((sum, row) => sum + row.modelDataFilteredCount + row.insufficientHistoryCount, 0),
+      errorsCount: 0,
+      status: 'SUCCESS',
+      summary: `Воронка сигналов за ${latestDate}: ${generatedRows.length} сигналов по ${funnelRows.length} стратегиям.`,
+      errorDetails: [diagnostics],
+    });
+
     return {
       signalDate: latestDate,
       signalsGenerated: generatedRows.length,
+      diagnostics,
     };
   })();
 

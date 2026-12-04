@@ -27,6 +27,25 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.ok(Math.abs(ratio - 3.0) < 0.05);
   });
 
+  it('возвращает полную воронку отсева для стратегии H2', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 60 });
+    const result = evaluateSignalsWithStats(
+      ds,
+      'H2',
+      { lookbackDays: 20, zScoreThreshold: 1.8, holdingDays: 5, minTurnoverRub: 500_000_000 },
+      ds.allDates[55]
+    );
+    assert.ok(result.candidateCount > 0);
+    assert.ok(result.validDataCount >= 0);
+    assert.ok(result.insufficientHistoryCount >= 0);
+    assert.ok(result.liquidityFilteredCount >= 0);
+    assert.ok(result.dividendFilteredCount >= 0);
+    assert.ok(result.atrFilteredCount >= 0);
+    assert.ok(result.modelDataFilteredCount >= 0);
+    assert.ok(result.zScoreEvaluatedCount >= result.thresholdPassedCount);
+    assert.equal(result.thresholdPassedCount, result.signals.length);
+  });
+
   it('генерирует сигнал H1 с учётом теоретического carry по ключевой ставке ЦБ РФ', () => {
     const ds = createTestMarketDataset({
       sessionsCount: 60,
