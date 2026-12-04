@@ -620,20 +620,25 @@ export function parseSmartLabFinancialTable(
     const pe = peRow ? parseRuNum(peRow[col] ?? '') : null;
     if (pe === null || pe === 0) continue;
 
-    const parsedEvEbitda = evEbitdaRow ? parseRuNum(evEbitdaRow[col] ?? '') : null;
-    const evEbitda = parsedEvEbitda ?? 0;
-    const pb = (pbRow ? parseRuNum(pbRow[col] ?? '') : null) ?? 0;
-    const fcfYield = (fcfYieldRow ? parseRuNum(fcfYieldRow[col] ?? '') : null) ?? 0;
-    const debtEbitda = (debtEbitdaRow ? parseRuNum(debtEbitdaRow[col] ?? '') : null) ?? 0;
-    const roe = (roeRow ? parseRuNum(roeRow[col] ?? '') : null) ?? 0;
+    const evEbitda = evEbitdaRow ? parseRuNum(evEbitdaRow[col] ?? '') : null;
+    const pb = pbRow ? parseRuNum(pbRow[col] ?? '') : null;
+    const fcfYield = fcfYieldRow ? parseRuNum(fcfYieldRow[col] ?? '') : null;
+    const debtEbitda = debtEbitdaRow ? parseRuNum(debtEbitdaRow[col] ?? '') : null;
+    const roe = roeRow ? parseRuNum(roeRow[col] ?? '') : null;
 
     const revCur = revRow ? parseRuNum(revRow[col] ?? '') : null;
     const revPrev = findPrevMetricValue(revRow, col);
     const niCur = netIncRow ? parseRuNum(netIncRow[col] ?? '') : null;
     const niPrev = findPrevMetricValue(netIncRow, col);
 
-    const revGrowth = revCur && revPrev && revPrev > 0 ? Number((((revCur / revPrev) - 1) * 100).toFixed(1)) : 0;
-    const niGrowth = niCur && niPrev && Math.abs(niPrev) > 0 ? Number((((niCur / niPrev) - 1) * 100).toFixed(1)) : 0;
+    const revGrowth =
+      revCur !== null && revPrev !== null && revPrev > 0
+        ? Number((((revCur / revPrev) - 1) * 100).toFixed(1))
+        : null;
+    const niGrowth =
+      niCur !== null && niPrev !== null && niPrev !== 0
+        ? Number((((niCur / niPrev) - 1) * 100).toFixed(1))
+        : null;
 
     out.push({
       secid,
@@ -645,13 +650,13 @@ export function parseSmartLabFinancialTable(
       pe,
       evEbitda,
       pb,
-      evSales: 1.0,
+      evSales: null,
       fcfYield,
       debtEbitda,
       roe,
       revenueGrowthPct: revGrowth,
       netIncomeGrowthPct: niGrowth,
-      sharesOutstanding: 1,
+      sharesOutstanding: null,
     });
   }
   return out;
