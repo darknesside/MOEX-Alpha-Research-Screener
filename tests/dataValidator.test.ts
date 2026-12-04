@@ -58,6 +58,13 @@ describe('Валидатор рыночных данных (dataValidator)', () 
     assert.equal(holiday.isValid, false, 'Государственный праздник не должен приниматься как торговая сессия');
     assert.equal(holiday.qualityFlag, 'EXCLUDED');
 
+    const foreignMarketHoliday = validateMarketBar(
+      { secid: 'BZ=F', tradeDate: '2024-02-23', open: 80, high: 81, low: 79, close: 80.5, volume: 100, turnoverRub: 8050 },
+      80,
+      { calendar: 'weekday' }
+    );
+    assert.equal(foreignMarketHoliday.isValid, true, 'Календарь MOEX не должен блокировать бары иностранных рынков');
+
     const badPrice = validateMarketBar(
       { secid: 'SBER', tradeDate: '2024-03-14', open: 0, high: 295, low: 288, close: 293, volume: 100, turnoverRub: 29300 },
       290
