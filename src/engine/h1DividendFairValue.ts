@@ -69,6 +69,7 @@ export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: st
         status: 'missing_market_data',
         knownDividendCount: 0,
         excludedCurrencyEvents: 0,
+        forwardDividendEventsLoaded: 0,
         duplicateDividendEventsSkipped: 0,
         conflictingDividendDates: 0,
         fairValue: null,
@@ -76,11 +77,13 @@ export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: st
     }
 
     const events = dataset.eventsBySecid.get(underlying) ?? [];
-    const candidateDividends = events.filter((event) =>
+    const forwardDividendEvents = events.filter((event) =>
       event.eventType === 'dividend' &&
-      event.announcementDate <= asOfDate &&
       event.exDate > asOfDate &&
-      event.exDate <= future.expiryDate! &&
+      event.exDate <= future.expiryDate!
+    );
+    const candidateDividends = forwardDividendEvents.filter((event) =>
+      event.announcementDate <= asOfDate &&
       event.valueNumeric > 0
     );
 
@@ -132,6 +135,7 @@ export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: st
       rateFallbackUsed: rate === null,
       knownDividendCount: knownDividends.length,
       excludedCurrencyEvents,
+      forwardDividendEventsLoaded: forwardDividendEvents.length,
       duplicateDividendEventsSkipped,
       conflictingDividendDates,
       knownDividends: knownDividends.map((event) => ({
@@ -144,12 +148,16 @@ export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: st
       actualMinusDividendAdjustedFairBasisPct: fairValue
         ? Number((actualBasisPct - fairValue.dividendAdjustedFairBasisPct).toFixed(4))
         : null,
-      status: conflictingDividendDates > 0 ? 'research_only_with_dividend_conflicts' : 'research_only',
+      status: conflictingDividendDates > 0
+        ? 'research_only_with_dividend_conflicts'
+        : forwardDividendEvents.length === 0
+          ? 'research_only_no_forward_dividend_events'
+          : 'research_only',
     };
   });
   return {
-    methodology: 'PIT_dividends_available_by_smartlab_last_cum_date_discounted_at_CBR_rate_then_carried_to_expiry',
-    dividendAvailabilityDateProxy: 'Smart-Lab last cum (T-1 / buy-until date); not the actual announcement date',
+    methodology: 'PIT_forward_dividend_events_discounted_at_CBR_rate_then_carried_to_expiry',
+    dividendAvailabilityDateProxy: 'Smart-Lab last cum (T-1 / buy-until date) is not the actual announcement date; current ticker-page feed contains paid history only',
     asOfDate,
     rateFallbackUsed: rate === null,
     fallbackAnnualRatePct: rate === null ? 16 : null,
