@@ -262,7 +262,7 @@ export function ScreenerView({
           <div className="text-xs text-slate-500">Средняя ист. сделка (нетто)</div>
           <div
             className={`mt-1 font-mono tabular-nums text-2xl font-semibold ${
-              avgNet >= 0 ? 'text-slate-900' : 'text-rose-700'
+              avgNet === null || avgNet >= 0 ? 'text-slate-900' : 'text-rose-700'
             }`}
           >
             {avgNet === null ? '—' : `${avgNet >= 0 ? '+' : ''}${avgNet.toFixed(2)}%`}
