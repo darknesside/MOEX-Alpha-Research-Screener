@@ -34,7 +34,19 @@ export async function requireAuth(
   }
 
   try {
-    const decoded = await getAuth(adminApp).verifyIdToken(match[1], true);
+    const decoded = await getAuth(adminApp).verifyIdToken(match[1]);
+    const allowedEmails = (process.env.FIREBASE_ALLOWED_EMAILS ?? '')
+      .split(',')
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean);
+    if (process.env.NODE_ENV === 'production' && allowedEmails.length === 0) {
+      res.status(503).json({ error: 'Сервер не настроен: задайте FIREBASE_ALLOWED_EMAILS.' });
+      return;
+    }
+    if (allowedEmails.length > 0 && (!decoded.email || !allowedEmails.includes(decoded.email.toLowerCase()))) {
+      res.status(403).json({ error: 'Для этого аккаунта доступ к приложению не разрешён.' });
+      return;
+    }
     req.user = {
       uid: decoded.uid,
       email: decoded.email ?? '',
