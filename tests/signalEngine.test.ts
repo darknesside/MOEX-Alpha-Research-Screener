@@ -250,6 +250,53 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.equal(h4Loss.some((s) => s.secid === 'LKOH'), false);
   });
 
+
+  it('исключает невалидные исторические бары акции, сырьевого фактора и FX из H3', () => {
+    const ds = createTestMarketDataset({
+      sessionsCount: 60,
+      customSeries: {
+        LKOH: (idx, d) => {
+          const base = 7200 + Math.sin(idx * 0.35) * 40;
+          const px = idx === 53 ? 6500 : idx === 54 ? 5800 : idx === 55 ? 5100 : base;
+          return makeBar(d, px, { turnoverRub: 7_500_000_000 });
+        },
+        BRENT: (idx, d) => makeBar(d, 80 + Math.sin(idx * 0.35) * 0.9, { turnoverRub: 0 }),
+        USDRUB: (idx, d) => makeBar(d, 90 + Math.sin(idx * 0.35) * 0.6, { turnoverRub: 0 }),
+      },
+    });
+    const sigDate = ds.allDates[55];
+    const params = {
+      lookbackDays: 25,
+      zScoreThreshold: 1.4,
+      holdingDays: 5,
+      minTurnoverRub: 300_000_000,
+      factorCode: 'AUTO_EXPORT',
+    };
+
+    const invalidate = (secid: string, predicate: (index: number) => boolean) => {
+      (ds.barsBySecid.get(secid) ?? []).forEach((bar, index) => {
+        if (predicate(index)) bar.isValid = false;
+      });
+    };
+
+    invalidate('BRENT', () => true);
+    let result = evaluateSignalsWithStats(ds, 'H3', params, sigDate);
+    assert.equal(result.signals.some((signal) => signal.secid === 'LKOH'), false);
+    assert.ok(result.modelDataFilteredCount > 0);
+
+    (ds.barsBySecid.get('BRENT') ?? []).forEach((bar) => { bar.isValid = true; });
+    invalidate('USDRUB', () => true);
+    result = evaluateSignalsWithStats(ds, 'H3', params, sigDate);
+    assert.equal(result.signals.some((signal) => signal.secid === 'LKOH'), false);
+    assert.ok(result.modelDataFilteredCount > 0);
+
+    (ds.barsBySecid.get('USDRUB') ?? []).forEach((bar) => { bar.isValid = true; });
+    invalidate('LKOH', (index) => index < 55);
+    result = evaluateSignalsWithStats(ds, 'H3', params, sigDate);
+    assert.equal(result.signals.some((signal) => signal.secid === 'LKOH'), false);
+    assert.ok(result.modelDataFilteredCount > 0);
+  });
+
   it('генерирует сигналы H5, H6 и H7 (парный спред с режимами all и ord_pref)', () => {
     const ds = createTestMarketDataset({
       sessionsCount: 60,
