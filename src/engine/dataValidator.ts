@@ -32,9 +32,11 @@ export interface ValidationOutcome {
 
 /** Период обращения инструмента для защиты от survivorship bias. */
 export interface InstrumentPeriodMeta {
-  secid: string;
-  listingStartDate: string;
-  delistingDate: string | null;
+  secid?: string;
+  listingStartDate?: string;
+  delistingDate?: string | null;
+  /** External exchanges use weekday validation; MOEX instruments use the MOEX session calendar. */
+  calendar?: 'moex' | 'weekday';
 }
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -51,12 +53,15 @@ export function validateMarketBar(
   const warnings: string[] = [];
   const errors: string[] = [];
 
-  if (!DATE_REGEX.test(bar.tradeDate) || !isMoexTradingDay(bar.tradeDate)) {
+  const isTradingDate = instrumentMeta?.calendar === 'weekday'
+    ? isTradingWeekday(bar.tradeDate)
+    : isMoexTradingDay(bar.tradeDate);
+  if (!DATE_REGEX.test(bar.tradeDate) || !isTradingDate) {
     errors.push(`Некорректная дата торгов: ${bar.tradeDate}`);
   }
 
   if (instrumentMeta) {
-    if (bar.tradeDate < instrumentMeta.listingStartDate) {
+    if (instrumentMeta.listingStartDate && bar.tradeDate < instrumentMeta.listingStartDate) {
       errors.push(`Дата ${bar.tradeDate} до начала торгов инструмента (${instrumentMeta.listingStartDate})`);
     }
     if (instrumentMeta.delistingDate && bar.tradeDate > instrumentMeta.delistingDate) {
