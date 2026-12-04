@@ -390,6 +390,7 @@ export function ScreenerView({
               <option value="Monitoring">Monitoring</option>
               <option value="Research">Research</option>
               <option value="Failed">Failed</option>
+              <option value="Insufficient ticker sample">Недостаточная выборка тикера</option>
             </select>
           </label>
 
