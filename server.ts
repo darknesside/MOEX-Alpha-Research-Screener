@@ -263,7 +263,7 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
               .from(researchExperiments)
               .where(and(
                 eq(researchExperiments.strategyCode, body.strategyCode),
-                or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed'))
+                or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
               ))
               .orderBy(desc(researchExperiments.createdAt))
               .limit(1)
@@ -285,7 +285,7 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
       .from(researchExperiments)
       .where(and(
         eq(researchExperiments.strategyCode, body.strategyCode),
-        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed'))
+        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
       ));
 
     const result = runBacktestOnDataset(dataset, {
@@ -397,7 +397,7 @@ app.get('/api/research/experiments', requireAuth, async (req: AuthRequest, res) 
     const rows = await db
       .select()
       .from(researchExperiments)
-      .where(or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed')))
+      .where(or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed')))
       .orderBy(desc(researchExperiments.createdAt));
     res.json(rows);
   } catch (error) {
@@ -762,7 +762,7 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
       const [updated] = await db
         .update(paperTrades)
         .set({ status: 'CANCELLED', closedAt: new Date() })
-        .where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid)))
+        .where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))))
         .returning();
       return res.json(updated);
     }
@@ -841,7 +841,7 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
         notes,
         closedAt: new Date(),
       })
-      .where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid)))
+      .where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))))
       .returning();
 
     res.json(updated);
@@ -857,7 +857,7 @@ app.delete('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'Некорректный идентификатор сделки.' });
     }
-    const deleted = await db.delete(paperTrades).where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid))).returning({ id: paperTrades.id });
+    const deleted = await db.delete(paperTrades).where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))).returning({ id: paperTrades.id });
     if (deleted.length === 0) {
       return res.status(404).json({ error: 'Сделка не найдена.' });
     }
