@@ -5,7 +5,7 @@
  *
  * Результаты не участвуют в генерации сигналов и не меняют торговые правила H7.
  */
-import type { MarketDataset } from './marketCache.ts';
+import { getKeyRateForDate, type MarketDataset } from './marketCache.ts';
 import { H7_PAIR_DEFINITIONS, type PairDefinition } from './signalEngine.ts';
 import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
 
@@ -141,13 +141,13 @@ function estimateOuHalfLife(spread: number[]) {
   if (!regression) return { lambda: null, halfLifeSessions: null, status: 'singular' as const };
   const lambda = regression.coefficients[1];
   const arCoefficient = 1 + lambda;
-  const halfLifeDays = lambda < 0 && arCoefficient > 0 && arCoefficient < 1
+  const halfLifeSessions = lambda < 0 && arCoefficient > 0 && arCoefficient < 1
     ? Math.log(0.5) / Math.log(arCoefficient)
     : null;
   return {
     lambda: Number(lambda.toFixed(6)),
-    halfLifeSessions: halfLifeDays === null ? null : Number(halfLifeDays.toFixed(2)),
-    status: halfLifeDays === null ? 'not_mean_reverting' as const : 'estimated' as const,
+    halfLifeSessions: halfLifeSessions === null ? null : Number(halfLifeSessions.toFixed(2)),
+    status: halfLifeSessions === null ? 'not_mean_reverting' as const : 'estimated' as const,
   };
 }
 
@@ -191,6 +191,7 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
   const foldStats: Array<{ trainEndDate: string; testStartDate: string; testEndDate: string; trades: number; meanNetPct: number }> = [];
   let totalFolds = 0;
   let positiveFolds = 0;
+  let fundingFallbackCalendarDays = 0;
 
   for (let testStart = options.trainWindow; testStart < points.length - 1; testStart += options.testWindow) {
     const train = points.slice(testStart - options.trainWindow, testStart);
@@ -241,6 +242,7 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
         const lastCalendarDate = points[day].date;
         let calendarDate = firstCalendarDate;
         while (calendarDate <= lastCalendarDate) {
+          if (getKeyRateForDate(dataset, calendarDate) === null) fundingFallbackCalendarDays++;
           const dailyRate = resolveEffectiveFundingRatePct(dataset, calendarDate, 'cbr_dynamic', 18, 2.5);
           fundingBps += dailyRate / 365 * 100 * shortWeight;
           calendarDate = addCalendarDays(calendarDate, 1);
@@ -274,13 +276,14 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
     meanHoldingSessions: trades.length ? Number(mean(trades.map((trade) => trade.holdingSessions)).toFixed(2)) : null,
     folds: totalFolds,
     positiveFolds,
+    fundingFallbackCalendarDays,
     foldStats,
     assumptions: {
       trainWindowSessions: options.trainWindow,
       testWindowSessions: options.testWindow,
       entryZ: options.entryZ,
       exitAbsZ: 0.25,
-      maxHoldingDays: options.maxHoldingDays,
+      maxHoldingSessions: options.maxHoldingDays,
       commissionBpsPerSidePerLeg: 3.45,
       slippageModel: 'liquidity',
       slippageBaseBpsPerSidePerLeg: 3,
