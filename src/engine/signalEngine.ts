@@ -103,11 +103,11 @@ function getFxCloseForDate(
   dateStr: string
 ): number | null {
   const direct = fxMap.get(dateStr);
-  if (direct && direct.close > 0) return direct.close;
+  if (direct?.isValid && direct.close > 0) return direct.close;
   for (let shift = 1; shift <= 4; shift++) {
     const prevIso = addCalendarDays(dateStr, -shift);
     const bar = fxMap.get(prevIso);
-    if (bar && bar.close > 0) return bar.close;
+    if (bar?.isValid && bar.close > 0) return bar.close;
   }
   return null;
 }
@@ -437,7 +437,7 @@ export function evaluateSignalsWithStats(
           const dCur = stockBars[k].tradeDate;
           const fCur = factorMap.get(dCur);
           const fxCur = getFxCloseForDate(fxMap, dCur);
-          if (!fCur || fCur.close <= 0 || !fxCur || fxCur <= 0 || stockBars[k].adjClose <= 0) {
+          if (!stockBars[k]?.isValid || !fCur?.isValid || fCur.close <= 0 || !fxCur || fxCur <= 0 || stockBars[k].adjClose <= 0) {
             continue;
           }
           alignedPoints.push({
