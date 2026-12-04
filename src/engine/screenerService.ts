@@ -29,6 +29,33 @@ function getNextBusinessDate(dateStr: string): string {
   return nextMoexTradingDay(dateStr);
 }
 
+/**
+ * Не смешивает статистику конкретного инструмента со статистикой всей стратегии.
+ * Стратегийная средняя остаётся только ориентиром, пока у тикера нет >= 5 сделок.
+ */
+export function resolveTickerHistoricalEvidence(
+  tickerStat: { tradesCount: number; meanTradeReturnPct: number; winRatePct: number } | undefined,
+  strategyMetrics: { tradesCount: number; meanTradeReturnPct: number; winRatePct: number }
+): {
+  sampleSize: number;
+  hasTickerLevelEvidence: boolean;
+  meanTradeReturnPct: number;
+  winRatePct: number;
+  strategySampleSize: number;
+} {
+  const sampleSize = tickerStat?.tradesCount ?? 0;
+  const hasTickerLevelEvidence = sampleSize >= 5;
+  return {
+    sampleSize,
+    hasTickerLevelEvidence,
+    meanTradeReturnPct: hasTickerLevelEvidence
+      ? tickerStat!.meanTradeReturnPct
+      : strategyMetrics.meanTradeReturnPct,
+    winRatePct: hasTickerLevelEvidence ? tickerStat!.winRatePct : strategyMetrics.winRatePct,
+    strategySampleSize: strategyMetrics.tradesCount,
+  };
+}
+
 let refreshLock: Promise<{ signalDate: string; signalsGenerated: number }> | null = null;
 
 /**
@@ -172,15 +199,10 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         const tickerStat = histBt.tickerBreakdown.find(
           (t) => t.secid === lookupKey || t.secid === sig.secid
         );
-        const sampleSize = tickerStat?.tradesCount ?? histBt.tradesCount;
-        const histMeanNet =
-          tickerStat && tickerStat.tradesCount >= 5
-            ? tickerStat.meanTradeReturnPct
-            : histBt.testMetrics.meanTradeReturnPct;
-        const histWinRate =
-          tickerStat && tickerStat.tradesCount >= 5
-            ? tickerStat.winRatePct
-            : histBt.testMetrics.winRatePct;
+        const evidence = resolveTickerHistoricalEvidence(tickerStat, histBt.testMetrics);
+        const sampleSize = evidence.sampleSize;
+        const histMeanNet = evidence.meanTradeReturnPct;
+        const histWinRate = evidence.winRatePct;
 
         const slipPerSideBps = computeSlippageBpsPerSide('liquidity', 3.0, sig.avgTurnoverRub);
         const futNotional =
@@ -240,7 +262,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           histMeanNetReturnPct: Number(histMeanNet.toFixed(2)),
           histWinRatePct: Number(histWinRate.toFixed(1)),
           sampleSize,
-          verificationStatus: strat.status,
+          verificationStatus: evidence.hasTickerLevelEvidence ? strat.status : 'Insufficient ticker sample',
           dataQualityFlag: sig.dataQualityFlag,
           reasonSummary: sig.reasonSummary,
           paramsSnapshot: {
@@ -250,10 +272,17 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
             commissionBpsRoundTrip: commissionRoundTripBps,
             slippageBpsRoundTrip: slippageRoundTripBps,
             estimatedFundingBps: estFundingBps,
+            historicalEvidenceLevel: evidence.hasTickerLevelEvidence ? 'ticker' : 'strategy_proxy',
+            strategyProxyTradesCount: evidence.strategySampleSize,
             appliedRepoAnnualPct,
             ...(currentKeyRatePct !== null ? { cbrKeyRatePct: currentKeyRatePct } : {}),
           },
-          riskNotes: sig.riskNotes,
+          riskNotes: evidence.hasTickerLevelEvidence
+            ? sig.riskNotes
+            : [
+                ...sig.riskNotes,
+                `Недостаточная история инструмента: ${sampleSize} сделок (нужно не менее 5). Доходность и win rate взяты по стратегии в целом (${evidence.strategySampleSize} сделок) и не являются оценкой для этого тикера/пары. Статус OOS к инструменту не применяется.`,
+              ],
           isActive: true,
         });
       }
