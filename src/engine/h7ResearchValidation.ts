@@ -5,7 +5,7 @@
  *
  * Результаты не участвуют в генерации сигналов и не меняют торговые правила H7.
  */
-import { getKeyRateForDate, type MarketDataset } from './marketCache.ts';
+import { getKeyRateForDate, type MarketDataset, areConsecutiveMarketSessions } from './marketCache.ts';
 import { H7_PAIR_DEFINITIONS, type PairDefinition } from './h7Pairs.ts';
 import { engleGrangerAdf, fitLevelHedgeRatio, mean, ols, std } from './h7Statistics.ts';
 import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
@@ -142,18 +142,17 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
         weightB * (3.45 + entrySlipB + 3.45 + exitSlipB);
       const shortWeight = active.direction === 1 ? weightB : weightA;
       let fundingBps = 0;
-      for (let day = active.entryIdx; day <= i; day++) {
-        const firstCalendarDate = day === active.entryIdx
-          ? points[day].date
-          : addCalendarDays(points[day - 1].date, 1);
-        const lastCalendarDate = points[day].date;
-        let calendarDate = firstCalendarDate;
-        while (calendarDate <= lastCalendarDate) {
-          if (getKeyRateForDate(dataset, calendarDate) === null) fundingFallbackCalendarDays++;
-          const dailyRate = resolveEffectiveFundingRatePct(dataset, calendarDate, 'cbr_dynamic', 18, 2.5);
-          fundingBps += dailyRate / 365 * 100 * shortWeight;
-          calendarDate = addCalendarDays(calendarDate, 1);
-        }
+      // Match canonical backtest/portfolio accrual: no funding on entry date;
+      // each later observed session's rate applies to calendar days since the prior session.
+      for (let day = active.entryIdx + 1; day <= i; day++) {
+        const previousDate = points[day - 1].date;
+        const currentDate = points[day].date;
+        const deltaCalDays = Math.max(1, Math.round(
+          (Date.parse(`${currentDate}T00:00:00Z`) - Date.parse(`${previousDate}T00:00:00Z`)) / 86400_000
+        ));
+        if (getKeyRateForDate(dataset, currentDate) === null) fundingFallbackCalendarDays += deltaCalDays;
+        const dailyRate = resolveEffectiveFundingRatePct(dataset, currentDate, 'cbr_dynamic', 18, 2.5);
+        fundingBps += dailyRate / 365 * 100 * deltaCalDays * shortWeight;
       }
       const costBps = transactionCostBps + fundingBps;
       const netPct = grossPct - costBps / 100;
@@ -208,11 +207,16 @@ function collectAlignedPoints(dataset: MarketDataset, pair: PairDefinition, endD
   const barsA = dataset.barsBySecid.get(pair.legA) ?? [];
   const barsB = dataset.barBySecidDate.get(pair.legB);
   if (!barsB) return [];
-  const points: AlignedPairPoint[] = [];
+  let points: AlignedPairPoint[] = [];
   for (const a of barsA) {
-    if (a.tradeDate > endDate || !a.isValid || a.adjClose <= 0) continue;
+    if (a.tradeDate > endDate) break;
     const b = barsB.get(a.tradeDate);
-    if (!b?.isValid || b.adjClose <= 0) continue;
+    if (!a.isValid || a.adjClose <= 0 || !b?.isValid || b.adjClose <= 0) {
+      points = [];
+      continue;
+    }
+    const previous = points[points.length - 1];
+    if (previous && !areConsecutiveMarketSessions(dataset, previous.date, a.tradeDate)) points = [];
     points.push({
       date: a.tradeDate,
       priceA: a.adjClose,
