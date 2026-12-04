@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { runEngleGrangerTest, summarizeH7WalkForwardFolds } from '../src/engine/h7ResearchValidation.ts';
+import { runEngleGrangerTest, summarizeH7WalkForwardFolds, validateH7PairResearch } from '../src/engine/h7ResearchValidation.ts';
+import { createTestMarketDataset } from './helpers/datasetFixture.ts';
 
 function seededNoise(seed: number) {
   let state = seed >>> 0;
@@ -87,6 +88,24 @@ describe('H7 independent research validation', () => {
     assert.equal(summary.positiveFoldSharePct, null);
     assert.equal(summary.medianFoldNetPct, null);
     assert.equal(summary.worstFoldNetPct, null);
+  });
+
+  it('truncates pair research to the latest uninterrupted run after a missing session', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 90 });
+    const barsA = ds.barsBySecid.get('SBER')!;
+    const removed = barsA.splice(70, 1)[0];
+    ds.barBySecidDate.get('SBER')!.delete(removed.tradeDate);
+    const indexMap = ds.barIdxMapBySecid.get('SBER')!;
+    indexMap.clear();
+    barsA.forEach((bar, index) => indexMap.set(bar.tradeDate, index));
+
+    const result = validateH7PairResearch(
+      ds,
+      { legA: 'SBER', legB: 'SBERP', kind: 'ord_pref', label: 'SBER/SBERP' },
+      ds.allDates[89]
+    );
+    assert.equal(result.sampleSize, 19);
+    assert.equal(result.status, 'insufficient_history');
   });
 
   it('returns null when the pair is too short or misaligned', () => {
