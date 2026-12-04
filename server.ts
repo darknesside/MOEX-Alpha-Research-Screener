@@ -24,8 +24,7 @@ import {
   screenerSignals,
   strategies,
 } from './src/db/schema.ts';
-import { WorkspaceRequest, attachWorkspace, requireAdmin } from './src/middleware/workspace.ts';
-import { createConcurrencyLimiter, createRateLimiter } from './src/middleware/publicLimits.ts';
+import { WorkspaceRequest, attachWorkspace } from './src/middleware/workspace.ts';
 import {
   ensureMarketRepositorySeeded,
   runFullDataQualityAudit,
@@ -71,11 +70,6 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
 
-// Public compute endpoints: six requests/minute per IP+session, one active job per session,
-// and no more than four active jobs across the server process.
-const computeRateLimit = createRateLimiter({ windowMs: 60_000, maxRequests: 6 });
-const computeConcurrency = createConcurrencyLimiter({ maxConcurrent: 4, maxConcurrentPerSession: 1 });
-
 // Проверка доступности сервиса (health check)
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'moex-alpha-research' });
@@ -105,13 +99,14 @@ async function bootstrapIfNeeded() {
   }
 }
 
-// Anonymous session identity & workspace readiness
+// Authenticated user & workspace readiness
 app.get('/api/me', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     await bootstrapIfNeeded();
     res.json({
       uid: req.user?.uid,
-      name: req.user?.name,
+      email: req.user?.email,
+      name: req.user?.name ?? req.user?.email,
     });
   } catch (error) {
     console.error('Error in /api/me:', error);
@@ -165,7 +160,7 @@ app.get('/api/screener/signals', attachWorkspace, async (_req: WorkspaceRequest,
   }
 });
 
-app.post('/api/screener/refresh', attachWorkspace, requireAdmin, async (_req: WorkspaceRequest, res) => {
+app.post('/api/screener/refresh', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     const dataset = await loadMarketDataset();
@@ -207,7 +202,7 @@ app.get('/api/strategies', attachWorkspace, async (_req: WorkspaceRequest, res) 
   }
 });
 
-app.patch('/api/strategies/:code/status', attachWorkspace, requireAdmin, async (req: WorkspaceRequest, res) => {
+app.patch('/api/strategies/:code/status', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const code = String(req.params.code).toUpperCase();
     const allowed = ['Research', 'Data Blocked', 'Failed', 'Promising', 'OOS Confirmed', 'Monitoring', 'Archived'];
@@ -232,7 +227,7 @@ app.patch('/api/strategies/:code/status', attachWorkspace, requireAdmin, async (
 });
 
 // Backtest Engine
-app.post('/api/backtest/run', attachWorkspace, computeRateLimit, computeConcurrency, async (req: WorkspaceRequest, res) => {
+app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body as BacktestRequest;
     if (!body?.strategyCode || !body?.params || !body?.dateFrom || !body?.dateTo || !body?.trainEndDate) {
@@ -255,7 +250,7 @@ app.post('/api/backtest/run', attachWorkspace, computeRateLimit, computeConcurre
       .from(researchExperiments)
       .where(and(
         eq(researchExperiments.paramsHash, paramsHash),
-        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed'))
+        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
       ))
       .orderBy(desc(researchExperiments.createdAt))
       .limit(1);
@@ -269,7 +264,7 @@ app.post('/api/backtest/run', attachWorkspace, computeRateLimit, computeConcurre
               .from(researchExperiments)
               .where(and(
                 eq(researchExperiments.strategyCode, body.strategyCode),
-                or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed'))
+                or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
               ))
               .orderBy(desc(researchExperiments.createdAt))
               .limit(1)
@@ -291,7 +286,7 @@ app.post('/api/backtest/run', attachWorkspace, computeRateLimit, computeConcurre
       .from(researchExperiments)
       .where(and(
         eq(researchExperiments.strategyCode, body.strategyCode),
-        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed'))
+        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
       ));
 
     const result = runBacktestOnDataset(dataset, {
@@ -349,7 +344,7 @@ app.post('/api/backtest/run', attachWorkspace, computeRateLimit, computeConcurre
 });
 
 // 2D Grid-Search Parameter Optimizer (OOS Heatmap)
-app.post('/api/backtest/grid-search', attachWorkspace, computeRateLimit, computeConcurrency, async (req: WorkspaceRequest, res) => {
+app.post('/api/backtest/grid-search', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body as GridSearchRequest;
     const base = body?.baseRequest;
@@ -403,7 +398,7 @@ app.get('/api/research/experiments', attachWorkspace, async (req: WorkspaceReque
     const rows = await db
       .select()
       .from(researchExperiments)
-      .where(or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed')))
+      .where(or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed')))
       .orderBy(desc(researchExperiments.createdAt));
     res.json(rows);
   } catch (error) {
@@ -413,7 +408,7 @@ app.get('/api/research/experiments', attachWorkspace, async (req: WorkspaceReque
 });
 
 // Portfolio Simulator
-app.post('/api/portfolio/simulate', attachWorkspace, computeRateLimit, computeConcurrency, async (req: WorkspaceRequest, res) => {
+app.post('/api/portfolio/simulate', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body as PortfolioSimRequest;
     if (
@@ -484,7 +479,7 @@ app.get('/api/portfolio/simulations', attachWorkspace, async (req: WorkspaceRequ
     const rows = await db
       .select()
       .from(portfolioSimulations)
-      .where(eq(portfolioSimulations.userUid, req.user!.uid))
+      .where(or(eq(portfolioSimulations.userUid, req.user!.uid), eq(portfolioSimulations.userUid, 'default-workspace')))
       .orderBy(desc(portfolioSimulations.createdAt))
       .limit(15);
     res.json(rows);
@@ -502,7 +497,7 @@ app.delete('/api/portfolio/simulations/:id', attachWorkspace, async (req: Worksp
     }
     const deleted = await db
       .delete(portfolioSimulations)
-      .where(and(eq(portfolioSimulations.id, simId), eq(portfolioSimulations.userUid, req.user!.uid)))
+      .where(and(eq(portfolioSimulations.id, simId), or(eq(portfolioSimulations.userUid, req.user!.uid), eq(portfolioSimulations.userUid, 'default-workspace'))))
       .returning();
     if (!deleted.length) {
       return res.status(404).json({ error: 'Симуляция портфеля не найдена.' });
@@ -515,7 +510,7 @@ app.delete('/api/portfolio/simulations/:id', attachWorkspace, async (req: Worksp
 });
 
 // Data Quality, Sources, Corporate Events, PIT Financials
-app.get('/api/data/overview', attachWorkspace, requireAdmin, async (_req: WorkspaceRequest, res) => {
+app.get('/api/data/overview', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await bootstrapIfNeeded();
     const [sources, instRows, events, pitRows, logs, barStats] = await Promise.all([
@@ -559,7 +554,7 @@ app.get('/api/data/overview', attachWorkspace, requireAdmin, async (_req: Worksp
   }
 });
 
-app.post('/api/data/sync-moex', attachWorkspace, requireAdmin, async (_req: WorkspaceRequest, res) => {
+app.post('/api/data/sync-moex', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     const syncRes = await syncLatestFromMoexIss();
@@ -572,7 +567,7 @@ app.post('/api/data/sync-moex', attachWorkspace, requireAdmin, async (_req: Work
   }
 });
 
-app.post('/api/data/sync-moex-full', attachWorkspace, requireAdmin, async (_req: WorkspaceRequest, res) => {
+app.post('/api/data/sync-moex-full', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     const syncRes = await syncFullHistoricalDataFromMoex({ purgeExisting: true });
     const dataset = await loadMarketDataset(true);
@@ -584,7 +579,7 @@ app.post('/api/data/sync-moex-full', attachWorkspace, requireAdmin, async (_req:
   }
 });
 
-app.post('/api/data/audit', attachWorkspace, requireAdmin, async (_req: WorkspaceRequest, res) => {
+app.post('/api/data/audit', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     const report = await runFullDataQualityAudit();
@@ -605,7 +600,7 @@ app.get('/api/data/cache-status', attachWorkspace, async (_req: WorkspaceRequest
   }
 });
 
-app.post('/api/data/cache-refresh', attachWorkspace, requireAdmin, async (_req: WorkspaceRequest, res) => {
+app.post('/api/data/cache-refresh', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     await loadMarketDataset(true);
@@ -626,7 +621,7 @@ app.get('/api/scheduler/status', attachWorkspace, async (_req: WorkspaceRequest,
   }
 });
 
-app.post('/api/scheduler/config', attachWorkspace, requireAdmin, async (req: WorkspaceRequest, res) => {
+app.post('/api/scheduler/config', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const enabled = Boolean(req.body?.enabled);
     const runTimeMsk = String(req.body?.runTimeMsk ?? '19:05').trim();
@@ -641,7 +636,7 @@ app.post('/api/scheduler/config', attachWorkspace, requireAdmin, async (req: Wor
   }
 });
 
-app.post('/api/scheduler/run-now', attachWorkspace, requireAdmin, async (_req: WorkspaceRequest, res) => {
+app.post('/api/scheduler/run-now', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     const out = await runSchedulerCycleNow(true);
@@ -658,7 +653,7 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
     const rows = await db
       .select()
       .from(paperTrades)
-      .where(eq(paperTrades.userUid, req.user!.uid))
+      .where(or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))
       .orderBy(desc(paperTrades.createdAt))
       .limit(200);
     res.json(rows);
@@ -740,7 +735,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
         netReturnPct: Number((((-commissionRub - slippageRub) / notionalRub) * 100).toFixed(3)),
         status: 'OPEN',
         notes,
-        userUid: req.user!.uid,
+        userUid: req.user?.uid ?? 'workspace',
       })
       .returning();
 
@@ -758,7 +753,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       return res.status(400).json({ error: 'Некорректный идентификатор сделки.' });
     }
 
-    const [existing] = await db.select().from(paperTrades).where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid))).limit(1);
+    const [existing] = await db.select().from(paperTrades).where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))).limit(1);
     if (!existing) {
       return res.status(404).json({ error: 'Сделка не найдена.' });
     }
@@ -768,7 +763,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       const [updated] = await db
         .update(paperTrades)
         .set({ status: 'CANCELLED', closedAt: new Date() })
-        .where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid)))
+        .where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))))
         .returning();
       return res.json(updated);
     }
@@ -847,7 +842,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         notes,
         closedAt: new Date(),
       })
-      .where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid)))
+      .where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))))
       .returning();
 
     res.json(updated);
@@ -863,7 +858,7 @@ app.delete('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceReques
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'Некорректный идентификатор сделки.' });
     }
-    const deleted = await db.delete(paperTrades).where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid))).returning({ id: paperTrades.id });
+    const deleted = await db.delete(paperTrades).where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))).returning({ id: paperTrades.id });
     if (deleted.length === 0) {
       return res.status(404).json({ error: 'Сделка не найдена.' });
     }
@@ -875,7 +870,7 @@ app.delete('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceReques
 });
 
 // Telegram Daily Digest Alert Settings & Sending
-app.get('/api/alerts/config', attachWorkspace, requireAdmin, async (_req: WorkspaceRequest, res) => {
+app.get('/api/alerts/config', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     const [existing] = await db
       .select()
@@ -917,7 +912,7 @@ app.get('/api/alerts/config', attachWorkspace, requireAdmin, async (_req: Worksp
   }
 });
 
-app.post('/api/alerts/config', attachWorkspace, requireAdmin, async (req: WorkspaceRequest, res) => {
+app.post('/api/alerts/config', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const chatId = String(req.body?.chatId ?? '').trim();
     const enabled = Boolean(req.body?.enabled);
@@ -976,7 +971,7 @@ app.post('/api/alerts/config', attachWorkspace, requireAdmin, async (req: Worksp
   }
 });
 
-app.post('/api/alerts/send-test', attachWorkspace, requireAdmin, async (_req: WorkspaceRequest, res) => {
+app.post('/api/alerts/send-test', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
     const [cfg] = await db
@@ -1068,7 +1063,7 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  app.listen(port, '127.0.0.1', () => {
     console.log(`MOEX-Alpha-Research server listening on port ${port}`);
     startDailyScheduler();
     // Асинхронный прогрев in-memory кэша датасета после старта HTTP-сервера
