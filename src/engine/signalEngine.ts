@@ -475,7 +475,7 @@ export function evaluateSignalsWithStats(
       if (strategyCode === 'H4') {
         const snapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
           .filter(
-            (p) =>
+            (p): p is typeof p & { evEbitda: number; fcfYield: number; debtEbitda: number } =>
               p.effectiveTradeDate <= dateStr &&
               Number.isFinite(p.pe) &&
               p.pe > 0 &&
