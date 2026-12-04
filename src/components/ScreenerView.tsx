@@ -96,6 +96,28 @@ export interface H7ResearchPairDiagnostic {
   status: string;
 }
 
+export interface H1DividendContractDiagnostic {
+  futureSecid: string;
+  underlyingSecid: string;
+  expiryDate: string;
+  daysToExpiry: number;
+  actualBasisPct?: number;
+  annualRatePct?: number;
+  rateFallbackUsed?: boolean;
+  knownDividendCount: number;
+  excludedCurrencyEvents?: number;
+  fairValue: null | {
+    simpleCarryBasisPct: number;
+    compoundedCarryBasisPct: number;
+    pvDividendsPerShare: number;
+    pvDividendPct: number;
+    dividendAdjustedFairBasisPct: number;
+    dividendAdjustmentPct: number;
+  };
+  actualMinusDividendAdjustedFairBasisPct?: number | null;
+  status: string;
+}
+
 export interface ScreenerDiagnostics {
   signalDate: string;
   generatedAt: string;
@@ -107,6 +129,14 @@ export interface ScreenerDiagnostics {
     brokerBorrowSpreadPct: number;
   };
   strategies: ScreenerFunnelRow[];
+  h1DividendFairBasis?: {
+    methodology: string;
+    asOfDate: string;
+    rateFallbackUsed: boolean;
+    fallbackAnnualRatePct: number | null;
+    signalRulesChanged: boolean;
+    contracts: H1DividendContractDiagnostic[];
+  };
   h7ResearchValidation?: {
     methodology: string;
     asOfDate: string;
@@ -377,6 +407,51 @@ export function ScreenerView({
               <p className="text-[11px] text-slate-500">
                 Счётчики показывают причины отсева на текущей дате, а не независимые доли: один кандидат прекращает проверку на первом непройденном фильтре. Для закрытых гипотез диагностика не строится.
               </p>
+              {diagnostics.h1DividendFairBasis && (
+                <div className="mt-5 border-t border-slate-200 pt-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-800">H1 · Дивидендная поправка к fair basis</h3>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      PIT-срез на {diagnostics.h1DividendFairBasis.asOfDate}. Учитываются только дивиденды, объявленные не позднее даты сигнала, с ex-date до экспирации и в валюте акции.
+                      PV дивидендов дисконтируется по ставке ЦБ, затем чистая стоимость акции переносится к экспирации. Действующая модель H1 не меняется.
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[850px] text-xs text-left">
+                      <thead className="text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2 pr-3">Контракт / акция</th>
+                          <th className="py-2 px-2 text-right">До эксп., дн.</th>
+                          <th className="py-2 px-2 text-right">Известных див.</th>
+                          <th className="py-2 px-2 text-right">PV див., ₽/акц.</th>
+                          <th className="py-2 px-2 text-right">Факт. basis</th>
+                          <th className="py-2 px-2 text-right">Carry без див.</th>
+                          <th className="py-2 px-2 text-right">Fair basis с див.</th>
+                          <th className="py-2 px-2 text-right">Отклонение</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {diagnostics.h1DividendFairBasis.contracts.map((contract) => (
+                          <tr key={contract.futureSecid} className="border-b border-slate-100 last:border-0">
+                            <td className="py-2 pr-3 font-medium text-slate-800">{contract.futureSecid} / {contract.underlyingSecid}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{contract.daysToExpiry}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{contract.knownDividendCount}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{contract.fairValue?.pvDividendsPerShare.toFixed(2) ?? '—'}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{contract.actualBasisPct?.toFixed(3) ?? '—'}%</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{contract.fairValue?.compoundedCarryBasisPct.toFixed(3) ?? '—'}%</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{contract.fairValue?.dividendAdjustedFairBasisPct.toFixed(3) ?? '—'}%</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{contract.actualMinusDividendAdjustedFairBasisPct == null ? '—' : `${contract.actualMinusDividendAdjustedFairBasisPct >= 0 ? '+' : ''}${contract.actualMinusDividendAdjustedFairBasisPct.toFixed(3)}%`}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Это теоретическая оценка, а не торговый сигнал. Неизвестные на дату среза дивиденды исключены; события в другой валюте не конвертируются и не включаются.
+                    {diagnostics.h1DividendFairBasis.rateFallbackUsed ? ` Для текущей ставки использован fallback ${diagnostics.h1DividendFairBasis.fallbackAnnualRatePct}% годовых.` : ''}
+                  </p>
+                </div>
+              )}
               {diagnostics.h7ResearchValidation && (
                 <div className="mt-5 border-t border-slate-200 pt-4 space-y-3">
                   <div>
