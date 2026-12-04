@@ -512,7 +512,8 @@ export function runPortfolioSimulation(
         continue;
       }
 
-      const plannedExitIdx = i + 1 + sig.holdingDays;
+      // Signal is generated at close i; entry is session i+1, so N holding sessions end at i+N.
+      const plannedExitIdx = i + sig.holdingDays;
       let exitIdx: number | null = plannedExitIdx < dates.length ? plannedExitIdx : null;
       if (sig.strategyCode === 'H1') {
         const nextFortsExp = getNextQuarterlyFortsExpiry(nextSession);
