@@ -1,4 +1,4 @@
--- Run once before deploying the nullable PIT schema change.
+-- Applied automatically at startup by src/db/migrate.ts before the HTTP server accepts traffic.
 -- Legacy values below were synthetic parser defaults (0 / 1), not observed fundamentals.
 ALTER TABLE pit_financials
   ALTER COLUMN ev_ebitda DROP NOT NULL,
