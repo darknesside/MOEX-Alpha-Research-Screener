@@ -23,7 +23,7 @@ import {
   screenerSignals,
   strategies,
 } from './src/db/schema.ts';
-import { WorkspaceRequest, requireWorkspace } from './src/middleware/auth.ts';
+import { WorkspaceRequest, requireWorkspace } from './src/middleware/workspace.ts';
 import {
   ensureMarketRepositorySeeded,
   runFullDataQualityAudit,
