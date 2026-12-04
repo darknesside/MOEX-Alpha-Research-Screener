@@ -85,7 +85,7 @@ function macKinnonEgCriticalValues(sampleSize: number): { onePct: number; fivePc
   return { onePct: values[0], fivePct: values[1], tenPct: values[2] };
 }
 
-function engleGrangerAdf(residuals: number[], maxLag = 5) {
+export function engleGrangerAdf(residuals: number[], maxLag = 5) {
   const n = residuals.length;
   const differences = residuals.slice(1).map((value, i) => value - residuals[i]);
   const maxAllowedLag = Math.min(maxLag, Math.max(0, Math.floor((n - 12) / 5)));
@@ -223,8 +223,6 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       const grossPct = grossRatio * 100;
       const weightA = 1 / (1 + Math.abs(fit.beta));
       const weightB = Math.abs(fit.beta) / (1 + Math.abs(fit.beta));
-      const idxA = dataset.barIdxMapBySecid.get('')?.get(entry.date) ?? -1;
-      void idxA;
       const slipA = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverA);
       const slipB = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverB);
       const transactionCostBps = 2 * weightA * (3.45 + slipA) + 2 * weightB * (3.45 + slipB);
@@ -290,10 +288,18 @@ function collectAlignedPoints(dataset: MarketDataset, pair: PairDefinition, endD
       priceB: b.adjClose,
       turnoverA: a.turnoverRub,
       turnoverB: b.turnoverRub,
-      keyRatePct: 0,
     });
   }
   return points;
+}
+
+/** Выполняет двухшаговый Engle–Granger test: log(A) ~ const + beta*log(B), затем residual ADF. */
+export function runEngleGrangerTest(logA: number[], logB: number[]) {
+  if (logA.length !== logB.length || logA.length < 40) return null;
+  const fit = fitLevelHedgeRatio(logA, logB);
+  if (!fit) return null;
+  const adf = engleGrangerAdf(fit.residuals);
+  return adf ? { beta: fit.beta, intercept: fit.intercept, ...adf } : null;
 }
 
 /** Рассчитывает независимую H7-валидацию для одной пары на заданную дату среза. */
