@@ -316,7 +316,7 @@ export function runPortfolioSimulation(
           commissionSellBps: sellBps,
           exchangeFeeBps: exchBps,
           futuresContractFeeRub,
-          slippageBpsPerSide: resolvePortfolioSlippageBps(dataset, sig.strategyCode, sig.secid, sig.pairSecid, today, req.slippageBps),
+          slippageBpsPerSide: resolvePortfolioSlippageBps(dataset, pos.strategyCode, pos.secid, pos.pairSecid, today, req.slippageBps),
         });
 
         const exitCommRub = pos.notionalRub * (exitCosts.exitAllCommissionBps / 10000);
@@ -521,7 +521,7 @@ export function runPortfolioSimulation(
         commissionSellBps: sellBps,
         exchangeFeeBps: exchBps,
         futuresContractFeeRub,
-        slippageBpsPerSide: resolvePortfolioSlippageBps(dataset, pos.strategyCode, pos.secid, pos.pairSecid, today, req.slippageBps),
+        slippageBpsPerSide: resolvePortfolioSlippageBps(dataset, sig.strategyCode, sig.secid, sig.pairSecid, today, req.slippageBps),
       });
 
       const entryCommRub = targetNotional * (entryCosts.entryAllCommissionBps / 10000);
