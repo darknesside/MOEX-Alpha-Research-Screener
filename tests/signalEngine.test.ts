@@ -416,6 +416,21 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     );
     assert.equal(h3.signals.some((signal) => signal.secid === 'LKOH'), false);
     assert.ok(h3.temporalGapFilteredCount > 0);
+
+    const fxDs = createTestMarketDataset({ sessionsCount: 60 });
+    const fxBars = fxDs.barsBySecid.get('USDRUB')!;
+    const removedFx = fxBars.splice(55, 1)[0];
+    fxDs.barBySecidDate.get('USDRUB')!.delete(removedFx.tradeDate);
+    const fxIndex = fxDs.barIdxMapBySecid.get('USDRUB')!;
+    fxIndex.clear();
+    fxBars.forEach((bar, index) => fxIndex.set(bar.tradeDate, index));
+    const staleFx = evaluateSignalsWithStats(
+      fxDs, 'H3',
+      { lookbackDays: 20, zScoreThreshold: 1.0, holdingDays: 5, minTurnoverRub: 300_000_000, factorCode: 'BRENT' },
+      fxDs.allDates[55]
+    );
+    assert.equal(staleFx.signals.some((signal) => signal.secid === 'LKOH'), false);
+    assert.ok(staleFx.staleFxObservationCount > 0);
   });
 
   it('применяет фильтры рыночного режима (RVI), дивидендной отсечки и макс. ATR%', () => {
