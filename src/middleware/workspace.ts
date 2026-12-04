@@ -23,7 +23,13 @@ function isSameOriginMutation(req: Request): boolean {
   if (!origin) return true;
 
   try {
-    return new URL(origin).host === req.get('host');
+    // A trusted reverse proxy can expose a public preview host while forwarding
+    // requests to Express with an internal Host header.
+    const forwardedHost = req.app.get('trust proxy')
+      ? req.get('x-forwarded-host')?.split(',')[0]?.trim()
+      : undefined;
+    const requestHost = forwardedHost || req.get('host');
+    return Boolean(requestHost) && new URL(origin).host === requestHost;
   } catch {
     return false;
   }
