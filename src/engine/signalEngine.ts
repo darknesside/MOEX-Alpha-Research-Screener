@@ -322,7 +322,7 @@ export function evaluateSignalsWithStats(
               const pb0 = pMap?.get(dPrev);
               if (pb1 && pb0 && pb0.adjClose > 0) {
                 const w =
-                  mode === 'turnover_weighted_basket' || mode === 'cap_weight_basket'
+                  mode === 'turnover_weighted_basket'
                     ? Math.max(1, pb0.turnoverRub)
                     : 1;
                 rSum += w * (pb1.adjClose / pb0.adjClose - 1);
