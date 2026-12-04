@@ -536,9 +536,7 @@ export function evaluateSignalsWithStats(
 
         // The newest published report is authoritative: do not fall back to stale positive
         // earnings if that report is loss-making or lacks required H4 metrics.
-        const latestPit = [...snapshots].sort((a, b) =>
-          a.effectiveTradeDate.localeCompare(b.effectiveTradeDate) || a.publicationDate.localeCompare(b.publicationDate)
-        )[snapshots.length - 1];
+        const latestPit = snapshots[snapshots.length - 1];
         if (
           !Number.isFinite(latestPit.pe) ||
           latestPit.pe <= 0 ||
@@ -945,7 +943,11 @@ export function evaluateSignalsWithStats(
 
       const logA = alignedA.map((price) => Math.log(price));
       const logB = alignedB.map((price) => Math.log(price));
-      const levelFit = fitLevelHedgeRatio(logA, logB);
+      // Fit and validate on prior closes only; today's close is evaluated out-of-sample
+      // against the frozen hedge ratio and spread distribution.
+      const trainLogA = logA.slice(0, -1);
+      const trainLogB = logB.slice(0, -1);
+      const levelFit = fitLevelHedgeRatio(trainLogA, trainLogB);
       if (!levelFit || !(levelFit.beta > 0)) { modelDataFilteredCount++; continue; }
       const hedgeBounds = pair.kind === 'ord_pref' ? [0.55, 1.65] : [0.4, 2.2];
       if (levelFit.beta < hedgeBounds[0] || levelFit.beta > hedgeBounds[1]) {
@@ -959,7 +961,7 @@ export function evaluateSignalsWithStats(
       }
       const hedgeRatio = levelFit.beta;
       const spreads = levelFit.residuals;
-      const latestSpread = spreads[spreads.length - 1];
+      const latestSpread = logA[logA.length - 1] - levelFit.intercept - hedgeRatio * logB[logB.length - 1];
       const sd = Math.max(0.002, stdDev(spreads));
       const zScore = (latestSpread - mean(spreads)) / sd;
 
