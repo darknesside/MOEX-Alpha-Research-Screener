@@ -1047,11 +1047,16 @@ async function startServer() {
   await runDatabaseMigrations();
 
   const port = Number(process.env.PORT ?? 3000);
+  // Hosted preview environments provide PORT and need access through their reverse proxy.
+  // Local runs without PORT remain loopback-only.
+  const host = process.env.HOST ?? (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      // Express owns the HTTP server. Disable the dev-only HMR websocket:
+      // hosted preview proxies do not reliably forward this separate socket.
+      server: { middlewareMode: true, hmr: false, watch: null },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1063,8 +1068,8 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '127.0.0.1', () => {
-    console.log(`MOEX-Alpha-Research server listening on port ${port}`);
+  app.listen(port, host, () => {
+    console.log(`MOEX-Alpha-Research server listening on ${host}:${port}`);
     startDailyScheduler();
     // Асинхронный прогрев in-memory кэша датасета после старта HTTP-сервера
     ensureMarketRepositorySeeded()
