@@ -73,6 +73,28 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.ok(typeof sberFutSig.paramsSnapshot.fairBasisPct === 'number');
   });
 
+  it('не подменяет отсутствующие секторные данные нулевой доходностью', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 60 });
+    for (const secid of [...ds.barBySecidDate.keys()]) {
+      if (secid.startsWith('MOEX') || secid === 'IMOEX') ds.barBySecidDate.delete(secid);
+    }
+    const result = evaluateSignalsWithStats(
+      ds,
+      'H2',
+      {
+        lookbackDays: 20,
+        zScoreThreshold: 1.5,
+        holdingDays: 5,
+        minTurnoverRub: 300_000_000,
+        benchmarkMode: 'sector_index',
+      },
+      ds.allDates[55]
+    );
+    assert.ok(result.modelDataFilteredCount > 0);
+    assert.equal(result.zScoreEvaluatedCount, 0);
+    assert.equal(result.signals.length, 0);
+  });
+
   it('генерирует сигнал H2 (Long и Short) и соблюдает флаг allowShort=false', () => {
     const ds = createTestMarketDataset({
       sessionsCount: 60,
