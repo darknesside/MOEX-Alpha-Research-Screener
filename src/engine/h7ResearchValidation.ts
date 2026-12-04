@@ -5,7 +5,7 @@
  *
  * Результаты не участвуют в генерации сигналов и не меняют торговые правила H7.
  */
-import type { MarketDataset, BarPoint } from './marketCache.ts';
+import type { MarketDataset } from './marketCache.ts';
 import { H7_PAIR_DEFINITIONS, type PairDefinition } from './signalEngine.ts';
 import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
 
@@ -134,11 +134,11 @@ function fitLevelHedgeRatio(logA: number[], logB: number[]) {
 }
 
 function estimateOuHalfLife(spread: number[]) {
-  if (spread.length < 20) return { lambda: null, halfLifeDays: null, status: 'insufficient_history' as const };
+  if (spread.length < 20) return { lambda: null, halfLifeSessions: null, status: 'insufficient_history' as const };
   const lagged = spread.slice(0, -1);
   const delta = spread.slice(1).map((value, i) => value - spread[i]);
   const regression = ols(delta, [Array(lagged.length).fill(1), lagged]);
-  if (!regression) return { lambda: null, halfLifeDays: null, status: 'singular' as const };
+  if (!regression) return { lambda: null, halfLifeSessions: null, status: 'singular' as const };
   const lambda = regression.coefficients[1];
   const arCoefficient = 1 + lambda;
   const halfLifeDays = lambda < 0 && arCoefficient > 0 && arCoefficient < 1
@@ -146,7 +146,7 @@ function estimateOuHalfLife(spread: number[]) {
     : null;
   return {
     lambda: Number(lambda.toFixed(6)),
-    halfLifeDays: halfLifeDays === null ? null : Number(halfLifeDays.toFixed(2)),
+    halfLifeSessions: halfLifeDays === null ? null : Number(halfLifeDays.toFixed(2)),
     status: halfLifeDays === null ? 'not_mean_reverting' as const : 'estimated' as const,
   };
 }
@@ -174,11 +174,6 @@ function addCalendarDays(date: string, days: number): string {
   return value.toISOString().slice(0, 10);
 }
 
-function avgTurnover(bars: BarPoint[], end: number, window = 20): number {
-  const slice = bars.slice(Math.max(0, end - window + 1), end + 1);
-  return slice.length ? mean(slice.map((bar) => bar.turnoverRub)) : 0;
-}
-
 interface AlignedPairPoint {
   date: string;
   priceA: number;
@@ -192,7 +187,7 @@ interface AlignedPairPoint {
 function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketDataset, options: {
   trainWindow: number; testWindow: number; entryZ: number; maxHoldingDays: number;
 }) {
-  const trades: Array<{ netReturnPct: number; grossReturnPct: number; costBps: number; holdingDays: number }> = [];
+  const trades: Array<{ netReturnPct: number; grossReturnPct: number; costBps: number; holdingSessions: number }> = [];
   const foldStats: Array<{ trainEndDate: string; testStartDate: string; testEndDate: string; trades: number; meanNetPct: number }> = [];
   let totalFolds = 0;
   let positiveFolds = 0;
@@ -230,9 +225,13 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       const grossPct = grossRatio * 100;
       const weightA = 1 / (1 + Math.abs(fit.beta));
       const weightB = Math.abs(fit.beta) / (1 + Math.abs(fit.beta));
-      const slipA = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverA);
-      const slipB = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverB);
-      const transactionCostBps = 2 * weightA * (3.45 + slipA) + 2 * weightB * (3.45 + slipB);
+      const entrySlipA = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverA);
+      const entrySlipB = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverB);
+      const exitSlipA = computeSlippageBpsPerSide('liquidity', 3, exit.turnoverA);
+      const exitSlipB = computeSlippageBpsPerSide('liquidity', 3, exit.turnoverB);
+      const transactionCostBps =
+        weightA * (3.45 + entrySlipA + 3.45 + exitSlipA) +
+        weightB * (3.45 + entrySlipB + 3.45 + exitSlipB);
       const shortWeight = active.direction === 1 ? weightB : weightA;
       let fundingBps = 0;
       for (let day = active.entryIdx; day <= i; day++) {
@@ -249,7 +248,7 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       }
       const costBps = transactionCostBps + fundingBps;
       const netPct = grossPct - costBps / 100;
-      trades.push({ grossReturnPct: grossPct, netReturnPct: netPct, costBps, holdingDays: active.days });
+      trades.push({ grossReturnPct: grossPct, netReturnPct: netPct, costBps, holdingSessions: active.days });
       active = null;
     }
 
@@ -272,7 +271,7 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
     meanNetReturnPct: trades.length ? Number(mean(trades.map((trade) => trade.netReturnPct)).toFixed(4)) : null,
     winRatePct: trades.length ? Number((trades.filter((trade) => trade.netReturnPct > 0).length / trades.length * 100).toFixed(1)) : null,
     totalCostBpsMean: trades.length ? Number(mean(trades.map((trade) => trade.costBps)).toFixed(2)) : null,
-    meanHoldingDays: trades.length ? Number(mean(trades.map((trade) => trade.holdingDays)).toFixed(2)) : null,
+    meanHoldingSessions: trades.length ? Number(mean(trades.map((trade) => trade.holdingSessions)).toFixed(2)) : null,
     folds: totalFolds,
     positiveFolds,
     foldStats,
