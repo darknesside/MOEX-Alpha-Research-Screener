@@ -1,0 +1,358 @@
+/**
+ * @file Независимая исследовательская диагностика H7:
+ * Engle–Granger/MacKinnon, устойчивость level-based hedge ratio,
+ * OU half-life и walk-forward P&L после издержек.
+ *
+ * Результаты не участвуют в генерации сигналов и не меняют торговые правила H7.
+ */
+import type { MarketDataset, BarPoint } from './marketCache.ts';
+import { H7_PAIR_DEFINITIONS, type PairDefinition } from './signalEngine.ts';
+import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
+
+type Regression = { coefficients: number[]; standardErrors: number[]; residuals: number[]; sse: number };
+
+function solveLinearSystem(matrix: number[][], vector: number[]): number[] | null {
+  const n = vector.length;
+  const a = matrix.map((row, i) => [...row, vector[i]]);
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < n; row++) {
+      if (Math.abs(a[row][col]) > Math.abs(a[pivot][col])) pivot = row;
+    }
+    if (Math.abs(a[pivot][col]) < 1e-12) return null;
+    [a[col], a[pivot]] = [a[pivot], a[col]];
+    const scale = a[col][col];
+    for (let j = col; j <= n; j++) a[col][j] /= scale;
+    for (let row = 0; row < n; row++) {
+      if (row === col) continue;
+      const factor = a[row][col];
+      for (let j = col; j <= n; j++) a[row][j] -= factor * a[col][j];
+    }
+  }
+  return a.map((row) => row[n]);
+}
+
+function invertMatrix(matrix: number[][]): number[][] | null {
+  const n = matrix.length;
+  const inverse: number[][] = [];
+  for (let col = 0; col < n; col++) {
+    const unit = Array.from({ length: n }, (_, i) => i === col ? 1 : 0);
+    const solved = solveLinearSystem(matrix, unit);
+    if (!solved) return null;
+    inverse.push(solved);
+  }
+  return Array.from({ length: n }, (_, row) => inverse.map((col) => col[row]));
+}
+
+function ols(y: number[], columns: number[][]): Regression | null {
+  const n = y.length;
+  const k = columns.length;
+  if (n <= k + 2 || columns.some((column) => column.length !== n)) return null;
+  const xtx = Array.from({ length: k }, (_, i) =>
+    Array.from({ length: k }, (_, j) => columns[i].reduce((sum, x, t) => sum + x * columns[j][t], 0))
+  );
+  const xty = columns.map((column) => column.reduce((sum, x, t) => sum + x * y[t], 0));
+  const coefficients = solveLinearSystem(xtx, xty);
+  const inv = invertMatrix(xtx);
+  if (!coefficients || !inv) return null;
+  const residuals = y.map((value, t) => value - columns.reduce((sum, column, j) => sum + column[t] * coefficients[j], 0));
+  const sse = residuals.reduce((sum, value) => sum + value * value, 0);
+  const variance = sse / (n - k);
+  const standardErrors = inv.map((row, i) => Math.sqrt(Math.max(0, row[i] * variance)));
+  return { coefficients, standardErrors, residuals, sse };
+}
+
+function mean(values: number[]): number {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+}
+
+function std(values: number[]): number {
+  if (values.length < 2) return 0;
+  const m = mean(values);
+  return Math.sqrt(values.reduce((sum, value) => sum + (value - m) ** 2, 0) / (values.length - 1));
+}
+
+function macKinnonEgCriticalValues(sampleSize: number): { onePct: number; fivePct: number; tenPct: number } {
+  // MacKinnon (2010), N=2 I(1) variables, first-stage regression with intercept/no trend.
+  // Response surface: c(infinity) + c1/T + c2/T^2 + c3/T^3.
+  const coefficients = [
+    [-3.89644, -10.9519, -33.527, 0],
+    [-3.33613, -6.1101, -6.823, 0],
+    [-3.04445, -4.2412, -2.720, 0],
+  ];
+  const invN = 1 / Math.max(1, sampleSize);
+  const values = coefficients.map(([c0, c1, c2, c3]) => c0 + c1 * invN + c2 * invN ** 2 + c3 * invN ** 3);
+  return { onePct: values[0], fivePct: values[1], tenPct: values[2] };
+}
+
+export function engleGrangerAdf(residuals: number[], maxLag = 5) {
+  const n = residuals.length;
+  const differences = residuals.slice(1).map((value, i) => value - residuals[i]);
+  const maxAllowedLag = Math.min(maxLag, Math.max(0, Math.floor((n - 12) / 5)));
+  let best: { lag: number; statistic: number; aic: number } | null = null;
+
+  for (let lag = 0; lag <= maxAllowedLag; lag++) {
+    const y: number[] = [];
+    const laggedLevel: number[] = [];
+    const laggedDiffs: number[][] = Array.from({ length: lag }, () => []);
+    for (let t = lag + 1; t < n; t++) {
+      y.push(differences[t - 1]);
+      laggedLevel.push(residuals[t - 1]);
+      for (let j = 1; j <= lag; j++) laggedDiffs[j - 1].push(differences[t - 1 - j]);
+    }
+    // Residual ADF regression has no intercept; the first-stage EG regression already had one.
+    const regression = ols(y, [laggedLevel, ...laggedDiffs]);
+    if (!regression || regression.sse <= 0) continue;
+    const se = regression.standardErrors[0];
+    if (!(se > 0)) continue;
+    const statistic = regression.coefficients[0] / se;
+    const aic = y.length * Math.log(regression.sse / y.length) + 2 * (lag + 1);
+    if (!best || aic < best.aic) best = { lag, statistic, aic };
+  }
+
+  if (!best) return null;
+  const criticalValues = macKinnonEgCriticalValues(n);
+  return {
+    statistic: Number(best.statistic.toFixed(4)),
+    selectedLag: best.lag,
+    sampleSize: n,
+    criticalValues,
+    rejectsNoCointegrationAt5Pct: best.statistic < criticalValues.fivePct,
+    rejectsNoCointegrationAt10Pct: best.statistic < criticalValues.tenPct,
+    criticalValueMethod: 'MacKinnon 2010 finite-sample response surface; EG N=2, first-stage c',
+  };
+}
+
+function fitLevelHedgeRatio(logA: number[], logB: number[]) {
+  const regression = ols(logA, [Array(logA.length).fill(1), logB]);
+  if (!regression) return null;
+  return {
+    intercept: regression.coefficients[0],
+    beta: regression.coefficients[1],
+    residuals: regression.residuals,
+  };
+}
+
+function estimateOuHalfLife(spread: number[]) {
+  if (spread.length < 20) return { lambda: null, halfLifeDays: null, status: 'insufficient_history' as const };
+  const lagged = spread.slice(0, -1);
+  const delta = spread.slice(1).map((value, i) => value - spread[i]);
+  const regression = ols(delta, [Array(lagged.length).fill(1), lagged]);
+  if (!regression) return { lambda: null, halfLifeDays: null, status: 'singular' as const };
+  const lambda = regression.coefficients[1];
+  const arCoefficient = 1 + lambda;
+  const halfLifeDays = lambda < 0 && arCoefficient > 0 && arCoefficient < 1
+    ? Math.log(0.5) / Math.log(arCoefficient)
+    : null;
+  return {
+    lambda: Number(lambda.toFixed(6)),
+    halfLifeDays: halfLifeDays === null ? null : Number(halfLifeDays.toFixed(2)),
+    status: halfLifeDays === null ? 'not_mean_reverting' as const : 'estimated' as const,
+  };
+}
+
+function rollingBetaStability(logA: number[], logB: number[], window = 60) {
+  const betas: number[] = [];
+  for (let end = window; end <= logA.length; end += Math.max(10, Math.floor(window / 4))) {
+    const fit = fitLevelHedgeRatio(logA.slice(end - window, end), logB.slice(end - window, end));
+    if (fit && Number.isFinite(fit.beta)) betas.push(fit.beta);
+  }
+  if (betas.length < 2) return { observations: betas.length, meanBeta: null, betaCvPct: null, minBeta: null, maxBeta: null };
+  const avg = mean(betas);
+  return {
+    observations: betas.length,
+    meanBeta: Number(avg.toFixed(4)),
+    betaCvPct: Number((Math.abs(avg) > 1e-9 ? std(betas) / Math.abs(avg) * 100 : Infinity).toFixed(2)),
+    minBeta: Number(Math.min(...betas).toFixed(4)),
+    maxBeta: Number(Math.max(...betas).toFixed(4)),
+  };
+}
+
+function avgTurnover(bars: BarPoint[], end: number, window = 20): number {
+  const slice = bars.slice(Math.max(0, end - window + 1), end + 1);
+  return slice.length ? mean(slice.map((bar) => bar.turnoverRub)) : 0;
+}
+
+interface AlignedPairPoint {
+  date: string;
+  priceA: number;
+  priceB: number;
+  turnoverA: number;
+  turnoverB: number;
+}
+
+function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketDataset, options: {
+  trainWindow: number; testWindow: number; entryZ: number; maxHoldingDays: number;
+}) {
+  const trades: Array<{ netReturnPct: number; grossReturnPct: number; costBps: number; holdingDays: number }> = [];
+  const foldStats: Array<{ trainEndDate: string; testStartDate: string; testEndDate: string; trades: number; meanNetPct: number }> = [];
+  let totalFolds = 0;
+  let positiveFolds = 0;
+
+  for (let testStart = options.trainWindow; testStart < points.length - 1; testStart += options.testWindow) {
+    const train = points.slice(testStart - options.trainWindow, testStart);
+    const fit = fitLevelHedgeRatio(train.map((p) => Math.log(p.priceA)), train.map((p) => Math.log(p.priceB)));
+    if (!fit || !Number.isFinite(fit.beta) || fit.beta <= 0) continue;
+    const trainSpread = fit.residuals;
+    const spreadMean = mean(trainSpread);
+    const spreadSd = std(trainSpread);
+    if (!(spreadSd > 1e-8)) continue;
+    const testEnd = Math.min(points.length - 1, testStart + options.testWindow - 1);
+    const foldTradesStart = trades.length;
+    let active: { entryIdx: number; direction: 1 | -1; days: number } | null = null;
+
+    for (let i = testStart; i <= testEnd; i++) {
+      const point = points[i];
+      const spread = Math.log(point.priceA) - fit.intercept - fit.beta * Math.log(point.priceB);
+      const z = (spread - spreadMean) / spreadSd;
+      if (!active && Math.abs(z) >= options.entryZ && i < testEnd) {
+        active = { entryIdx: i, direction: z < 0 ? 1 : -1, days: 0 };
+        continue;
+      }
+      if (!active) continue;
+      active.days++;
+      const shouldExit = Math.abs(z) <= 0.25 || active.days >= options.maxHoldingDays || i === testEnd;
+      if (!shouldExit) continue;
+
+      const entry = points[active.entryIdx];
+      const exit = point;
+      const returnA = exit.priceA / entry.priceA - 1;
+      const returnB = exit.priceB / entry.priceB - 1;
+      const grossRatio = active.direction * (returnA - fit.beta * returnB) / (1 + Math.abs(fit.beta));
+      const grossPct = grossRatio * 100;
+      const weightA = 1 / (1 + Math.abs(fit.beta));
+      const weightB = Math.abs(fit.beta) / (1 + Math.abs(fit.beta));
+      const slipA = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverA);
+      const slipB = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverB);
+      const transactionCostBps = 2 * weightA * (3.45 + slipA) + 2 * weightB * (3.45 + slipB);
+      const shortWeight = active.direction === 1 ? weightB : weightA;
+      let fundingBps = 0;
+      for (let day = active.entryIdx + 1; day <= i; day++) {
+        const dailyRate = resolveEffectiveFundingRatePct(dataset, points[day].date, 'cbr_dynamic', 18, 2.5);
+        fundingBps += dailyRate / 365 * 100 * shortWeight;
+      }
+      const costBps = transactionCostBps + fundingBps;
+      const netPct = grossPct - costBps / 100;
+      trades.push({ grossReturnPct: grossPct, netReturnPct: netPct, costBps, holdingDays: active.days });
+      active = null;
+    }
+
+    const foldTrades = trades.slice(foldTradesStart);
+    const foldMean = foldTrades.length ? mean(foldTrades.map((trade) => trade.netReturnPct)) : 0;
+    totalFolds++;
+    if (foldTrades.length && foldMean > 0) positiveFolds++;
+    foldStats.push({
+      trainEndDate: train[train.length - 1].date,
+      testStartDate: points[testStart].date,
+      testEndDate: points[testEnd].date,
+      trades: foldTrades.length,
+      meanNetPct: Number(foldMean.toFixed(4)),
+    });
+  }
+
+  return {
+    tradesCount: trades.length,
+    meanGrossReturnPct: trades.length ? Number(mean(trades.map((trade) => trade.grossReturnPct)).toFixed(4)) : null,
+    meanNetReturnPct: trades.length ? Number(mean(trades.map((trade) => trade.netReturnPct)).toFixed(4)) : null,
+    winRatePct: trades.length ? Number((trades.filter((trade) => trade.netReturnPct > 0).length / trades.length * 100).toFixed(1)) : null,
+    totalCostBpsMean: trades.length ? Number(mean(trades.map((trade) => trade.costBps)).toFixed(2)) : null,
+    meanHoldingDays: trades.length ? Number(mean(trades.map((trade) => trade.holdingDays)).toFixed(2)) : null,
+    folds: totalFolds,
+    positiveFolds,
+    foldStats,
+    assumptions: {
+      trainWindowSessions: options.trainWindow,
+      testWindowSessions: options.testWindow,
+      entryZ: options.entryZ,
+      exitAbsZ: 0.25,
+      maxHoldingDays: options.maxHoldingDays,
+      commissionBpsPerSidePerLeg: 3.45,
+      slippageModel: 'liquidity',
+      slippageBaseBpsPerSidePerLeg: 3,
+      funding: 'historical CBR key rate + 2.5% broker spread on short leg',
+      execution: 'close-to-close proxy; equal gross capital split by hedge weights',
+    },
+  };
+}
+
+function collectAlignedPoints(dataset: MarketDataset, pair: PairDefinition, endDate: string): AlignedPairPoint[] {
+  const barsA = dataset.barsBySecid.get(pair.legA) ?? [];
+  const barsB = dataset.barBySecidDate.get(pair.legB);
+  if (!barsB) return [];
+  const points: AlignedPairPoint[] = [];
+  for (const a of barsA) {
+    if (a.tradeDate > endDate || !a.isValid || a.adjClose <= 0) continue;
+    const b = barsB.get(a.tradeDate);
+    if (!b?.isValid || b.adjClose <= 0) continue;
+    points.push({
+      date: a.tradeDate,
+      priceA: a.adjClose,
+      priceB: b.adjClose,
+      turnoverA: a.turnoverRub,
+      turnoverB: b.turnoverRub,
+    });
+  }
+  return points;
+}
+
+/** Выполняет двухшаговый Engle–Granger test: log(A) ~ const + beta*log(B), затем residual ADF. */
+export function runEngleGrangerTest(logA: number[], logB: number[]) {
+  if (logA.length !== logB.length || logA.length < 40) return null;
+  const fit = fitLevelHedgeRatio(logA, logB);
+  if (!fit) return null;
+  const adf = engleGrangerAdf(fit.residuals);
+  return adf ? { beta: fit.beta, intercept: fit.intercept, ...adf } : null;
+}
+
+/** Рассчитывает независимую H7-валидацию для одной пары на заданную дату среза. */
+export function validateH7PairResearch(dataset: MarketDataset, pair: PairDefinition, endDate: string) {
+  const points = collectAlignedPoints(dataset, pair, endDate);
+  const sample = points.slice(-120);
+  const logA = sample.map((point) => Math.log(point.priceA));
+  const logB = sample.map((point) => Math.log(point.priceB));
+  const fit = fitLevelHedgeRatio(logA, logB);
+  if (!fit || sample.length < 40) {
+    return {
+      pair: pair.label, legA: pair.legA, legB: pair.legB, sampleSize: sample.length,
+      status: 'insufficient_history', cointegration: null, halfLife: null, hedgeStability: null, walkForward: null,
+    };
+  }
+  const cointegration = engleGrangerAdf(fit.residuals);
+  const halfLife = estimateOuHalfLife(fit.residuals);
+  const hedgeStability = rollingBetaStability(
+    points.slice(-240).map((point) => Math.log(point.priceA)),
+    points.slice(-240).map((point) => Math.log(point.priceB)),
+    60
+  );
+  const walkForward = walkForwardPairBacktest(points, dataset, {
+    trainWindow: 120, testWindow: 20, entryZ: 1.9, maxHoldingDays: 7,
+  });
+  const stable = hedgeStability.betaCvPct !== null && hedgeStability.betaCvPct <= 25;
+  const cointegrated = cointegration?.rejectsNoCointegrationAt5Pct === true;
+  const meanReverting = halfLife.status === 'estimated' && halfLife.halfLifeDays !== null && halfLife.halfLifeDays <= 20;
+  const positiveNet = walkForward.tradesCount >= 20 && (walkForward.meanNetReturnPct ?? -Infinity) > 0;
+  return {
+    pair: pair.label,
+    legA: pair.legA,
+    legB: pair.legB,
+    sampleSize: sample.length,
+    levelHedgeRatio: Number(fit.beta.toFixed(4)),
+    levelRegressionIntercept: Number(fit.intercept.toFixed(5)),
+    cointegration,
+    halfLife,
+    hedgeStability,
+    walkForward,
+    researchFlags: { cointegratedAt5Pct: cointegrated, betaCvAtMost25Pct: stable, halfLifeAtMost20Sessions: meanReverting, positiveNetWithAtLeast20Trades: positiveNet },
+    status: cointegrated && stable && meanReverting && positiveNet ? 'research_candidate' : 'not_validated',
+  };
+}
+
+/** Валидирует все заданные H7-пары; результат только для исследовательской диагностики. */
+export function validateH7ResearchUniverse(dataset: MarketDataset, endDate: string) {
+  return {
+    methodology: 'level_OLS_Engle_Granger_MacKinnon_2010_OU_walk_forward',
+    asOfDate: endDate,
+    signalRulesChanged: false,
+    pairs: H7_PAIR_DEFINITIONS.map((pair) => validateH7PairResearch(dataset, pair, endDate)),
+  };
+}
