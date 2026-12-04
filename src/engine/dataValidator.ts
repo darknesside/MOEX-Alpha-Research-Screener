@@ -51,7 +51,7 @@ export function validateMarketBar(
   const warnings: string[] = [];
   const errors: string[] = [];
 
-  if (!DATE_REGEX.test(bar.tradeDate) || !isTradingWeekday(bar.tradeDate)) {
+  if (!DATE_REGEX.test(bar.tradeDate) || !isMoexTradingDay(bar.tradeDate)) {
     errors.push(`Некорректная дата торгов: ${bar.tradeDate}`);
   }
 
