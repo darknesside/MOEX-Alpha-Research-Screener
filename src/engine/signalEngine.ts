@@ -308,6 +308,7 @@ export function evaluateSignalsWithStats(
           const stockNow = stockBars[k];
           const stockPrev = stockBars[k - 1];
           if (!stockNow?.isValid || !stockPrev?.isValid || stockPrev.adjClose <= 0) {
+            if (stockRets.length > 0) temporalGapFilteredCount++;
             stockRets = [];
             benchRets = [];
             continue;
@@ -350,6 +351,7 @@ export function evaluateSignalsWithStats(
           }
           // Missing benchmark observations are not zero returns: exclude the date.
           if (rBench === null || !Number.isFinite(rBench)) {
+            if (stockRets.length > 0) temporalGapFilteredCount++;
             stockRets = [];
             benchRets = [];
             continue;
@@ -472,7 +474,7 @@ export function evaluateSignalsWithStats(
           factorRubRets.push((cur.factorClose * cur.fxClose) / (prev.factorClose * prev.fxClose) - 1);
         }
 
-        if (stockRets.length < 20) { modelDataFilteredCount++; continue; }
+        if (stockRets.length < Math.max(20, Math.ceil(lookback * 0.8))) { modelDataFilteredCount++; continue; }
         const { beta, corr } = computeBetaAndCorr(factorRubRets, stockRets);
         const residuals = stockRets.map((r, i) => r - beta * factorRubRets[i]);
         const cumRes3d: number[] = [];
@@ -909,6 +911,7 @@ export function evaluateSignalsWithStats(
         const ptA = barsA[k];
         const ptB = mapB.get(ptA.tradeDate);
         if (!ptA?.isValid || !ptB?.isValid || ptA.adjClose <= 0 || ptB.adjClose <= 0) {
+          if (alignedA.length > 0) temporalGapFilteredCount++;
           alignedA.length = 0;
           alignedB.length = 0;
           alignedDates.length = 0;
