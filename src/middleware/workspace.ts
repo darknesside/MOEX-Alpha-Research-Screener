@@ -16,7 +16,7 @@ export interface WorkspaceRequest extends Request {
  * This is intentionally not authentication: deploy behind a private network,
  * VPN, or reverse-proxy access control if the service must not be public.
  */
-export function requireWorkspace(
+export function attachWorkspace(
   req: WorkspaceRequest,
   _res: Response,
   next: NextFunction
