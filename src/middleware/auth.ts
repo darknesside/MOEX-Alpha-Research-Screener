@@ -39,8 +39,8 @@ export async function requireAuth(
       .split(',')
       .map((value) => value.trim().toLowerCase())
       .filter(Boolean);
-    if (process.env.NODE_ENV === 'production' && allowedEmails.length === 0) {
-      res.status(503).json({ error: 'Сервер не настроен: задайте FIREBASE_ALLOWED_EMAILS.' });
+    if (process.env.NODE_ENV === 'production' && allowedEmails.length !== 1) {
+      res.status(503).json({ error: 'Сервер не настроен: укажите ровно один адрес в FIREBASE_ALLOWED_EMAILS.' });
       return;
     }
     if (allowedEmails.length > 0 && (!decoded.email || !allowedEmails.includes(decoded.email.toLowerCase()))) {
