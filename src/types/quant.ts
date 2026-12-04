@@ -195,6 +195,8 @@ export interface BacktestOutput {
   testMetrics: BacktestMetrics;
   yearlyBreakdown: YearlyStat[];
   tickerBreakdown: TickerStat[];
+  /** Per-instrument / per-pair statistics calculated strictly from TEST trades. */
+  testTickerBreakdown?: TickerStat[];
   directionBreakdown: Array<{
     direction: string;
     tradesCount: number;
