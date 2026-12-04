@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { X, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
-import { useAuth } from '../context/AuthContext.tsx';
+import { useApi } from '../context/ApiContext.tsx';
 import { PriceSignalChart } from './Charts.tsx';
 import {
   calcBrokerRoundTripCommissionBps,
@@ -144,7 +144,7 @@ export function SignalCardModal({
   onClose: () => void;
   onPaperTradeCreated?: () => void;
 }) {
-  const { apiFetch } = useAuth();
+  const { apiFetch } = useApi();
   const [data, setData] = useState<SignalDetailData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
