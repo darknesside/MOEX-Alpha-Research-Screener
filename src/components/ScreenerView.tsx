@@ -282,7 +282,7 @@ export function ScreenerView({
           {diagnostics ? (
             <>
               <div className="text-xs text-slate-500">
-                Издержки эталонного теста: комиссия {diagnostics.costAssumptions.commissionBuyBps.toFixed(2)} б.п. на вход и {diagnostics.costAssumptions.commissionSellBps.toFixed(2)} б.п. на выход · проскальзывание {diagnostics.slippageBps.toFixed(1)} б.п. на сторону ({diagnostics.costAssumptions.slippageModel}) · спред фондирования {diagnostics.costAssumptions.brokerBorrowSpreadPct.toFixed(1)}% годовых.
+                Издержки эталонного теста: комиссия {diagnostics.costAssumptions.commissionBuyBps.toFixed(2)} б.п. на вход и {diagnostics.costAssumptions.commissionSellBps.toFixed(2)} б.п. на выход · проскальзывание {diagnostics.costAssumptions.slippageBps.toFixed(1)} б.п. на сторону ({diagnostics.costAssumptions.slippageModel}) · спред фондирования {diagnostics.costAssumptions.brokerBorrowSpreadPct.toFixed(1)}% годовых.
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[1050px] text-xs text-left">
