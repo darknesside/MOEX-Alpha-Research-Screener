@@ -249,7 +249,7 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
       .from(researchExperiments)
       .where(and(
         eq(researchExperiments.paramsHash, paramsHash),
-        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed'))
+        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
       ))
       .orderBy(desc(researchExperiments.createdAt))
       .limit(1);
@@ -478,7 +478,7 @@ app.get('/api/portfolio/simulations', requireAuth, async (req: AuthRequest, res)
     const rows = await db
       .select()
       .from(portfolioSimulations)
-      .where(eq(portfolioSimulations.userUid, req.user!.uid))
+      .where(or(eq(portfolioSimulations.userUid, req.user!.uid), eq(portfolioSimulations.userUid, 'default-workspace')))
       .orderBy(desc(portfolioSimulations.createdAt))
       .limit(15);
     res.json(rows);
@@ -496,7 +496,7 @@ app.delete('/api/portfolio/simulations/:id', requireAuth, async (req: AuthReques
     }
     const deleted = await db
       .delete(portfolioSimulations)
-      .where(and(eq(portfolioSimulations.id, simId), eq(portfolioSimulations.userUid, req.user!.uid)))
+      .where(and(eq(portfolioSimulations.id, simId), or(eq(portfolioSimulations.userUid, req.user!.uid), eq(portfolioSimulations.userUid, 'default-workspace'))))
       .returning();
     if (!deleted.length) {
       return res.status(404).json({ error: 'Симуляция портфеля не найдена.' });
@@ -652,7 +652,7 @@ app.get('/api/paper-trades', requireAuth, async (req: AuthRequest, res) => {
     const rows = await db
       .select()
       .from(paperTrades)
-      .where(eq(paperTrades.userUid, req.user!.uid))
+      .where(or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))
       .orderBy(desc(paperTrades.createdAt))
       .limit(200);
     res.json(rows);
@@ -752,7 +752,7 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
       return res.status(400).json({ error: 'Некорректный идентификатор сделки.' });
     }
 
-    const [existing] = await db.select().from(paperTrades).where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid))).limit(1);
+    const [existing] = await db.select().from(paperTrades).where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))).limit(1);
     if (!existing) {
       return res.status(404).json({ error: 'Сделка не найдена.' });
     }
