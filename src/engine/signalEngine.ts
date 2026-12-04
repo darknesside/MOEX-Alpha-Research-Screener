@@ -321,16 +321,21 @@ export function evaluateSignalsWithStats(
         const benchRets: number[] = [];
 
         for (let k = barIdx - lookback + 1; k <= barIdx; k++) {
-          const dCur = stockBars[k].tradeDate;
-          const dPrev = stockBars[k - 1].tradeDate;
-          const rStock = stockBars[k].adjClose / stockBars[k - 1].adjClose - 1;
-          let rBench = 0;
+          const stockNow = stockBars[k];
+          const stockPrev = stockBars[k - 1];
+          if (!stockNow?.isValid || !stockPrev?.isValid || stockPrev.adjClose <= 0) continue;
+          const dCur = stockNow.tradeDate;
+          const dPrev = stockPrev.tradeDate;
+          const rStock = stockNow.adjClose / stockPrev.adjClose - 1;
+          let rBench: number | null = null;
 
           if (mode === 'sector_index' || peerMetas.length === 0) {
             const idxMap = dataset.barBySecidDate.get(sectorIdxSecid);
             const b1 = idxMap?.get(dCur);
             const b0 = idxMap?.get(dPrev);
-            if (b1 && b0 && b0.adjClose > 0) rBench = b1.adjClose / b0.adjClose - 1;
+            if (b1?.isValid && b0?.isValid && b0.adjClose > 0) {
+              rBench = b1.adjClose / b0.adjClose - 1;
+            }
           } else {
             let wSum = 0;
             let rSum = 0;
@@ -338,7 +343,7 @@ export function evaluateSignalsWithStats(
               const pMap = dataset.barBySecidDate.get(peer.secid);
               const pb1 = pMap?.get(dCur);
               const pb0 = pMap?.get(dPrev);
-              if (pb1 && pb0 && pb0.adjClose > 0) {
+              if (pb1?.isValid && pb0?.isValid && pb0.adjClose > 0) {
                 const w =
                   mode === 'turnover_weighted_basket'
                     ? Math.max(1, pb0.turnoverRub)
@@ -349,8 +354,16 @@ export function evaluateSignalsWithStats(
             }
             if (wSum > 0) rBench = rSum / wSum;
           }
+          // Missing benchmark observations are not zero returns: exclude the date.
+          if (rBench === null || !Number.isFinite(rBench)) continue;
           stockRets.push(rStock);
           benchRets.push(rBench);
+        }
+
+        const minBenchmarkObs = Math.max(15, Math.ceil(lookback * 0.8));
+        if (benchRets.length < minBenchmarkObs) {
+          modelDataFilteredCount++;
+          continue;
         }
 
         const { beta, corr } = computeBetaAndCorr(benchRets, stockRets);
