@@ -168,6 +168,12 @@ function rollingBetaStability(logA: number[], logB: number[], window = 60) {
   };
 }
 
+function addCalendarDays(date: string, days: number): string {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
 function avgTurnover(bars: BarPoint[], end: number, window = 20): number {
   const slice = bars.slice(Math.max(0, end - window + 1), end + 1);
   return slice.length ? mean(slice.map((bar) => bar.turnoverRub)) : 0;
@@ -230,8 +236,16 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       const shortWeight = active.direction === 1 ? weightB : weightA;
       let fundingBps = 0;
       for (let day = active.entryIdx; day <= i; day++) {
-        const dailyRate = resolveEffectiveFundingRatePct(dataset, points[day].date, 'cbr_dynamic', 18, 2.5);
-        fundingBps += dailyRate / 365 * 100 * shortWeight;
+        const firstCalendarDate = day === active.entryIdx
+          ? points[day].date
+          : addCalendarDays(points[day - 1].date, 1);
+        const lastCalendarDate = points[day].date;
+        let calendarDate = firstCalendarDate;
+        while (calendarDate <= lastCalendarDate) {
+          const dailyRate = resolveEffectiveFundingRatePct(dataset, calendarDate, 'cbr_dynamic', 18, 2.5);
+          fundingBps += dailyRate / 365 * 100 * shortWeight;
+          calendarDate = addCalendarDays(calendarDate, 1);
+        }
       }
       const costBps = transactionCostBps + fundingBps;
       const netPct = grossPct - costBps / 100;
@@ -271,7 +285,7 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       commissionBpsPerSidePerLeg: 3.45,
       slippageModel: 'liquidity',
       slippageBaseBpsPerSidePerLeg: 3,
-      funding: 'historical CBR key rate + 2.5% broker spread on short leg',
+      funding: 'calendar-day accrual using historical CBR key rate + 2.5% broker spread on short leg',
       execution: 'signal at close; enter next-session adjusted open; exit at adjusted close; equal gross capital split by hedge weights',
     },
   };
