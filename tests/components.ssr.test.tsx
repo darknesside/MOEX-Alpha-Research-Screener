@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AuthProvider } from '../src/context/AuthContext.tsx';
+import { ApiProvider } from '../src/context/ApiContext.tsx';
 import { DualEquityChart, PortfolioEquityChart, PriceSignalChart } from '../src/components/Charts.tsx';
 import { ScreenerView } from '../src/components/ScreenerView.tsx';
 import { RegistryView } from '../src/components/RegistryView.tsx';
@@ -177,9 +177,9 @@ describe('SSR-рендеринг UI-компонентов на русском �
     assert.ok(registryHtml.includes('Реестр исследований'));
   });
 
-  it('рендерит клиентские вьюхи BacktestLabView, PortfolioView, PaperTradingView, DataQualityView и SignalCardModal внутри AuthProvider', () => {
+  it('рендерит клиентские вьюхи BacktestLabView, PortfolioView, PaperTradingView, DataQualityView и SignalCardModal внутри ApiProvider', () => {
     const html = renderToStaticMarkup(
-      <AuthProvider>
+      <ApiProvider>
         <BacktestLabView
           strategies={[
             {
@@ -203,7 +203,7 @@ describe('SSR-рендеринг UI-компонентов на русском �
         <DataQualityView onDataSynced={() => {}} />
         <SignalCardModal signalId={null} onClose={() => {}} />
         <HelpGuideView onNavigateTab={() => {}} />
-      </AuthProvider>
+      </ApiProvider>
     );
 
     assert.ok(html.includes('Секторная реверсия'));
