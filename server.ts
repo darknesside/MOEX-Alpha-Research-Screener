@@ -1063,7 +1063,7 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  app.listen(port, '127.0.0.1', () => {
     console.log(`MOEX-Alpha-Research server listening on port ${port}`);
     startDailyScheduler();
     // Асинхронный прогрев in-memory кэша датасета после старта HTTP-сервера
