@@ -145,6 +145,9 @@ export function ScreenerView({
     };
 
     return list.sort((a, b) => {
+      const aHasTickerEvidence = a.verificationStatus !== 'Insufficient ticker sample';
+      const bHasTickerEvidence = b.verificationStatus !== 'Insufficient ticker sample';
+      if (aHasTickerEvidence !== bHasTickerEvidence) return aHasTickerEvidence ? -1 : 1;
       if (sortBy === 'netReturn') return b.displayNetReturnPct - a.displayNetReturnPct;
       if (sortBy === 'sampleSize') return b.sampleSize - a.sampleSize;
       const diffStrength = b.signalStrength - a.signalStrength;
@@ -165,10 +168,14 @@ export function ScreenerView({
   ]);
 
   const oosCount = adjustedSignals.filter((s) => s.verificationStatus === 'OOS Confirmed').length;
+  const tickerValidatedSignals = adjustedSignals.filter(
+    (s) => s.verificationStatus !== 'Insufficient ticker sample'
+  );
   const avgNet =
-    adjustedSignals.length > 0
-      ? adjustedSignals.reduce((acc, s) => acc + s.displayNetReturnPct, 0) / adjustedSignals.length
-      : 0;
+    tickerValidatedSignals.length > 0
+      ? tickerValidatedSignals.reduce((acc, s) => acc + s.displayNetReturnPct, 0) /
+        tickerValidatedSignals.length
+      : null;
 
   const handleExportCsv = () => {
     const headers = [
@@ -258,11 +265,10 @@ export function ScreenerView({
               avgNet >= 0 ? 'text-slate-900' : 'text-rose-700'
             }`}
           >
-            {avgNet >= 0 ? '+' : ''}
-            {avgNet.toFixed(2)}%
+            {avgNet === null ? '—' : `${avgNet >= 0 ? '+' : ''}${avgNet.toFixed(2)}%`}
           </div>
           <div className="text-xs text-slate-500 mt-1">
-            Тариф: {selectedTariff.broker} «{selectedTariff.tariffName}» + проскальзывание
+            Только сигналы с тикерной выборкой ≥ 5 сделок
           </div>
         </div>
 
