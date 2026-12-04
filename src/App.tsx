@@ -1,6 +1,6 @@
 /**
  * @file Корневой компонент пользовательского интерфейса MOEX-Alpha-Research.
- * Реализует боковую навигацию (6 модулей), синхронизацию с MOEX ISS,
+ * Реализует боковую навигацию (7 модулей), синхронизацию с MOEX ISS,
  * глобальное состояние активных сигналов, гипотез и выбранного брокерского тарифа.
  */
 import React, { useCallback, useEffect, useState } from 'react';
@@ -16,7 +16,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { AuthProvider, useAuth } from './context/AuthContext.tsx';
+import { ApiProvider, useApi } from './context/ApiContext.tsx';
 import { ScreenerSignalRow, ScreenerView } from './components/ScreenerView.tsx';
 import { SignalCardModal } from './components/SignalCardModal.tsx';
 import { BacktestLabView, StrategyMeta } from './components/BacktestLabView.tsx';
@@ -40,7 +40,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
 
 /** Основная рабочая оболочка с навигацией по разделам и загрузкой данных скринера. */
 function WorkspaceShell() {
-  const { apiFetch } = useAuth();
+  const { apiFetch } = useApi();
   const [activeTab, setActiveTab] = useState<NavTab>('screener');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -219,7 +219,7 @@ function WorkspaceShell() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab('help')}
@@ -301,11 +301,11 @@ function WorkspaceShell() {
   );
 }
 
-/** Корневой компонент приложения, оборачивающий интерфейс в провайдер API-контекста. */
+/** Корневой компонент приложения с общим API-клиентом без экрана входа. */
 export default function App() {
   return (
-    <AuthProvider>
+    <ApiProvider>
       <WorkspaceShell />
-    </AuthProvider>
+    </ApiProvider>
   );
 }

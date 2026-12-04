@@ -1,5 +1,5 @@
 /**
- * @file React-контекст единой обёртки HTTP-запросов (`apiFetch`) к серверному API.
+ * @file Общий клиент REST API приложения без пользовательской авторизации.
  */
 import React, { createContext, useCallback, useContext } from 'react';
 
@@ -7,10 +7,9 @@ interface ApiContextValue {
   apiFetch: <T>(url: string, options?: RequestInit) => Promise<T>;
 }
 
-const AuthContext = createContext<ApiContextValue | null>(null);
+const ApiContext = createContext<ApiContextValue | null>(null);
 
-/** Провайдер контекста API-запросов с автоматической установкой Content-Type и обработкой HTTP-ошибок. */
-export function AuthProvider({ children }: { children: React.ReactNode }) {
+export function ApiProvider({ children }: { children: React.ReactNode }) {
   const apiFetch = useCallback(async <T,>(url: string, options: RequestInit = {}): Promise<T> => {
     const headers = new Headers(options.headers);
     if (options.body && !headers.has('Content-Type')) {
@@ -31,15 +30,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return data as T;
   }, []);
 
-  return (
-    <AuthContext.Provider value={{ apiFetch }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <ApiContext.Provider value={{ apiFetch }}>{children}</ApiContext.Provider>;
 }
 
-export function useAuth(): ApiContextValue {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+export function useApi(): ApiContextValue {
+  const ctx = useContext(ApiContext);
+  if (!ctx) throw new Error('useApi must be used inside ApiProvider');
   return ctx;
 }

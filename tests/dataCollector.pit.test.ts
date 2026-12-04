@@ -133,6 +133,6 @@ describe('Парсер Point-in-Time МСФО Smart-Lab (dataCollector)', () => 
     assert.equal(rows[0].pe, 1.01);
     assert.equal(rows[1].pe, -0.38);
     assert.equal(rows[2].pe, -0.25);
-    assert.equal(rows[2].evEbitda, 0);
+    assert.equal(rows[2].evEbitda, null);
   });
 });

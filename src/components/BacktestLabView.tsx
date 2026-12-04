@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { Play, AlertTriangle, CheckCircle2, XCircle, Lock, Grid3X3 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext.tsx';
+import { useApi } from '../context/ApiContext.tsx';
 import {
   BacktestOutput,
   BacktestRequest,
@@ -43,7 +43,7 @@ export function BacktestLabView({
   strategies: StrategyMeta[];
   onExperimentSaved: () => void;
 }) {
-  const { apiFetch } = useAuth();
+  const { apiFetch } = useApi();
   const [selectedCode, setSelectedCode] = useState<string>('H2');
   const currentStrat = strategies.find((s) => s.code === selectedCode) ?? strategies[0];
 
@@ -418,7 +418,7 @@ export function BacktestLabView({
               <select
                 value={
                   params.benchmarkMode === 'cap_weight_basket'
-                    ? 'turnover_weighted_basket'
+                    ? 'equal_weight_basket'
                     : (params.benchmarkMode ?? 'equal_weight_basket')
                 }
                 onChange={(e) =>
@@ -1115,7 +1115,7 @@ export function BacktestLabView({
                     ['Mean Trade Return', `${result.trainMetrics.meanTradeReturnPct.toFixed(3)}%`, `${result.testMetrics.meanTradeReturnPct.toFixed(3)}%`],
                     ['Median Trade Return', `${result.trainMetrics.medianTradeReturnPct.toFixed(3)}%`, `${result.testMetrics.medianTradeReturnPct.toFixed(3)}%`],
                     ['Win Rate', `${result.trainMetrics.winRatePct.toFixed(1)}%`, `${result.testMetrics.winRatePct.toFixed(1)}%`],
-                    ['Profit Factor', result.trainMetrics.profitFactor.toFixed(2), result.testMetrics.profitFactor.toFixed(2)],
+                    ['Profit Factor', result.trainMetrics.profitFactor === null ? '∞ (без убытков)' : result.trainMetrics.profitFactor.toFixed(2), result.testMetrics.profitFactor === null ? '∞ (без убытков)' : result.testMetrics.profitFactor.toFixed(2)],
                     ['Sharpe Ratio', result.trainMetrics.sharpeRatio.toFixed(2), result.testMetrics.sharpeRatio.toFixed(2)],
                     ['Sortino Ratio', result.trainMetrics.sortinoRatio.toFixed(2), result.testMetrics.sortinoRatio.toFixed(2)],
                     ['Max Drawdown', `${result.trainMetrics.maxDrawdownPct.toFixed(2)}%`, `${result.testMetrics.maxDrawdownPct.toFixed(2)}%`],

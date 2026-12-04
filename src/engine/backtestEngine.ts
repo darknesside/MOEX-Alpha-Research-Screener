@@ -406,12 +406,10 @@ function calcMetrics(
   let netEq = 1.0;
   let peak = 1.0;
   let maxDd = 0;
-  let activeDaysCount = 0;
 
   for (let d = 0; d < dailyNet.length; d++) {
     const dg = dailyGross[d];
     const dn = dailyNet[d];
-    if (Math.abs(dn) > 1e-12 || Math.abs(dg) > 1e-12) activeDaysCount++;
     grossEq *= Math.max(0.01, 1 + dg);
     netEq *= Math.max(0.01, 1 + dn);
     if (netEq > peak) peak = netEq;
@@ -440,12 +438,8 @@ function calcMetrics(
   const grossTotal = (grossEq - 1) * 100;
   const netTotal = (netEq - 1) * 100;
   const turnoverPct = sumWeights * 2 * 100;
-  const exposurePct = Math.min(
-    100,
-    activeDaysCount > 0 && dailyNet.length > 0
-      ? (activeDaysCount / dailyNet.length) * 100
-      : (weightedHold / totalSessions) * 100
-  );
+  // Time-weighted average capital allocation; non-zero P&L days are not a proxy for exposure.
+  const exposurePct = Math.min(100, (weightedHold / totalSessions) * 100);
 
   return {
     totalReturnPct: Number(grossTotal.toFixed(2)),
@@ -453,7 +447,7 @@ function calcMetrics(
     meanTradeReturnPct: Number(meanNet.toFixed(3)),
     medianTradeReturnPct: Number(median.toFixed(3)),
     winRatePct: Number(((wins / trades.length) * 100).toFixed(1)),
-    profitFactor: Number((sumLosses > 0 ? sumWins / sumLosses : sumWins > 0 ? 3.5 : 0).toFixed(2)),
+    profitFactor: sumLosses > 0 ? Number((sumWins / sumLosses).toFixed(2)) : sumWins > 0 ? null : 0,
     sharpeRatio: Number(sharpe.toFixed(2)),
     sortinoRatio: Number(sortino.toFixed(2)),
     maxDrawdownPct: Number(maxDd.toFixed(2)),

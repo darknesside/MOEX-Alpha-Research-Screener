@@ -290,7 +290,12 @@ export function evaluateSignalsWithStats(
 
       // --- H2: Stock vs Sector (Leave-One-Out Basket or Sector Index) ---
       if (strategyCode === 'H2') {
-        const mode = params.benchmarkMode ?? 'equal_weight_basket';
+        // Historical point-in-time market capitalization is not available in the dataset.
+        // Legacy cap-weight settings are explicitly downgraded to equal weights, never turnover weights.
+        const mode =
+          params.benchmarkMode === 'cap_weight_basket'
+            ? 'equal_weight_basket'
+            : (params.benchmarkMode ?? 'equal_weight_basket');
         const peerMetas = equityMetas.filter((p) => p.sector === inst.sector && p.secid !== inst.secid);
         const sectorIdxSecid = SECTOR_INDEX_MAP[inst.sector] ?? 'IMOEX';
 
@@ -317,7 +322,7 @@ export function evaluateSignalsWithStats(
               const pb0 = pMap?.get(dPrev);
               if (pb1 && pb0 && pb0.adjClose > 0) {
                 const w =
-                  mode === 'turnover_weighted_basket' || mode === 'cap_weight_basket'
+                  mode === 'turnover_weighted_basket'
                     ? Math.max(1, pb0.turnoverRub)
                     : 1;
                 rSum += w * (pb1.adjClose / pb0.adjClose - 1);
@@ -477,9 +482,18 @@ export function evaluateSignalsWithStats(
           });
         if (snapshots.length < 2) continue;
 
+        // The newest published report is authoritative: do not fall back to stale positive
+        // earnings if that report is loss-making or lacks required H4 metrics.
         const latestPit = snapshots[snapshots.length - 1];
-        if (latestPit.pe <= 0) continue;
-        // Skip negative-EBITDA distressed issuers while keeping positive net-cash companies (EV < 0, Debt/EBITDA <= 0)
+        if (
+          !Number.isFinite(latestPit.pe) ||
+          latestPit.pe <= 0 ||
+          latestPit.evEbitda === null ||
+          latestPit.fcfYield === null ||
+          latestPit.debtEbitda === null
+        ) continue;
+        // Missing leverage / cash-flow coverage must never be interpreted as zero debt or high FCF yield.
+        // Skip negative-EBITDA distressed issuers while keeping positive net-cash companies.
         if (latestPit.evEbitda < 0 && latestPit.debtEbitda > 0) continue;
 
         const pitAgeDays = Math.round(

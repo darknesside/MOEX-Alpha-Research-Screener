@@ -408,7 +408,11 @@ async function fetchYahooCommodity(
     const high = Math.max(open, close, Number(q.high?.[i] ?? close) || close);
     const low = Math.min(open, close, Number(q.low?.[i] ?? close) || close);
     const volume = Math.max(0, Number(q.volume?.[i] ?? 0) || 0);
-    const v = validateMarketBar({ secid, tradeDate, open, high, low, close, volume, turnoverRub: volume * close }, prevClose);
+    const v = validateMarketBar(
+      { secid, tradeDate, open, high, low, close, volume, turnoverRub: volume * close },
+      prevClose,
+      { calendar: 'weekday' }
+    );
     if (!v.isValid) continue;
     seen.add(tradeDate);
     out.push({
@@ -620,20 +624,25 @@ export function parseSmartLabFinancialTable(
     const pe = peRow ? parseRuNum(peRow[col] ?? '') : null;
     if (pe === null || pe === 0) continue;
 
-    const parsedEvEbitda = evEbitdaRow ? parseRuNum(evEbitdaRow[col] ?? '') : null;
-    const evEbitda = parsedEvEbitda ?? 0;
-    const pb = (pbRow ? parseRuNum(pbRow[col] ?? '') : null) ?? 0;
-    const fcfYield = (fcfYieldRow ? parseRuNum(fcfYieldRow[col] ?? '') : null) ?? 0;
-    const debtEbitda = (debtEbitdaRow ? parseRuNum(debtEbitdaRow[col] ?? '') : null) ?? 0;
-    const roe = (roeRow ? parseRuNum(roeRow[col] ?? '') : null) ?? 0;
+    const evEbitda = evEbitdaRow ? parseRuNum(evEbitdaRow[col] ?? '') : null;
+    const pb = pbRow ? parseRuNum(pbRow[col] ?? '') : null;
+    const fcfYield = fcfYieldRow ? parseRuNum(fcfYieldRow[col] ?? '') : null;
+    const debtEbitda = debtEbitdaRow ? parseRuNum(debtEbitdaRow[col] ?? '') : null;
+    const roe = roeRow ? parseRuNum(roeRow[col] ?? '') : null;
 
     const revCur = revRow ? parseRuNum(revRow[col] ?? '') : null;
     const revPrev = findPrevMetricValue(revRow, col);
     const niCur = netIncRow ? parseRuNum(netIncRow[col] ?? '') : null;
     const niPrev = findPrevMetricValue(netIncRow, col);
 
-    const revGrowth = revCur && revPrev && revPrev > 0 ? Number((((revCur / revPrev) - 1) * 100).toFixed(1)) : 0;
-    const niGrowth = niCur && niPrev && Math.abs(niPrev) > 0 ? Number((((niCur / niPrev) - 1) * 100).toFixed(1)) : 0;
+    const revGrowth =
+      revCur !== null && revPrev !== null && revPrev > 0
+        ? Number((((revCur / revPrev) - 1) * 100).toFixed(1))
+        : null;
+    const niGrowth =
+      niCur !== null && niPrev !== null && niPrev !== 0
+        ? Number((((niCur / niPrev) - 1) * 100).toFixed(1))
+        : null;
 
     out.push({
       secid,
@@ -645,13 +654,13 @@ export function parseSmartLabFinancialTable(
       pe,
       evEbitda,
       pb,
-      evSales: 1.0,
+      evSales: null,
       fcfYield,
       debtEbitda,
       roe,
       revenueGrowthPct: revGrowth,
       netIncomeGrowthPct: niGrowth,
-      sharesOutstanding: 1,
+      sharesOutstanding: null,
     });
   }
   return out;
@@ -1870,6 +1879,10 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
       continue;
     }
     const latest = list[list.length - 1];
+    if (latest.evEbitda === null || latest.fcfYield === null || latest.debtEbitda === null) {
+      missingPitTickers.push(eqInst.secid);
+      continue;
+    }
     const ageDays = Math.round(
       (Date.parse(`${latestRefDate}T00:00:00Z`) - Date.parse(`${latest.publicationDate}T00:00:00Z`)) /
         86400_000
@@ -1879,7 +1892,7 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
     } else {
       freshPitCount++;
     }
-    if (latest.evEbitda < 0 && latest.debtEbitda <= 0) {
+    if (latest.evEbitda !== null && latest.debtEbitda !== null && latest.evEbitda < 0 && latest.debtEbitda <= 0) {
       netCashTickers.push(eqInst.secid);
     }
   }

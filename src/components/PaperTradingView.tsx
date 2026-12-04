@@ -4,13 +4,13 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpen, Send, Trash2, CheckCircle2 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext.tsx';
+import { useApi } from '../context/ApiContext.tsx';
 import { AlertConfigRow, PaperTradeRow } from '../types/quant.ts';
 import { getBrokerTariff } from '../engine/brokerTariffs.ts';
 
 /** Компонент журнала бумажных сделок и управления ежедневными уведомлениями в Telegram. */
 export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string }) {
-  const { apiFetch } = useAuth();
+  const { apiFetch } = useApi();
   const [trades, setTrades] = useState<PaperTradeRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [closingId, setClosingId] = useState<number | null>(null);
