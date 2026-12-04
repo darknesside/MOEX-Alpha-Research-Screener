@@ -406,7 +406,6 @@ function calcMetrics(
   let netEq = 1.0;
   let peak = 1.0;
   let maxDd = 0;
-  let activeDaysCount = 0;
 
   for (let d = 0; d < dailyNet.length; d++) {
     const dg = dailyGross[d];
