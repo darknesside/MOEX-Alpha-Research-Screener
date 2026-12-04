@@ -81,7 +81,7 @@ export interface MarketDataset {
   barIdxMapBySecid: Map<string, Map<string, number>>;
   keyRateSeries: KeyRatePoint[];
   pitBySecid: Map<string, PitSnapshot[]>;
-  eventsBySecid: Map<string, Array<{ eventType: string; exDate: string; valueNumeric: number; description: string }>>;
+  eventsBySecid: Map<string, Array<{ eventType: string; exDate: string; announcementDate: string; valueNumeric: number; currency: string; description: string }>>;
   strategiesList: Array<typeof strategies.$inferSelect>;
 }
 
@@ -214,14 +214,16 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
 
     const eventsBySecid = new Map<
       string,
-      Array<{ eventType: string; exDate: string; valueNumeric: number; description: string }>
+      Array<{ eventType: string; exDate: string; announcementDate: string; valueNumeric: number; currency: string; description: string }>
     >();
     for (const ev of eventRows) {
       if (!eventsBySecid.has(ev.secid)) eventsBySecid.set(ev.secid, []);
       eventsBySecid.get(ev.secid)!.push({
         eventType: ev.eventType,
         exDate: ev.exDate,
+        announcementDate: ev.announcementDate,
         valueNumeric: ev.valueNumeric,
+        currency: ev.currency,
         description: ev.description,
       });
     }
