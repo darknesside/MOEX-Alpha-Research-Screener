@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { and, count, desc, eq, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
+import { runDatabaseMigrations } from './src/db/migrate.ts';
 import {
   alertSettings,
   corporateEvents,
@@ -1042,6 +1043,9 @@ app.post('/api/alerts/send-test', attachWorkspace, async (_req: WorkspaceRequest
 
 /** Инициализирует Vite dev middleware или статическую сборку `dist/` и запускает сервер + планировщик EOD. */
 async function startServer() {
+  // Apply required PostgreSQL schema changes before accepting traffic.
+  await runDatabaseMigrations();
+
   const port = Number(process.env.PORT ?? 3000);
 
   if (process.env.NODE_ENV !== 'production') {
