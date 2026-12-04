@@ -199,14 +199,14 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
     if (!(spreadSd > 1e-8)) continue;
     const testEnd = Math.min(points.length - 1, testStart + options.testWindow - 1);
     const foldTradesStart = trades.length;
-    let active: { entryIdx: number; direction: 1 | -1; entrySpread: number; days: number } | null = null;
+    let active: { entryIdx: number; direction: 1 | -1; days: number } | null = null;
 
     for (let i = testStart; i <= testEnd; i++) {
       const point = points[i];
       const spread = Math.log(point.priceA) - fit.intercept - fit.beta * Math.log(point.priceB);
       const z = (spread - spreadMean) / spreadSd;
       if (!active && Math.abs(z) >= options.entryZ && i < testEnd) {
-        active = { entryIdx: i, direction: z < 0 ? 1 : -1, entrySpread: spread, days: 0 };
+        active = { entryIdx: i, direction: z < 0 ? 1 : -1, days: 0 };
         continue;
       }
       if (!active) continue;
@@ -226,8 +226,11 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       const slipB = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverB);
       const transactionCostBps = 2 * weightA * (3.45 + slipA) + 2 * weightB * (3.45 + slipB);
       const shortWeight = active.direction === 1 ? weightB : weightA;
-      const fundingRate = resolveEffectiveFundingRatePct(dataset, entry.date, 'cbr_dynamic', 18, 2.5);
-      const fundingBps = fundingRate * active.days / 365 * 100 * shortWeight;
+      let fundingBps = 0;
+      for (let day = active.entryIdx + 1; day <= i; day++) {
+        const dailyRate = resolveEffectiveFundingRatePct(dataset, points[day].date, 'cbr_dynamic', 18, 2.5);
+        fundingBps += dailyRate / 365 * 100 * shortWeight;
+      }
       const costBps = transactionCostBps + fundingBps;
       const netPct = grossPct - costBps / 100;
       trades.push({ grossReturnPct: grossPct, netReturnPct: netPct, costBps, holdingDays: active.days });
