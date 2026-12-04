@@ -474,15 +474,7 @@ export function evaluateSignalsWithStats(
       // --- H4: Stock vs Own Historical PIT Valuation ---
       if (strategyCode === 'H4') {
         const snapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
-          .filter(
-            (p): p is typeof p & { evEbitda: number; fcfYield: number; debtEbitda: number } =>
-              p.effectiveTradeDate <= dateStr &&
-              Number.isFinite(p.pe) &&
-              p.pe > 0 &&
-              p.evEbitda !== null &&
-              p.fcfYield !== null &&
-              p.debtEbitda !== null
-          )
+          .filter((p) => p.effectiveTradeDate <= dateStr)
           .sort((a, b) => {
             const rankDiff = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
             if (rankDiff !== 0) return rankDiff;
@@ -490,9 +482,16 @@ export function evaluateSignalsWithStats(
           });
         if (snapshots.length < 2) continue;
 
-        // Use the latest complete PIT snapshot; a newer incomplete report must not erase
-        // the last known usable fundamentals or be interpreted as zero debt / zero FCF.
+        // The newest published report is authoritative: do not fall back to stale positive
+        // earnings if that report is loss-making or lacks required H4 metrics.
         const latestPit = snapshots[snapshots.length - 1];
+        if (
+          !Number.isFinite(latestPit.pe) ||
+          latestPit.pe <= 0 ||
+          latestPit.evEbitda === null ||
+          latestPit.fcfYield === null ||
+          latestPit.debtEbitda === null
+        ) continue;
         // Missing leverage / cash-flow coverage must never be interpreted as zero debt or high FCF yield.
         // Skip negative-EBITDA distressed issuers while keeping positive net-cash companies.
         if (latestPit.evEbitda < 0 && latestPit.debtEbitda > 0) continue;
