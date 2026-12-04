@@ -36,8 +36,12 @@ export function getH4PitPeriodFrequency(reportPeriod: string): string {
 /** Keep the latest PIT version per normalized report period and one reporting standard. */
 export function deduplicateH4PitSnapshots(snapshots: PitSnapshot[]): PitSnapshot[] {
   if (snapshots.length === 0) return [];
+  // Report-period rank identifies the newest financial period; publication date only
+  // selects the latest PIT version within that period (e.g. a restatement).
   const chronological = [...snapshots].sort((a, b) =>
-    a.effectiveTradeDate.localeCompare(b.effectiveTradeDate) || a.publicationDate.localeCompare(b.publicationDate)
+    pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod) ||
+    a.effectiveTradeDate.localeCompare(b.effectiveTradeDate) ||
+    a.publicationDate.localeCompare(b.publicationDate)
   );
   const latestStandard = chronological[chronological.length - 1].standard;
   const byPeriod = new Map<string, PitSnapshot>();
@@ -52,7 +56,9 @@ export function deduplicateH4PitSnapshots(snapshots: PitSnapshot[]): PitSnapshot
     }
   }
   return [...byPeriod.values()].sort((a, b) =>
-    a.effectiveTradeDate.localeCompare(b.effectiveTradeDate) || a.publicationDate.localeCompare(b.publicationDate)
+    pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod) ||
+    a.effectiveTradeDate.localeCompare(b.effectiveTradeDate) ||
+    a.publicationDate.localeCompare(b.publicationDate)
   );
 }
 
