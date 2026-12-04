@@ -345,7 +345,11 @@ export function evaluateSignalsWithStats(
         const sd = stdDev(cumResiduals);
         const zScore = sd > 1e-6 ? (latestCumRes - mean(cumResiduals)) / sd : 0;
 
+        zScoreEvaluatedCount++;
+
         if (Math.abs(zScore) >= zThresh) {
+
+          thresholdPassedCount++;
           const direction: SignalDirection = zScore < 0 ? 'Long' : allowShort ? 'Short' : 'Neutral';
           if (direction === 'Neutral') continue;
           const strength = Math.min(99, Math.round(52 + (Math.abs(zScore) - zThresh) * 26));
@@ -433,7 +437,11 @@ export function evaluateSignalsWithStats(
         const sd = stdDev(cumRes3d);
         const zScore = sd > 1e-6 ? (latest - mean(cumRes3d)) / sd : 0;
 
+        zScoreEvaluatedCount++;
+
         if (Math.abs(zScore) >= zThresh) {
+
+          thresholdPassedCount++;
           const direction: SignalDirection = zScore < 0 ? 'Long' : allowShort ? 'Short' : 'Neutral';
           if (direction === 'Neutral') continue;
           const strength = Math.min(98, Math.round(50 + (Math.abs(zScore) - zThresh) * 25));
@@ -733,7 +741,11 @@ export function evaluateSignalsWithStats(
       const sd = Math.max(0.05, stdDev(excessBasisSeries));
       const zScore = (latestExcessPct - m) / sd;
 
+      zScoreEvaluatedCount++;
+
       if (Math.abs(zScore) >= zThresh) {
+
+        thresholdPassedCount++;
         const strength = Math.min(97, Math.round(52 + (Math.abs(zScore) - zThresh) * 24));
         const futUnit = futBar.adjClose / fut.lotSize;
         const basisRub = futUnit - spotBar.adjClose;
@@ -858,7 +870,11 @@ export function evaluateSignalsWithStats(
       const sd = Math.max(0.002, stdDev(spreads));
       const zScore = (latestSpread - mean(spreads)) / sd;
 
+      zScoreEvaluatedCount++;
+
       if (Math.abs(zScore) >= zThresh) {
+
+        thresholdPassedCount++;
         const strength = Math.min(98, Math.round(52 + (Math.abs(zScore) - zThresh) * 24));
         const turnoverRatio40d = getTurnoverRatio40d(barsA, idxA);
         const legActionText =
