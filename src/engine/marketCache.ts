@@ -54,12 +54,12 @@ export interface PitSnapshot {
   effectiveTradeDate: string;
   isRestatement: boolean;
   pe: number;
-  evEbitda: number;
-  pb: number;
-  evSales: number;
-  fcfYield: number;
-  debtEbitda: number;
-  roe: number;
+  evEbitda: number | null;
+  pb: number | null;
+  evSales: number | null;
+  fcfYield: number | null;
+  debtEbitda: number | null;
+  roe: number | null;
 }
 
 /** Точка исторического ряда ключевой ставки Банка России. */
