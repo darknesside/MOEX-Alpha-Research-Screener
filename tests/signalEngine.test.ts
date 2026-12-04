@@ -331,7 +331,7 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     // Сбросим RVI в норму и проверим дивидендную отсечку и фильтр ATR
     ds.barBySecidDate.get('RVI')!.set(d55, makeBar(d55, 20.0, { turnoverRub: 0 }));
     ds.eventsBySecid.set('SBER', [
-      { eventType: 'dividend', exDate: ds.allDates[56], valueNumeric: 33.3, description: 'Дивиденд Сбера' },
+      { eventType: 'dividend', exDate: ds.allDates[56], announcementDate: ds.allDates[54], valueNumeric: 33.3, currency: 'RUB', description: 'Дивиденд Сбера' },
     ]);
 
     const resDivAtr = evaluateSignalsWithStats(
