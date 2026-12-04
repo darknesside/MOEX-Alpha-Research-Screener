@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTelegramDigestText } from '../src/engine/screenerService.ts';
+import { buildTelegramDigestText, resolveTickerHistoricalEvidence } from '../src/engine/screenerService.ts';
 
 describe('Формирование Telegram-сводки (screenerService)', () => {
   const sampleSignals = [
@@ -63,5 +63,38 @@ describe('Формирование Telegram-сводки (screenerService)', () 
     const empty = buildTelegramDigestText(sampleSignals, 95, true, 18.0);
     assert.ok(empty.includes('Сигналов с силой ≥ 95 (OOS Confirmed) не найдено.'));
     assert.ok(empty.includes('18.00%'));
+  });
+});
+
+describe('Оценка достаточности тикерной истории', () => {
+  const strategyMetrics = { tradesCount: 120, meanTradeReturnPct: 0.42, winRatePct: 54 };
+
+  it('не выдаёт стратегийную выборку за выборку отдельного тикера', () => {
+    const result = resolveTickerHistoricalEvidence(
+      { tradesCount: 3, meanTradeReturnPct: 1.8, winRatePct: 67 },
+      strategyMetrics
+    );
+    assert.equal(result.sampleSize, 3);
+    assert.equal(result.hasTickerLevelEvidence, false);
+    assert.equal(result.meanTradeReturnPct, 0.42);
+    assert.equal(result.winRatePct, 54);
+    assert.equal(result.strategySampleSize, 120);
+  });
+
+  it('использует тикерную статистику при достаточной выборке', () => {
+    const result = resolveTickerHistoricalEvidence(
+      { tradesCount: 5, meanTradeReturnPct: 0.25, winRatePct: 60 },
+      strategyMetrics
+    );
+    assert.equal(result.sampleSize, 5);
+    assert.equal(result.hasTickerLevelEvidence, true);
+    assert.equal(result.meanTradeReturnPct, 0.25);
+    assert.equal(result.winRatePct, 60);
+  });
+
+  it('считает отсутствие тикерной статистики нулевой выборкой, а не всей выборкой стратегии', () => {
+    const result = resolveTickerHistoricalEvidence(undefined, strategyMetrics);
+    assert.equal(result.sampleSize, 0);
+    assert.equal(result.hasTickerLevelEvidence, false);
   });
 });
