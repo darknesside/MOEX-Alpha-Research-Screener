@@ -11,7 +11,6 @@ import { BarPoint, MarketDataset, getKeyRateForDate, areConsecutiveMarketSession
 import {
   calcDaysToQuarterlyFortsExpiry,
   getPrevQuarterlyFortsExpiry,
-  pitPeriodRank,
 } from './moexCalendar.ts';
 
 /** Оценённый сигнал, сформированный по закрытию торговой сессии `signalDate`. */
@@ -444,6 +443,7 @@ export function evaluateSignalsWithStats(
           const fCur = factorMap.get(dCur);
           const fxPoint = fxMap.get(dCur);
           if (!stockPoint?.isValid || !fCur?.isValid || fCur.close <= 0 || !fxPoint?.isValid || fxPoint.close <= 0 || stockPoint.adjClose <= 0) {
+            if (alignedPoints.length > 0) temporalGapFilteredCount++;
             if (!fxPoint?.isValid && getFxCloseForDate(fxMap, dCur) !== null) staleFxObservationCount++;
             alignedPoints.length = 0;
             modelDataFilteredCount++;
