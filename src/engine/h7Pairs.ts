@@ -1,5 +1,3 @@
-import type { PairUniverseMode } from '../types/quant.ts';
-
 /** Описание торговой пары для стратегии парного арбитража H7. */
 export interface PairDefinition {
   legA: string;
