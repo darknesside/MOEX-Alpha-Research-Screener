@@ -84,6 +84,10 @@ export interface H7ResearchPairDiagnostic {
   hedgeStability: null | { observations: number; meanBeta: number | null; betaCvPct: number | null; minBeta: number | null; maxBeta: number | null };
   walkForward: null | {
     tradesCount: number;
+    foldsWithTrades: number;
+    positiveFoldSharePct: number | null;
+    medianFoldNetPct: number | null;
+    worstFoldNetPct: number | null;
     meanGrossReturnPct: number | null;
     meanNetReturnPct: number | null;
     winRatePct: number | null;
@@ -537,7 +541,7 @@ export function ScreenerView({
                     </p>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[900px] text-xs text-left">
+                    <table className="w-full min-w-[1080px] text-xs text-left">
                       <thead className="text-slate-500 border-b border-slate-200">
                         <tr>
                           <th className="py-2 pr-3">Пара</th>
@@ -548,6 +552,8 @@ export function ScreenerView({
                           <th className="py-2 px-2 text-right">Half-life, сессий</th>
                           <th className="py-2 px-2 text-right">CV β, %</th>
                           <th className="py-2 px-2 text-right">OOS сделок</th>
+                          <th className="py-2 px-2 text-right">Плюсовых фолдов</th>
+                          <th className="py-2 px-2 text-right">Худший фолд</th>
                           <th className="py-2 px-2 text-right">Net / сделку</th>
                           <th className="py-2 px-2">Статус</th>
                         </tr>
@@ -563,6 +569,12 @@ export function ScreenerView({
                             <td className="py-2 px-2 text-right tabular-nums">{pair.halfLife?.halfLifeSessions?.toFixed(1) ?? '—'}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.hedgeStability?.betaCvPct?.toFixed(1) ?? '—'}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.walkForward?.tradesCount ?? '—'}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">
+                              {pair.walkForward?.positiveFoldSharePct == null ? '—' : `${pair.walkForward.positiveFoldSharePct.toFixed(0)}% (${pair.walkForward.foldsWithTrades})`}
+                            </td>
+                            <td className={`py-2 px-2 text-right tabular-nums ${(pair.walkForward?.worstFoldNetPct ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {pair.walkForward?.worstFoldNetPct == null ? '—' : `${pair.walkForward.worstFoldNetPct >= 0 ? '+' : ''}${pair.walkForward.worstFoldNetPct.toFixed(3)}%`}
+                            </td>
                             <td className={`py-2 px-2 text-right tabular-nums font-medium ${(pair.walkForward?.meanNetReturnPct ?? 0) > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                               {pair.walkForward?.meanNetReturnPct == null ? '—' : `${pair.walkForward.meanNetReturnPct >= 0 ? '+' : ''}${pair.walkForward.meanNetReturnPct.toFixed(3)}%`}
                             </td>
