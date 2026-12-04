@@ -81,6 +81,7 @@ describe('H1 dividend-adjusted fair basis', () => {
     assert.equal(contract.duplicateDividendEventsSkipped, 2);
     assert.equal(contract.conflictingDividendDates, 1);
     assert.equal(contract.excludedCurrencyEvents, 1);
+    assert.equal(contract.forwardDividendEventsLoaded, 5);
     assert.equal(contract.status, 'research_only_with_dividend_conflicts');
 
     const daysToExDate = Math.round(
@@ -92,6 +93,19 @@ describe('H1 dividend-adjusted fair basis', () => {
       result.dividendAvailabilityDateProxy,
       'Smart-Lab last cum (T-1 / buy-until date); not the actual announcement date'
     );
+  });
+
+
+  it('flags when no forward dividend events are present instead of implying zero expected dividends', () => {
+    const dataset = createTestMarketDataset({ startDate: '2024-01-03', sessionsCount: 90 });
+    const asOfDate = dataset.allDates[60];
+    const result = validateH1DividendFairBasis(dataset, asOfDate);
+    const contract = result.contracts.find((row) => row.futureSecid === 'SBRF-FUT');
+
+    assert.ok(contract);
+    assert.equal(contract.forwardDividendEventsLoaded, 0);
+    assert.equal(contract.knownDividendCount, 0);
+    assert.equal(contract.status, 'research_only_no_forward_dividend_events');
   });
 
   it('returns null for invalid spot, rate, or expiry inputs', () => {
