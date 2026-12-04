@@ -69,27 +69,47 @@ export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: st
         status: 'missing_market_data',
         knownDividendCount: 0,
         excludedCurrencyEvents: 0,
+        duplicateDividendEventsSkipped: 0,
+        conflictingDividendDates: 0,
         fairValue: null,
       };
     }
 
     const events = dataset.eventsBySecid.get(underlying) ?? [];
-    const knownDividends = events.filter((event) =>
+    const candidateDividends = events.filter((event) =>
       event.eventType === 'dividend' &&
       event.announcementDate <= asOfDate &&
       event.exDate > asOfDate &&
       event.exDate <= future.expiryDate! &&
-      event.valueNumeric > 0 &&
-      event.currency === spotMeta.currency
+      event.valueNumeric > 0
     );
-    const excludedCurrencyEvents = events.filter((event) =>
-      event.eventType === 'dividend' &&
-      event.announcementDate <= asOfDate &&
-      event.exDate > asOfDate &&
-      event.exDate <= future.expiryDate! &&
-      event.valueNumeric > 0 &&
-      event.currency !== spotMeta.currency
-    ).length;
+
+    // Full ingestion can persist the same event more than once because corporate_events
+    // has no unique constraint. Collapse identical rows by ex-date and exclude conflicting
+    // records rather than overstating PV dividends or choosing an arbitrary amount.
+    const dividendsByExDate = new Map<string, typeof candidateDividends>();
+    for (const event of candidateDividends) {
+      const group = dividendsByExDate.get(event.exDate) ?? [];
+      group.push(event);
+      dividendsByExDate.set(event.exDate, group);
+    }
+    const deduplicatedDividends: typeof candidateDividends = [];
+    let duplicateDividendEventsSkipped = 0;
+    let conflictingDividendDates = 0;
+    for (const group of dividendsByExDate.values()) {
+      duplicateDividendEventsSkipped += Math.max(0, group.length - 1);
+      const first = group[0];
+      const hasConflict = group.some((event) =>
+        event.valueNumeric !== first.valueNumeric || event.currency !== first.currency
+      );
+      if (hasConflict) {
+        conflictingDividendDates++;
+        continue;
+      }
+      deduplicatedDividends.push(first);
+    }
+    const knownDividends = deduplicatedDividends.filter((event) => event.currency === spotMeta.currency);
+    const excludedCurrencyEvents = deduplicatedDividends.filter((event) => event.currency !== spotMeta.currency).length;
     const fairValue = calculateH1DividendAdjustedFairBasis({
       spotPrice: spotBar.adjClose,
       annualRatePct,
@@ -112,6 +132,8 @@ export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: st
       rateFallbackUsed: rate === null,
       knownDividendCount: knownDividends.length,
       excludedCurrencyEvents,
+      duplicateDividendEventsSkipped,
+      conflictingDividendDates,
       knownDividends: knownDividends.map((event) => ({
         exDate: event.exDate,
         announcementDate: event.announcementDate,
@@ -122,11 +144,12 @@ export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: st
       actualMinusDividendAdjustedFairBasisPct: fairValue
         ? Number((actualBasisPct - fairValue.dividendAdjustedFairBasisPct).toFixed(4))
         : null,
-      status: 'research_only',
+      status: conflictingDividendDates > 0 ? 'research_only_with_dividend_conflicts' : 'research_only',
     };
   });
   return {
-    methodology: 'PIT_declared_cash_dividends_discounted_at_CBR_rate_then_carried_to_expiry',
+    methodology: 'PIT_dividends_available_by_smartlab_last_cum_date_discounted_at_CBR_rate_then_carried_to_expiry',
+    dividendAvailabilityDateProxy: 'Smart-Lab last cum (T-1 / buy-until date); not the actual announcement date',
     asOfDate,
     rateFallbackUsed: rate === null,
     fallbackAnnualRatePct: rate === null ? 16 : null,

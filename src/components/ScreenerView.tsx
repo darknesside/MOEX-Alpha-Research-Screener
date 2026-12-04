@@ -133,6 +133,8 @@ export interface H1DividendContractDiagnostic {
   rateFallbackUsed?: boolean;
   knownDividendCount: number;
   excludedCurrencyEvents?: number;
+  duplicateDividendEventsSkipped?: number;
+  conflictingDividendDates?: number;
   fairValue: null | {
     simpleCarryBasisPct: number;
     compoundedCarryBasisPct: number;
@@ -165,6 +167,7 @@ export interface ScreenerDiagnostics {
   };
   h1DividendFairBasis?: {
     methodology: string;
+    dividendAvailabilityDateProxy?: string;
     asOfDate: string;
     rateFallbackUsed: boolean;
     fallbackAnnualRatePct: number | null;
@@ -491,7 +494,7 @@ export function ScreenerView({
                   <div>
                     <h3 className="text-sm font-semibold text-slate-800">H1 · Дивидендная поправка к fair basis</h3>
                     <p className="mt-1 text-[11px] text-slate-500">
-                      PIT-срез на {diagnostics.h1DividendFairBasis.asOfDate}. Учитываются только дивиденды, объявленные не позднее даты сигнала, с ex-date до экспирации и в валюте акции.
+                      Срез на {diagnostics.h1DividendFairBasis.asOfDate}. Для доступности дивиденда используется дата Smart-Lab «купить до» (T-1), а не фактическая дата объявления: это консервативный временной прокси, поэтому более раннее знание о дивиденде может не учитываться.
                       PV дивидендов дисконтируется по ставке ЦБ, затем чистая стоимость акции переносится к экспирации. Действующая модель H1 не меняется.
                     </p>
                   </div>
@@ -527,6 +530,7 @@ export function ScreenerView({
                   </div>
                   <p className="text-[11px] text-slate-500">
                     Это теоретическая оценка, а не торговый сигнал. Неизвестные на дату среза дивиденды исключены; события в другой валюте не конвертируются и не включаются.
+                    Дубликаты событий схлопываются по ex-date, а даты с конфликтующими суммами или валютами исключаются.
                     {diagnostics.h1DividendFairBasis.rateFallbackUsed ? ` Для текущей ставки использован fallback ${diagnostics.h1DividendFairBasis.fallbackAnnualRatePct}% годовых.` : ''}
                   </p>
                 </div>
