@@ -160,6 +160,22 @@ app.get('/api/screener/signals', attachWorkspace, async (_req: WorkspaceRequest,
   }
 });
 
+app.get('/api/screener/diagnostics', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    const [latest] = await db
+      .select({ summary: ingestionLogs.summary, details: ingestionLogs.errorDetails, startedAt: ingestionLogs.startedAt })
+      .from(ingestionLogs)
+      .where(and(eq(ingestionLogs.sourceCode, 'screener'), eq(ingestionLogs.runType, 'signal-funnel')))
+      .orderBy(desc(ingestionLogs.id))
+      .limit(1);
+    const payload = Array.isArray(latest?.details) ? latest.details[0] : null;
+    res.json({ diagnostics: payload, summary: latest?.summary ?? null, generatedAt: latest?.startedAt ?? null });
+  } catch (error) {
+    console.error('Failed to fetch screener diagnostics:', error);
+    res.status(500).json({ error: 'Ошибка загрузки диагностики сигналов.' });
+  }
+});
+
 app.post('/api/screener/refresh', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
