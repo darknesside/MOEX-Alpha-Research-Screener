@@ -99,7 +99,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       2.5
     );
     const generatedRows: Array<typeof screenerSignals.$inferInsert> = [];
-    const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; positiveOosExpectancy: boolean }> = [];
+    const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; strategyOosMeanNetReturnPct: number; oosTickerValidatedCount: number; positiveOosTickerCount: number; signalsWithPositiveOosEvidence: number }> = [];
 
     // Ensure ALL hypotheses H1..H7 (including archived H5/H6) have real baseline runs saved on real MOEX history
     for (const strat of dataset.strategiesList) {
@@ -196,6 +196,15 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       // Keep the full filter funnel so "zero signals" can be explained rather than guessed.
       const evaluation = evaluateSignalsWithStats(dataset, strat.code, params, latestDate);
       const rawSignals = evaluation.signals;
+      const validatedOosTickers = (histBt.testTickerBreakdown ?? []).filter((stat) => stat.tradesCount >= 5);
+      const positiveOosTickers = validatedOosTickers.filter((stat) => stat.meanTradeReturnPct > 0);
+      const signalsWithPositiveOosEvidence = rawSignals.filter((signal) => {
+        const key = signal.strategyCode === 'H7' && signal.pairSecid
+          ? `${signal.secid}/${signal.pairSecid}`
+          : signal.secid;
+        const stat = validatedOosTickers.find((item) => item.secid === key);
+        return stat !== undefined && stat.meanTradeReturnPct > 0;
+      }).length;
       funnelRows.push({
         strategyCode: strat.code,
         strategyName: strat.name,
@@ -212,7 +221,10 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         thresholdPassedCount: evaluation.thresholdPassedCount,
         signalsGenerated: rawSignals.length,
         oosTrades: histBt.testMetrics.tradesCount,
-        positiveOosExpectancy: histBt.testMetrics.meanTradeReturnPct > 0,
+        strategyOosMeanNetReturnPct: histBt.testMetrics.meanTradeReturnPct,
+        oosTickerValidatedCount: validatedOosTickers.length,
+        positiveOosTickerCount: positiveOosTickers.length,
+        signalsWithPositiveOosEvidence,
       });
 
       for (const sig of rawSignals) {
