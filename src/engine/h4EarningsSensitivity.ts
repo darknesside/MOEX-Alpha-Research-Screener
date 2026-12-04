@@ -1,5 +1,5 @@
 import { pitPeriodRank } from './moexCalendar.ts';
-import type { MarketDataset } from './marketCache.ts';
+import type { MarketDataset, PitSnapshot } from './marketCache.ts';
 
 function mean(values: number[]): number {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
@@ -13,6 +13,39 @@ function sampleStd(values: number[]): number {
 
 function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+
+/**
+ * H4 historical P/E observations must not count restatements as independent
+ * reporting periods or mix RAS and IFRS valuations in one distribution.
+ * Keep the latest PIT version available as of the caller's cutoff for each
+ * report period, using the standard of the latest available report.
+ */
+export function deduplicateH4PitSnapshots(snapshots: PitSnapshot[]): PitSnapshot[] {
+  if (snapshots.length === 0) return [];
+  const ordered = [...snapshots].sort((a, b) => {
+    const rank = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
+    if (rank !== 0) return rank;
+    const effective = a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
+    return effective !== 0 ? effective : a.publicationDate.localeCompare(b.publicationDate);
+  });
+  const latestStandard = ordered[ordered.length - 1].standard;
+  const byPeriod = new Map<string, PitSnapshot>();
+  for (const snapshot of ordered) {
+    if (snapshot.standard !== latestStandard) continue;
+    const current = byPeriod.get(snapshot.reportPeriod);
+    if (!current ||
+      snapshot.effectiveTradeDate > current.effectiveTradeDate ||
+      (snapshot.effectiveTradeDate === current.effectiveTradeDate && snapshot.publicationDate > current.publicationDate)) {
+      byPeriod.set(snapshot.reportPeriod, snapshot);
+    }
+  }
+  return [...byPeriod.values()].sort((a, b) => {
+    const rank = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
+    if (rank !== 0) return rank;
+    return a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
+  });
 }
 
 export function calculateH4EarningsSensitivity(
@@ -56,12 +89,9 @@ export function validateH4EarningsSensitivity(dataset: MarketDataset, asOfDate: 
   for (const instrument of dataset.instrumentsBySecid.values()) {
     if ((instrument.assetType !== 'stock' && instrument.assetType !== 'pref') || instrument.listingStartDate > asOfDate ||
       (instrument.delistingDate && instrument.delistingDate < asOfDate)) continue;
-    const snapshots = (dataset.pitBySecid.get(instrument.secid) ?? [])
-      .filter((snapshot) => snapshot.effectiveTradeDate <= asOfDate)
-      .sort((a, b) => {
-        const rank = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
-        return rank !== 0 ? rank : a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
-      });
+    const availableSnapshots = (dataset.pitBySecid.get(instrument.secid) ?? [])
+      .filter((snapshot) => snapshot.effectiveTradeDate <= asOfDate);
+    const snapshots = deduplicateH4PitSnapshots(availableSnapshots);
     if (snapshots.length < 2) continue;
     const latest = snapshots[snapshots.length - 1];
     if (!(latest.pe > 0) || latest.fcfYield === null || latest.debtEbitda === null || latest.evEbitda === null) continue;
@@ -98,6 +128,10 @@ export function validateH4EarningsSensitivity(dataset: MarketDataset, asOfDate: 
     rows.push({
       secid: instrument.secid,
       reportPeriod: latest.reportPeriod,
+      pitStandard: latest.standard,
+      availablePitSnapshotCount: availableSnapshots.length,
+      distinctPitReportPeriodCount: snapshots.length,
+      excludedRestatementOrOtherStandardCount: availableSnapshots.length - snapshots.length,
       publicationDate: latest.publicationDate,
       effectiveTradeDate: latest.effectiveTradeDate,
       pitAgeDays: ageDays,
@@ -116,7 +150,7 @@ export function validateH4EarningsSensitivity(dataset: MarketDataset, asOfDate: 
 
   rows.sort((a, b) => a.currentPeZ - b.currentPeZ);
   return {
-    methodology: 'PIT_latest_report_PE_price_scaled_earnings_sensitivity',
+    methodology: 'PIT_latest_report_PE_price_scaled_earnings_sensitivity_deduplicated_by_period_and_standard',
     asOfDate,
     zThreshold,
     signalRulesChanged: false,
