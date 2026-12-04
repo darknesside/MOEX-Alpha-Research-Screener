@@ -328,7 +328,7 @@ describe('Движок сигналов H1–H7 и защитные фильтр
       customSeries: {
         SBER: (idx, d) => {
           // Common I(1)-like component plus stationary spread; current shock tests entry Z-score.
-          const div = idx === 55 ? -9.5 : 0;
+          const div = idx === 55 ? -20 : 0;
           const turn = idx >= 54 ? 10_000_000_000 * 3.0 : 10_000_000_000;
           return makeBar(d, 280 * Math.exp(1.4 * commonWalk[idx] + stationarySpread[idx]) + div, { turnoverRub: turn });
         },
