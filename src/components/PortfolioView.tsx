@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Play, Search } from 'lucide-react';
-import { useAuth } from '../context/AuthContext.tsx';
+import { useApi } from '../context/ApiContext.tsx';
 import {
   FundingMode,
   PortfolioSimOutput,
@@ -53,7 +53,7 @@ const EXIT_REASON_LABELS: Record<PortfolioTradeExitReason, string> = {
 
 /** Компонент настройки параметров портфеля, запуска симуляции и просмотра истории запусков. */
 export function PortfolioView() {
-  const { apiFetch } = useAuth();
+  const { apiFetch } = useApi();
   const [name, setName] = useState('Мультистратегический портфель H1+H2+H7+H3');
   const [initialCapitalRub, setInitialCapitalRub] = useState(10_000_000);
   const [positionSizePct, setPositionSizePct] = useState(10);
