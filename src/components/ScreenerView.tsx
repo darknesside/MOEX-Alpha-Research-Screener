@@ -167,6 +167,7 @@ export interface ScreenerDiagnostics {
   };
   h1DividendFairBasis?: {
     methodology: string;
+    dividendAvailabilityDateProxy?: string;
     asOfDate: string;
     rateFallbackUsed: boolean;
     fallbackAnnualRatePct: number | null;
