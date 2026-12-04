@@ -1878,7 +1878,13 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
       missingPitTickers.push(eqInst.secid);
       continue;
     }
-    const latest = list[list.length - 1];
+    const latest = [...list].reverse().find(
+      (row) => row.evEbitda !== null && row.fcfYield !== null && row.debtEbitda !== null
+    );
+    if (!latest) {
+      missingPitTickers.push(eqInst.secid);
+      continue;
+    }
     const ageDays = Math.round(
       (Date.parse(`${latestRefDate}T00:00:00Z`) - Date.parse(`${latest.publicationDate}T00:00:00Z`)) /
         86400_000
