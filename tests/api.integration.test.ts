@@ -13,9 +13,6 @@ async function apiJson<T>(path: string, options?: RequestInit): Promise<{ status
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      ...(process.env.TEST_BEARER_TOKEN
-        ? { Authorization: `Bearer ${process.env.TEST_BEARER_TOKEN}` }
-        : {}),
       ...(options?.headers ?? {}),
     },
   });
@@ -23,7 +20,7 @@ async function apiJson<T>(path: string, options?: RequestInit): Promise<{ status
   return { status: res.status, data };
 }
 
-describe('HTTP-интеграционные тесты Express API', { skip: !process.env.TEST_BEARER_TOKEN }, () => {
+describe('HTTP-интеграционные тесты Express API', () => {
   it('отвечает на /api/health, /api/me, /api/strategies, /api/data/cache-status и /api/scheduler/status', async () => {
     const health = await apiJson<{ ok: boolean; service: string }>('/api/health');
     assert.equal(health.status, 200);
