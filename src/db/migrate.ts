@@ -1,0 +1,79 @@
+/**
+ * Applies the small set of application-owned SQL migrations before the HTTP server starts.
+ * The migration is guarded by a PostgreSQL advisory transaction lock, so concurrent
+ * application instances cannot execute it at the same time.
+ */
+import { readFile } from 'node:fs/promises';
+import { Pool } from 'pg';
+
+const PIT_FINANCIAL_COLUMNS = [
+  'ev_ebitda',
+  'pb',
+  'ev_sales',
+  'fcf_yield',
+  'debt_ebitda',
+  'roe',
+  'revenue_growth_pct',
+  'net_income_growth_pct',
+  'shares_outstanding',
+] as const;
+
+export async function runDatabaseMigrations(): Promise<void> {
+  const pool = new Pool({
+    host: process.env.SQL_HOST,
+    user: process.env.SQL_ADMIN_USER || process.env.SQL_USER,
+    password: process.env.SQL_ADMIN_PASSWORD || process.env.SQL_PASSWORD,
+    database: process.env.SQL_DB_NAME,
+    max: 1,
+    connectionTimeoutMillis: 15000,
+  });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Same lock key across all instances of this application.
+    await client.query('SELECT pg_advisory_xact_lock(78421931, 1)');
+
+    const result = await client.query<{
+      column_count: number;
+      required_count: number;
+    }>(
+      `SELECT
+         COUNT(*)::int AS column_count,
+         COUNT(*) FILTER (WHERE is_nullable = 'NO')::int AS required_count
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'pit_financials'
+         AND column_name = ANY($1::text[])`,
+      [PIT_FINANCIAL_COLUMNS],
+    );
+
+    const state = result.rows[0];
+    if (!state || state.column_count !== PIT_FINANCIAL_COLUMNS.length) {
+      throw new Error(
+        `Cannot verify nullable PIT migration: expected ${PIT_FINANCIAL_COLUMNS.length} columns in public.pit_financials, found ${state?.column_count ?? 0}.`,
+      );
+    }
+
+    if (state.required_count > 0) {
+      const migrationSql = await readFile(
+        new URL('./migrations/0001_nullable_pit_financials.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(migrationSql);
+      console.info('Applied database migration: 0001_nullable_pit_financials.sql');
+    } else {
+      console.info('Database migration already applied: 0001_nullable_pit_financials.sql');
+    }
+
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw new Error(
+      `Database migration failed; application startup was stopped. Check SQL_ADMIN_USER/SQL_ADMIN_PASSWORD (or SQL_USER/SQL_PASSWORD) privileges: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  } finally {
+    client.release();
+    await pool.end();
+  }
+}
