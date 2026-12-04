@@ -204,8 +204,8 @@ export interface SignalEvaluationResult {
   correlationFilteredCount: number;
   zScoreEvaluatedCount: number;
   thresholdPassedCount: number;
-  temporalGapFilteredCount?: number;
-  staleFxObservationCount?: number;
+  temporalGapFilteredCount: number;
+  staleFxObservationCount: number;
 }
 
 /**
