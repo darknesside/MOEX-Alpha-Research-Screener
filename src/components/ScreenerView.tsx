@@ -72,6 +72,7 @@ export interface H7ResearchPairDiagnostic {
   legA: string;
   legB: string;
   sampleSize: number;
+  temporalGapBreakCount?: number;
   levelHedgeRatio?: number;
   cointegration: null | {
     statistic: number;
