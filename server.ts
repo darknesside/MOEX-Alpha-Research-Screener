@@ -7,7 +7,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { count, desc, eq, sql } from 'drizzle-orm';
+import { and, count, desc, eq, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import {
   alertSettings,
@@ -247,7 +247,10 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
     const prevMatches = await db
       .select()
       .from(researchExperiments)
-      .where(eq(researchExperiments.paramsHash, paramsHash))
+      .where(and(
+        eq(researchExperiments.paramsHash, paramsHash),
+        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed'))
+      ))
       .orderBy(desc(researchExperiments.createdAt))
       .limit(1);
 
@@ -258,7 +261,10 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
             await db
               .select()
               .from(researchExperiments)
-              .where(eq(researchExperiments.strategyCode, body.strategyCode))
+              .where(and(
+                eq(researchExperiments.strategyCode, body.strategyCode),
+                or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed'))
+              ))
               .orderBy(desc(researchExperiments.createdAt))
               .limit(1)
           )[0]
@@ -277,7 +283,10 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
     const [{ value: trialsCount }] = await db
       .select({ value: count() })
       .from(researchExperiments)
-      .where(eq(researchExperiments.strategyCode, body.strategyCode));
+      .where(and(
+        eq(researchExperiments.strategyCode, body.strategyCode),
+        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed'))
+      ));
 
     const result = runBacktestOnDataset(dataset, {
       ...body,
@@ -323,7 +332,7 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
       notes:
         body.notes?.trim() ||
         `Бэктест ${result.strategyCode} (${result.strategyVersion}): ${result.tradesCount} сделок, тариф ${tariff ? tariff.label : `${effectivePerSideBps} б.п./стор.`}, проскальзывание ${body.slippageModel} (${body.slippageBps} б.п.).`,
-      userUid: req.user?.uid ?? 'anonymous',
+      userUid: req.user!.uid,
     });
 
     res.json(result);
@@ -382,12 +391,13 @@ app.post('/api/backtest/grid-search', requireAuth, async (req: AuthRequest, res)
 });
 
 // Research Registry
-app.get('/api/research/experiments', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/research/experiments', requireAuth, async (req: AuthRequest, res) => {
   try {
     await bootstrapIfNeeded();
     const rows = await db
       .select()
       .from(researchExperiments)
+      .where(or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'system-seed')))
       .orderBy(desc(researchExperiments.createdAt));
     res.json(rows);
   } catch (error) {
@@ -452,7 +462,7 @@ app.post('/api/portfolio/simulate', requireAuth, async (req: AuthRequest, res) =
         executedTradesCount: simResult.executedTradesCount,
         skippedDueToLiquidity: simResult.skippedDueToLiquidity,
         skippedDueToCapital: simResult.skippedDueToCapital,
-        userUid: req.user?.uid ?? 'anonymous',
+        userUid: req.user!.uid,
       })
       .returning();
 
@@ -463,11 +473,12 @@ app.post('/api/portfolio/simulate', requireAuth, async (req: AuthRequest, res) =
   }
 });
 
-app.get('/api/portfolio/simulations', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/portfolio/simulations', requireAuth, async (req: AuthRequest, res) => {
   try {
     const rows = await db
       .select()
       .from(portfolioSimulations)
+      .where(eq(portfolioSimulations.userUid, req.user!.uid))
       .orderBy(desc(portfolioSimulations.createdAt))
       .limit(15);
     res.json(rows);
@@ -485,7 +496,7 @@ app.delete('/api/portfolio/simulations/:id', requireAuth, async (req: AuthReques
     }
     const deleted = await db
       .delete(portfolioSimulations)
-      .where(eq(portfolioSimulations.id, simId))
+      .where(and(eq(portfolioSimulations.id, simId), eq(portfolioSimulations.userUid, req.user!.uid)))
       .returning();
     if (!deleted.length) {
       return res.status(404).json({ error: 'Симуляция портфеля не найдена.' });
@@ -636,11 +647,12 @@ app.post('/api/scheduler/run-now', requireAuth, async (_req: AuthRequest, res) =
 });
 
 // Paper Trading Journal CRUD
-app.get('/api/paper-trades', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/paper-trades', requireAuth, async (req: AuthRequest, res) => {
   try {
     const rows = await db
       .select()
       .from(paperTrades)
+      .where(eq(paperTrades.userUid, req.user!.uid))
       .orderBy(desc(paperTrades.createdAt))
       .limit(200);
     res.json(rows);
@@ -740,7 +752,7 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
       return res.status(400).json({ error: 'Некорректный идентификатор сделки.' });
     }
 
-    const [existing] = await db.select().from(paperTrades).where(eq(paperTrades.id, id)).limit(1);
+    const [existing] = await db.select().from(paperTrades).where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid))).limit(1);
     if (!existing) {
       return res.status(404).json({ error: 'Сделка не найдена.' });
     }
@@ -750,7 +762,7 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
       const [updated] = await db
         .update(paperTrades)
         .set({ status: 'CANCELLED', closedAt: new Date() })
-        .where(eq(paperTrades.id, id))
+        .where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid)))
         .returning();
       return res.json(updated);
     }
@@ -829,7 +841,7 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
         notes,
         closedAt: new Date(),
       })
-      .where(eq(paperTrades.id, id))
+      .where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid)))
       .returning();
 
     res.json(updated);
@@ -845,7 +857,7 @@ app.delete('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'Некорректный идентификатор сделки.' });
     }
-    const deleted = await db.delete(paperTrades).where(eq(paperTrades.id, id)).returning({ id: paperTrades.id });
+    const deleted = await db.delete(paperTrades).where(and(eq(paperTrades.id, id), eq(paperTrades.userUid, req.user!.uid))).returning({ id: paperTrades.id });
     if (deleted.length === 0) {
       return res.status(404).json({ error: 'Сделка не найдена.' });
     }
