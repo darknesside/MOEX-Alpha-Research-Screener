@@ -25,6 +25,7 @@ import {
   strategies,
 } from './src/db/schema.ts';
 import { WorkspaceRequest, attachWorkspace, requireAdmin } from './src/middleware/workspace.ts';
+import { createConcurrencyLimiter, createRateLimiter } from './src/middleware/publicLimits.ts';
 import {
   ensureMarketRepositorySeeded,
   runFullDataQualityAudit,
@@ -69,6 +70,11 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
+
+// Public compute endpoints: six requests/minute per IP+session, one active job per session,
+// and no more than four active jobs across the server process.
+const computeRateLimit = createRateLimiter({ windowMs: 60_000, maxRequests: 6 });
+const computeConcurrency = createConcurrencyLimiter({ maxConcurrent: 4, maxConcurrentPerSession: 1 });
 
 // Проверка доступности сервиса (health check)
 app.get('/api/health', (_req, res) => {
@@ -226,7 +232,7 @@ app.patch('/api/strategies/:code/status', attachWorkspace, requireAdmin, async (
 });
 
 // Backtest Engine
-app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res) => {
+app.post('/api/backtest/run', attachWorkspace, computeRateLimit, computeConcurrency, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body as BacktestRequest;
     if (!body?.strategyCode || !body?.params || !body?.dateFrom || !body?.dateTo || !body?.trainEndDate) {
@@ -343,7 +349,7 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
 });
 
 // 2D Grid-Search Parameter Optimizer (OOS Heatmap)
-app.post('/api/backtest/grid-search', attachWorkspace, async (req: WorkspaceRequest, res) => {
+app.post('/api/backtest/grid-search', attachWorkspace, computeRateLimit, computeConcurrency, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body as GridSearchRequest;
     const base = body?.baseRequest;
@@ -407,7 +413,7 @@ app.get('/api/research/experiments', attachWorkspace, async (req: WorkspaceReque
 });
 
 // Portfolio Simulator
-app.post('/api/portfolio/simulate', attachWorkspace, async (req: WorkspaceRequest, res) => {
+app.post('/api/portfolio/simulate', attachWorkspace, computeRateLimit, computeConcurrency, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body as PortfolioSimRequest;
     if (
