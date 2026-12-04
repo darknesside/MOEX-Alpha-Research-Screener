@@ -50,9 +50,9 @@ interface DataOverviewResponse {
     effectiveTradeDate: string;
     isRestatement: boolean;
     pe: number;
-    evEbitda: number;
-    fcfYield: number;
-    debtEbitda: number;
+    evEbitda: number | null;
+    fcfYield: number | null;
+    debtEbitda: number | null;
   }>;
   ingestionLogs: Array<{
     id: number;
@@ -679,7 +679,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
                       {filteredPit.map((p, i) => {
-                        const isNetCash = p.evEbitda < 0 && p.debtEbitda <= 0;
+                        const isNetCash = p.evEbitda !== null && p.debtEbitda !== null && p.evEbitda < 0 && p.debtEbitda <= 0;
                         const stale = isStaleDate(p.effectiveTradeDate);
                         return (
                           <tr key={`${p.secid}_${p.reportPeriod}_${i}`}>
@@ -696,10 +696,10 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
                             </td>
                             <td className="py-2 px-3 text-right">{p.pe.toFixed(2)}x</td>
                             <td className={`py-2 px-3 text-right ${isNetCash ? 'text-teal-700' : ''}`}>
-                              {p.evEbitda.toFixed(2)}x{isNetCash ? ' (Net Cash)' : ''}
+                              {p.evEbitda === null ? '—' : `${p.evEbitda.toFixed(2)}x`}{isNetCash ? ' (Net Cash)' : ''}
                             </td>
-                            <td className="py-2 px-3 text-right">{p.fcfYield.toFixed(1)}%</td>
-                            <td className="py-2 px-3 text-right">{p.debtEbitda.toFixed(2)}x</td>
+                            <td className="py-2 px-3 text-right">{p.fcfYield === null ? '—' : `${p.fcfYield.toFixed(1)}%`}</td>
+                            <td className="py-2 px-3 text-right">{p.debtEbitda === null ? '—' : `${p.debtEbitda.toFixed(2)}x`}</td>
                           </tr>
                         );
                       })}
