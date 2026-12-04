@@ -35,6 +35,38 @@ describe('H7 independent research validation', () => {
   });
 
 
+
+  it('keeps Engle-Granger false positives bounded on independent random walks', () => {
+    const random = seededNoise(20261204);
+    const rejectionRate = (sampleSize: number, replications: number) => {
+      let rejected = 0;
+      for (let replication = 0; replication < replications; replication++) {
+        const logA: number[] = [];
+        const logB: number[] = [];
+        let walkA = 0;
+        let walkB = 0;
+        for (let i = 0; i < sampleSize; i++) {
+          walkA += random();
+          logA.push(walkA);
+        }
+        for (let i = 0; i < sampleSize; i++) {
+          walkB += random();
+          logB.push(walkB);
+        }
+        const result = runEngleGrangerTest(logA, logB);
+        if (result?.rejectsNoCointegrationAt5Pct) rejected++;
+      }
+      return rejected / replications;
+    };
+
+    // Independent I(1) series are a known non-cointegrated null case.
+    // The loose ceiling is a regression guard, not a claim of exact 5% calibration.
+    const smallSampleRate = rejectionRate(40, 500);
+    const largerSampleRate = rejectionRate(120, 500);
+    assert.ok(smallSampleRate <= 0.12, `40-observation false-positive rate: ${smallSampleRate}`);
+    assert.ok(largerSampleRate <= 0.10, `120-observation false-positive rate: ${largerSampleRate}`);
+  });
+
   it('summarizes walk-forward robustness using only folds that actually traded', () => {
     const summary = summarizeH7WalkForwardFolds([
       { trades: 0, meanNetPct: 0 },
