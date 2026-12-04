@@ -96,6 +96,29 @@ export interface H7ResearchPairDiagnostic {
   status: string;
 }
 
+export interface H4EarningsSensitivityRow {
+  secid: string;
+  reportPeriod: string;
+  publicationDate: string;
+  effectiveTradeDate: string;
+  pitAgeDays: number;
+  currentPrice: number;
+  publicationPrice: number;
+  currentImpliedPe: number;
+  historicalMeanPe: number;
+  historicalSdPe: number;
+  currentPeZ: number;
+  h4PeThreshold: number;
+  earningsDeclineToEraseDiscountPct: number;
+  passesCurrentH4PeThreshold: boolean;
+  earningsScenarios: Array<{
+    earningsChangePct: number;
+    impliedPe: number;
+    peZ: number;
+    passesH4PeThreshold: boolean;
+  }>;
+}
+
 export interface H1DividendContractDiagnostic {
   futureSecid: string;
   underlyingSecid: string;
@@ -129,6 +152,13 @@ export interface ScreenerDiagnostics {
     brokerBorrowSpreadPct: number;
   };
   strategies: ScreenerFunnelRow[];
+  h4EarningsSensitivity?: {
+    methodology: string;
+    asOfDate: string;
+    zThreshold: number;
+    signalRulesChanged: boolean;
+    rows: H4EarningsSensitivityRow[];
+  };
   h1DividendFairBasis?: {
     methodology: string;
     asOfDate: string;
@@ -407,6 +437,51 @@ export function ScreenerView({
               <p className="text-[11px] text-slate-500">
                 Счётчики показывают причины отсева на текущей дате, а не независимые доли: один кандидат прекращает проверку на первом непройденном фильтре. Для закрытых гипотез диагностика не строится.
               </p>
+              {diagnostics.h4EarningsSensitivity && (
+                <div className="mt-5 border-t border-slate-200 pt-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-800">H4 · Чувствительность оценки к снижению прибыли</h3>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      PIT-срез на {diagnostics.h4EarningsSensitivity.asOfDate}; показаны до 15 бумаг с наименьшим текущим P/E Z-score.
+                      Текущая оценка предполагает неизменную прибыль с последней опубликованной отчётности. Таблица показывает, какое снижение EPS устранит дисконт и как меняется Z-score при шоках прибыли.
+                      Это диагностика устойчивости, не новый фильтр сигналов.
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[850px] text-xs text-left">
+                      <thead className="text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2 pr-3">Тикер</th>
+                          <th className="py-2 px-2 text-right">Отчёт / возраст</th>
+                          <th className="py-2 px-2 text-right">P/E сейчас</th>
+                          <th className="py-2 px-2 text-right">Ист. среднее</th>
+                          <th className="py-2 px-2 text-right">Z-score</th>
+                          <th className="py-2 px-2 text-right">Порог P/E</th>
+                          <th className="py-2 px-2 text-right">Снижение EPS до снятия дисконта</th>
+                          <th className="py-2 px-2">Статус</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {diagnostics.h4EarningsSensitivity.rows.slice(0, 15).map((row) => (
+                          <tr key={row.secid} className="border-b border-slate-100 last:border-0">
+                            <td className="py-2 pr-3 font-medium text-slate-800">{row.secid}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{row.reportPeriod} · {row.pitAgeDays} дн.</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{row.currentImpliedPe.toFixed(1)}x</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{row.historicalMeanPe.toFixed(1)}x</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{row.currentPeZ.toFixed(2)}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{row.h4PeThreshold.toFixed(1)}x</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{row.earningsDeclineToEraseDiscountPct.toFixed(1)}%</td>
+                            <td className="py-2 px-2">{row.passesCurrentH4PeThreshold ? 'Проходит P/E порог' : 'Не проходит P/E порог'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    EPS-шоки: −30%, −20%, −10%, 0%, +10%, +20%. При расчёте не прогнозируется будущая прибыль: это механическая чувствительность последнего PIT P/E при неизменной цене.
+                  </p>
+                </div>
+              )}
               {diagnostics.h1DividendFairBasis && (
                 <div className="mt-5 border-t border-slate-200 pt-4 space-y-3">
                   <div>

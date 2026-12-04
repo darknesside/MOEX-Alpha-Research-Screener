@@ -97,9 +97,10 @@ async function bootstrapIfNeeded() {
       latestDetails !== null &&
       typeof latestDetails === 'object' &&
       'h7ResearchValidation' in latestDetails &&
-      'h1DividendFairBasis' in latestDetails;
+      'h1DividendFairBasis' in latestDetails &&
+      'h4EarningsSensitivity' in latestDetails;
 
-    // Existing installations may have older diagnostics without the H7/H1 research validation payloads.
+    // Existing installations may have older diagnostics without the H7/H1/H4 research validation payloads.
     // Run one refresh on first workspace load after this upgrade; subsequent opens do not rerun it.
     if (expCount < 7 || !hasH7ResearchValidation) {
       const dataset = await loadMarketDataset();
