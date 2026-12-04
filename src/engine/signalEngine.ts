@@ -481,8 +481,15 @@ export function evaluateSignalsWithStats(
         if (snapshots.length < 2) continue;
 
         const latestPit = snapshots[snapshots.length - 1];
-        if (latestPit.pe <= 0) continue;
-        // Skip negative-EBITDA distressed issuers while keeping positive net-cash companies (EV < 0, Debt/EBITDA <= 0)
+        if (
+          !Number.isFinite(latestPit.pe) ||
+          latestPit.pe <= 0 ||
+          latestPit.evEbitda === null ||
+          latestPit.fcfYield === null ||
+          latestPit.debtEbitda === null
+        ) continue;
+        // Missing leverage / cash-flow coverage must never be interpreted as zero debt or high FCF yield.
+        // Skip negative-EBITDA distressed issuers while keeping positive net-cash companies.
         if (latestPit.evEbitda < 0 && latestPit.debtEbitda > 0) continue;
 
         const pitAgeDays = Math.round(
