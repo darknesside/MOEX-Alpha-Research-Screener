@@ -594,6 +594,7 @@ export function evaluateSignalsWithStats(
             riskNotes: [
               `Использована отчётность ${latestPit.standard} за ${latestPit.reportPeriod} (дата в источнике ${latestPit.publicationDate}; применение с ${latestPit.effectiveTradeDate})`,
               'Источник Smart-Lab отдаёт текущую таблицу исторических показателей без доступной истории версий; ретроспективные пересчёты/рестейтменты не исключены, строгий PIT не подтверждён',
+              'Implied P/E пересчитывается пропорционально изменению цены при предположении неизменной EPS после отчёта; фактическая прибыль могла измениться',
               'Фундаментальная недооценка может сохраняться дольше горизонта сделки',
               `FCF Yield: ${latestPit.fcfYield.toFixed(1)}%, Debt/EBITDA: ${latestPit.debtEbitda.toFixed(2)}x${netCashNote}`,
             ],
@@ -602,6 +603,7 @@ export function evaluateSignalsWithStats(
               publicationDate: latestPit.publicationDate,
               pitSourceVersioned: false,
               strictPitVerified: false,
+              epsAssumedUnchangedSinceReport: true,
               impliedPe: Number(impliedPeToday.toFixed(2)),
               histMeanPe: Number(meanPe.toFixed(2)),
               fcfYield: latestPit.fcfYield,
