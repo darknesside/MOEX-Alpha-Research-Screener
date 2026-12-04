@@ -349,7 +349,7 @@ export function validateH7PairResearch(dataset: MarketDataset, pair: PairDefinit
   });
   const stable = hedgeStability.betaCvPct !== null && hedgeStability.betaCvPct <= 25;
   const cointegrated = cointegration?.rejectsNoCointegrationAt5Pct === true;
-  const meanReverting = halfLife.status === 'estimated' && halfLife.halfLifeDays !== null && halfLife.halfLifeDays <= 20;
+  const meanReverting = halfLife.status === 'estimated' && halfLife.halfLifeSessions !== null && halfLife.halfLifeSessions <= 20;
   const positiveNet = walkForward.tradesCount >= 20 && (walkForward.meanNetReturnPct ?? -Infinity) > 0;
   return {
     pair: pair.label,
