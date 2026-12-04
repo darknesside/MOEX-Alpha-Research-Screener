@@ -402,6 +402,10 @@ export function evaluateSignalsWithStats(
             reasonSummary: `${inst.shortName} отклонилась от сектора «${inst.sector}» (beta=${beta.toFixed(2)}, corr=${corr.toFixed(2)}, 3д residual=${(latestCumRes * 100).toFixed(2)}%, Z=${zScore.toFixed(2)}).`,
             riskNotes: [
               `Остаточная дисперсия сектора (корр. ${corr.toFixed(2)})`,
+              'Классификация сектора не Point-in-Time: исторические даты используют текущую метку сектора, возможен bias при переклассификации эмитента',
+              mode === 'sector_index'
+                ? 'Бенчмарк — текущий отраслевой индекс; историческая PIT-методика состава индекса отдельно не подтверждена'
+                : 'Бенчмарк — равновзвешенная корзина доступных на дату бумаг; исторические веса по капитализации отсутствуют',
               direction === 'Short' ? 'Ограничения маржинального шорта и ставка РЕПО ЦБ РФ' : 'Риск корпоративных новостей по эмитенту',
               `Средний дневной оборот ${(avgTurn20 / 1e9).toFixed(2)} млрд ₽${atrPct ? ` · ATR(14): ${atrPct.toFixed(2)}%` : ''}`,
             ],
@@ -413,6 +417,8 @@ export function evaluateSignalsWithStats(
               corr: Number(corr.toFixed(3)),
               residual3dPct: Number((latestCumRes * 100).toFixed(2)),
               benchmarkMode: mode,
+              sectorClassificationPIT: false,
+              historicalMarketCapWeightsAvailable: false,
               ...(atrPct !== null ? { atrPct } : {}),
             },
           });
