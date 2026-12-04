@@ -1112,9 +1112,9 @@ export function runBacktestOnDataset(
     .sort((a, b) => b.netReturnPct - a.netReturnPct);
 
   // OOS ticker breakdown: only TEST trades may support instrument-level verification.
-  const testTrades = trades.filter((t) => t.split === 'TEST');
+  const oosTickerTrades = trades.filter((t) => t.split === 'TEST');
   const byTestTicker = new Map<string, InternalTrade[]>();
-  for (const t of testTrades) {
+  for (const t of oosTickerTrades) {
     const key = t.strategyCode === 'H7' && t.pairSecid ? `${t.secid}/${t.pairSecid}` : t.secid;
     if (!byTestTicker.has(key)) byTestTicker.set(key, []);
     byTestTicker.get(key)!.push(t);
