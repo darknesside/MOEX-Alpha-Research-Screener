@@ -29,7 +29,7 @@ export function getH4PitPeriodFrequency(reportPeriod: string): string {
   if (/[- ]?Q[1-4]/.test(clean)) return 'quarterly';
   if (/[- ]?H1/.test(clean)) return 'half_year';
   if (/[- ]?9M/.test(clean)) return 'nine_month';
-  if (/^(?:\\d{4}Y|\\d{4}[- ]?FY|\\d{4})$/.test(clean)) return 'annual';
+  if (/^(?:\d{4}Y|\d{4}[- ]?FY|\d{4})$/.test(clean)) return 'annual';
   return 'unknown';
 }
 
