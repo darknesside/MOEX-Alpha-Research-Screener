@@ -290,10 +290,12 @@ export function evaluateSignalsWithStats(
 
       // --- H2: Stock vs Sector (Leave-One-Out Basket or Sector Index) ---
       if (strategyCode === 'H2') {
-        const mode = params.benchmarkMode ?? 'equal_weight_basket';
         // Historical point-in-time market capitalization is not available in the dataset.
-        // Do not silently substitute turnover weights for a cap-weighted benchmark.
-        if (mode === 'cap_weight_basket') continue;
+        // Legacy cap-weight settings are explicitly downgraded to equal weights, never turnover weights.
+        const mode =
+          params.benchmarkMode === 'cap_weight_basket'
+            ? 'equal_weight_basket'
+            : (params.benchmarkMode ?? 'equal_weight_basket');
         const peerMetas = equityMetas.filter((p) => p.sector === inst.sector && p.secid !== inst.secid);
         const sectorIdxSecid = SECTOR_INDEX_MAP[inst.sector] ?? 'IMOEX';
 
