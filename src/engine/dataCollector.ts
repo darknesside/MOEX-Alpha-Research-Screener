@@ -1884,7 +1884,7 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
     } else {
       freshPitCount++;
     }
-    if (latest.evEbitda < 0 && latest.debtEbitda <= 0) {
+    if (latest.evEbitda !== null && latest.debtEbitda !== null && latest.evEbitda < 0 && latest.debtEbitda <= 0) {
       netCashTickers.push(eqInst.secid);
     }
   }
