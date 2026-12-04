@@ -1,6 +1,6 @@
 /**
  * @file Корневой компонент пользовательского интерфейса MOEX-Alpha-Research.
- * Реализует боковую навигацию (6 модулей), синхронизацию с MOEX ISS,
+ * Реализует боковую навигацию (7 модулей), синхронизацию с MOEX ISS,
  * глобальное состояние активных сигналов, гипотез и выбранного брокерского тарифа.
  */
 import React, { useCallback, useEffect, useState } from 'react';
@@ -16,7 +16,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { AuthProvider, useAuth } from './context/AuthContext.tsx';
+import { ApiProvider, useApi } from './context/ApiContext.tsx';
 import { ScreenerSignalRow, ScreenerView } from './components/ScreenerView.tsx';
 import { SignalCardModal } from './components/SignalCardModal.tsx';
 import { BacktestLabView, StrategyMeta } from './components/BacktestLabView.tsx';
@@ -40,7 +40,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
 
 /** Основная рабочая оболочка с навигацией по разделам и загрузкой данных скринера. */
 function WorkspaceShell() {
-  const { apiFetch, user, authLoading, signIn, signOut } = useAuth();
+  const { apiFetch } = useApi();
   const [activeTab, setActiveTab] = useState<NavTab>('screener');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -83,8 +83,8 @@ function WorkspaceShell() {
   }, [apiFetch]);
 
   useEffect(() => {
-    if (user) loadWorkspaceData();
-  }, [loadWorkspaceData, user]);
+    loadWorkspaceData();
+  }, [loadWorkspaceData]);
 
   const handleRefreshScreener = async () => {
     setRefreshing(true);
@@ -113,35 +113,6 @@ function WorkspaceShell() {
   };
 
   const currentNavLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? '';
-
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-600">
-        Проверка авторизации...
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
-        <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
-          <div className="text-xl font-bold text-slate-900">MOEX Alpha</div>
-          <p className="mt-2 text-sm text-slate-600">
-            Войдите через Google, чтобы открыть исследовательское рабочее пространство.
-          </p>
-          {globalError && <p className="mt-4 text-sm text-red-700">{globalError}</p>}
-          <button
-            type="button"
-            onClick={() => void signIn().catch((err) => setGlobalError(err instanceof Error ? err.message : 'Не удалось выполнить вход.'))}
-            className="mt-6 w-full rounded-md bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-700"
-          >
-            Войти через Google
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
@@ -249,14 +220,6 @@ function WorkspaceShell() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden sm:inline text-xs text-slate-500">{user.email}</span>
-            <button
-              type="button"
-              onClick={() => void signOut().catch((err) => setGlobalError(err instanceof Error ? err.message : 'Не удалось выйти.'))}
-              className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
-            >
-              Выйти
-            </button>
             <button
               type="button"
               onClick={() => setActiveTab('help')}
@@ -338,11 +301,11 @@ function WorkspaceShell() {
   );
 }
 
-/** Корневой компонент приложения, оборачивающий интерфейс в провайдер API-контекста. */
+/** Корневой компонент приложения с общим API-клиентом без экрана входа. */
 export default function App() {
   return (
-    <AuthProvider>
+    <ApiProvider>
       <WorkspaceShell />
-    </AuthProvider>
+    </ApiProvider>
   );
 }
