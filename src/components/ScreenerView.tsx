@@ -43,11 +43,44 @@ export interface ScreenerSignalRow {
   paramsSnapshot?: Record<string, unknown>;
 }
 
+export interface ScreenerFunnelRow {
+  strategyCode: string;
+  strategyName: string;
+  candidateCount: number;
+  validDataCount: number;
+  insufficientHistoryCount: number;
+  dividendFilteredCount: number;
+  atrFilteredCount: number;
+  liquidityFilteredCount: number;
+  modelDataFilteredCount: number;
+  correlationFilteredCount: number;
+  regimeFilteredCount: number;
+  zScoreEvaluatedCount: number;
+  thresholdPassedCount: number;
+  signalsGenerated: number;
+  oosTrades: number;
+  positiveOosExpectancy: boolean;
+}
+
+export interface ScreenerDiagnostics {
+  signalDate: string;
+  generatedAt: string;
+  costAssumptions: {
+    commissionBuyBps: number;
+    commissionSellBps: number;
+    slippageModel: string;
+    slippageBps: number;
+    brokerBorrowSpreadPct: number;
+  };
+  strategies: ScreenerFunnelRow[];
+}
+
 /** Представление ежедневного скринера с пересчётом чистой доходности под выбранный брокерский тариф. */
 export function ScreenerView({
   signals,
   signalDate,
   plannedEntryDate,
+  diagnostics,
   loading,
   refreshing,
   onRefresh,
@@ -59,6 +92,7 @@ export function ScreenerView({
   signals: ScreenerSignalRow[];
   signalDate: string;
   plannedEntryDate: string;
+  diagnostics?: ScreenerDiagnostics | null;
   loading: boolean;
   refreshing: boolean;
   onRefresh: () => void;
@@ -237,6 +271,73 @@ export function ScreenerView({
   return (
     <div className="space-y-6">
       {/* KPI Strip — single clean container with hairline dividers */}
+      <details className="bg-white border border-slate-200 rounded-md">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800 flex items-center justify-between">
+          <span>Диагностика воронки сигналов</span>
+          <span className="text-xs font-normal text-slate-500">
+            {diagnostics ? `Данные за ${diagnostics.signalDate}` : 'Ещё не рассчитана'}
+          </span>
+        </summary>
+        <div className="border-t border-slate-200 p-4 space-y-3">
+          {diagnostics ? (
+            <>
+              <div className="text-xs text-slate-500">
+                Издержки эталонного теста: комиссия {diagnostics.costAssumptions.commissionBuyBps.toFixed(2)} б.п. на вход и {diagnostics.costAssumptions.commissionSellBps.toFixed(2)} б.п. на выход · проскальзывание {diagnostics.slippageBps.toFixed(1)} б.п. на сторону ({diagnostics.costAssumptions.slippageModel}) · спред фондирования {diagnostics.costAssumptions.brokerBorrowSpreadPct.toFixed(1)}% годовых.
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[1050px] text-xs text-left">
+                  <thead className="text-slate-500 border-b border-slate-200">
+                    <tr>
+                      <th className="py-2 pr-3">Гипотеза</th>
+                      <th className="py-2 px-2 text-right">Кандидаты</th>
+                      <th className="py-2 px-2 text-right">Данные OK</th>
+                      <th className="py-2 px-2 text-right">Нет истории</th>
+                      <th className="py-2 px-2 text-right">Ликвидность</th>
+                      <th className="py-2 px-2 text-right">Дивиденды</th>
+                      <th className="py-2 px-2 text-right">ATR</th>
+                      <th className="py-2 px-2 text-right">Нет факторов/PIT</th>
+                      <th className="py-2 px-2 text-right">Корреляция</th>
+                      <th className="py-2 px-2 text-right">Z проверено</th>
+                      <th className="py-2 px-2 text-right">Порог пройден</th>
+                      <th className="py-2 px-2 text-right">Сигналы</th>
+                      <th className="py-2 px-2 text-right">OOS сделок</th>
+                      <th className="py-2 px-2">OOS матожидание</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {diagnostics.strategies.map((row) => (
+                      <tr key={row.strategyCode} className="border-b border-slate-100 last:border-0">
+                        <td className="py-2 pr-3 font-medium text-slate-800">{row.strategyCode} · {row.strategyName}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.candidateCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.validDataCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.insufficientHistoryCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.liquidityFilteredCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.dividendFilteredCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.atrFilteredCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.modelDataFilteredCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.correlationFilteredCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.zScoreEvaluatedCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.thresholdPassedCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums font-semibold">{row.signalsGenerated}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.oosTrades}</td>
+                        <td className={`py-2 px-2 font-medium ${row.positiveOosExpectancy ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {row.oosTrades > 0 ? (row.positiveOosExpectancy ? 'Положительное' : 'Отрицательное') : 'Нет сделок'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Счётчики показывают причины отсева на текущей дате, а не независимые доли: один кандидат прекращает проверку на первом непройденном фильтре. Для закрытых гипотез диагностика не строится.
+              </p>
+            </>
+          ) : (
+            <p className="text-xs text-slate-500">Диагностика появится после первого пересчёта скринера. Нажмите «Обновить сигналы».</p>
+          )}
+        </div>
+      </details>
+
       <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
         <div className="p-4">
           <div className="text-xs text-slate-500">Активных сигналов</div>
