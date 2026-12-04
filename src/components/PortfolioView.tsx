@@ -535,10 +535,10 @@ export function PortfolioView() {
                 value={slippageBps}
                 onChange={(e) => setSlippageBps(Number(e.target.value))}
                 className="w-14 border border-slate-300 rounded px-2 py-1"
-                title="Фиксированное проскальзывание на каждую сторону. В BacktestLab используется отдельная liquidity-модель, здесь она не применяется."
+                title="Базовое проскальзывание на сторону; фактическое значение корректируется по среднему обороту инструмента по liquidity-модели."
               />
-              <span className="text-[10px] text-slate-500" title="Портфельный симулятор применяет фиксированное проскальзывание на сторону; исторический бэктест использует liquidity-модель, зависящую от оборота.">
-                фикс. на сторону; не liquidity-модель
+              <span className="text-[10px] text-slate-500" title="Портфельный симулятор и BacktestLab используют liquidity-модель, зависящую от среднего оборота за последние 20 сессий.">
+                база liquidity-модели на сторону
               </span>
               <input
                 type="date"
