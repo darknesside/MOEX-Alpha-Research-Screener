@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { Play, AlertTriangle, CheckCircle2, XCircle, Lock, Grid3X3 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext.tsx';
+import { useApi } from '../context/ApiContext.tsx';
 import {
   BacktestOutput,
   BacktestRequest,
@@ -43,7 +43,7 @@ export function BacktestLabView({
   strategies: StrategyMeta[];
   onExperimentSaved: () => void;
 }) {
-  const { apiFetch } = useAuth();
+  const { apiFetch } = useApi();
   const [selectedCode, setSelectedCode] = useState<string>('H2');
   const currentStrat = strategies.find((s) => s.code === selectedCode) ?? strategies[0];
 
