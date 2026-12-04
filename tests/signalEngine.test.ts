@@ -133,6 +133,9 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const longSber = longSignals.find((s) => s.secid === 'SBER');
     assert.ok(longSber);
     assert.equal(longSber.direction, 'Long');
+    assert.equal(longSber.paramsSnapshot.sectorClassificationPIT, false);
+    assert.equal(longSber.paramsSnapshot.historicalMarketCapWeightsAvailable, false);
+    assert.ok(longSber.riskNotes.some((note) => note.includes('не Point-in-Time')));
 
     const shortAllowed = evaluateSignalsForDate(
       ds,
