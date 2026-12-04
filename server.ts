@@ -86,8 +86,14 @@ async function bootstrapIfNeeded() {
       .select({ value: count() })
       .from(researchExperiments)
       .where(eq(researchExperiments.userUid, 'system-seed'));
+    const [{ value: funnelCount }] = await db
+      .select({ value: count() })
+      .from(ingestionLogs)
+      .where(and(eq(ingestionLogs.sourceCode, 'screener'), eq(ingestionLogs.runType, 'signal-funnel')));
 
-    if (expCount < 7) {
+    // Existing installations may already have seeded experiments but predate the funnel.
+    // Run one refresh on first workspace load so the diagnostics panel is populated automatically.
+    if (expCount < 7 || funnelCount === 0) {
       const dataset = await loadMarketDataset();
       await refreshDailyScreener(dataset);
     }
