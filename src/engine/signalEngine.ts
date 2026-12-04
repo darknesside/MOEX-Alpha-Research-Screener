@@ -216,6 +216,14 @@ export interface SignalEvaluationResult {
   regimeFilteredCount: number;
   dividendFilteredCount: number;
   atrFilteredCount: number;
+  candidateCount: number;
+  validDataCount: number;
+  insufficientHistoryCount: number;
+  liquidityFilteredCount: number;
+  modelDataFilteredCount: number;
+  correlationFilteredCount: number;
+  zScoreEvaluatedCount: number;
+  thresholdPassedCount: number;
 }
 
 /**
@@ -242,12 +250,20 @@ export function evaluateSignalsWithStats(
   let regimeFilteredCount = 0;
   let dividendFilteredCount = 0;
   let atrFilteredCount = 0;
+  let candidateCount = 0;
+  let validDataCount = 0;
+  let insufficientHistoryCount = 0;
+  let liquidityFilteredCount = 0;
+  let modelDataFilteredCount = 0;
+  let correlationFilteredCount = 0;
+  let zScoreEvaluatedCount = 0;
+  let thresholdPassedCount = 0;
 
   // Market Regime Filter via real MOEX RVI Volatility Index
   const rviBar = dataset.barBySecidDate.get('RVI')?.get(dateStr);
   const currentRvi = rviBar?.close ?? null;
   if (useRegimeFilter && currentRvi !== null && currentRvi > maxRvi) {
-    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0 };
+    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0, candidateCount: 0, validDataCount: 0, insufficientHistoryCount: 0, liquidityFilteredCount: 0, modelDataFilteredCount: 0, correlationFilteredCount: 0, zScoreEvaluatedCount: 0, thresholdPassedCount: 0 };
   }
 
   // Evaluate Equities for H2, H3, H4, H5, H6
@@ -259,10 +275,12 @@ export function evaluateSignalsWithStats(
         (!inst.delistingDate || dateStr <= inst.delistingDate)
     );
 
+    candidateCount += equityMetas.length;
     for (const inst of equityMetas) {
       const dateMap = dataset.barBySecidDate.get(inst.secid);
       const barToday = dateMap?.get(dateStr);
-      if (!barToday || !barToday.isValid) continue;
+      if (!barToday || !barToday.isValid) { modelDataFilteredCount++; continue; }
+      validDataCount++;
 
       // Dividend ex-date guard (prevents false mean-reversion triggers on dividend gaps)
       const nearExDate = hasUpcomingDividendCutoff(dataset, inst.secid, dateStr, skipDivDays);
@@ -273,7 +291,7 @@ export function evaluateSignalsWithStats(
 
       const stockBars = dataset.barsBySecid.get(inst.secid) ?? [];
       const barIdx = dataset.barIdxMapBySecid.get(inst.secid)?.get(dateStr) ?? -1;
-      if (barIdx < lookback + 3) continue;
+      if (barIdx < lookback + 3) { insufficientHistoryCount++; continue; }
 
       const atrPct = computeAtrPct(stockBars, barIdx, 14);
       if (maxAtrPct !== null && atrPct !== null && atrPct > maxAtrPct) {
@@ -282,7 +300,7 @@ export function evaluateSignalsWithStats(
       }
 
       const avgTurn20 = getAvgTurnover(stockBars, barIdx, 20);
-      if (avgTurn20 < minTurnover) continue;
+      if (avgTurn20 < minTurnover) { liquidityFilteredCount++; continue; }
 
       const turnoverRatio40d = getTurnoverRatio40d(stockBars, barIdx);
       const dataQualityFlag: 'OK' | 'Data Warning' =
@@ -394,11 +412,11 @@ export function evaluateSignalsWithStats(
           params.factorCode && params.factorCode !== 'AUTO_EXPORT'
             ? params.factorCode
             : COMMODITY_FACTOR_MAP[inst.secid];
-        if (!factorSecid) continue;
+        if (!factorSecid) { modelDataFilteredCount++; continue; }
 
         const factorMap = dataset.barBySecidDate.get(factorSecid);
         const fxMap = dataset.barBySecidDate.get('USDRUB');
-        if (!factorMap || !fxMap) continue;
+        if (!factorMap || !fxMap) { modelDataFilteredCount++; continue; }
 
         const alignedPoints: Array<{ stockAdj: number; factorClose: number; fxClose: number }> = [];
         const startIdx = Math.max(0, barIdx - lookback - 4);
@@ -426,7 +444,7 @@ export function evaluateSignalsWithStats(
           factorRubRets.push((cur.factorClose * cur.fxClose) / (prev.factorClose * prev.fxClose) - 1);
         }
 
-        if (stockRets.length < 20) continue;
+        if (stockRets.length < 20) { modelDataFilteredCount++; continue; }
         const { beta, corr } = computeBetaAndCorr(factorRubRets, stockRets);
         const residuals = stockRets.map((r, i) => r - beta * factorRubRets[i]);
         const cumRes3d: number[] = [];
@@ -488,7 +506,7 @@ export function evaluateSignalsWithStats(
             if (rankDiff !== 0) return rankDiff;
             return a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
           });
-        if (snapshots.length < 2) continue;
+        if (snapshots.length < 2) { modelDataFilteredCount++; continue; }
 
         // The newest published report is authoritative: do not fall back to stale positive
         // earnings if that report is loss-making or lacks required H4 metrics.
@@ -499,16 +517,16 @@ export function evaluateSignalsWithStats(
           latestPit.evEbitda === null ||
           latestPit.fcfYield === null ||
           latestPit.debtEbitda === null
-        ) continue;
+        ) { modelDataFilteredCount++; continue; }
         // Missing leverage / cash-flow coverage must never be interpreted as zero debt or high FCF yield.
         // Skip negative-EBITDA distressed issuers while keeping positive net-cash companies.
-        if (latestPit.evEbitda < 0 && latestPit.debtEbitda > 0) continue;
+        if (latestPit.evEbitda < 0 && latestPit.debtEbitda > 0) { modelDataFilteredCount++; continue; }
 
         const pitAgeDays = Math.round(
           (Date.parse(`${dateStr}T00:00:00Z`) - Date.parse(`${latestPit.publicationDate}T00:00:00Z`)) /
             86400_000
         );
-        if (pitAgeDays > 550) continue;
+        if (pitAgeDays > 550) { modelDataFilteredCount++; continue; }
 
         let pubBar = dataset.barBySecidDate.get(inst.secid)?.get(latestPit.effectiveTradeDate);
         if (!pubBar) {
@@ -520,17 +538,19 @@ export function evaluateSignalsWithStats(
             }
           }
         }
-        if (!pubBar || pubBar.adjClose <= 0) continue;
+        if (!pubBar || pubBar.adjClose <= 0) { modelDataFilteredCount++; continue; }
 
         const impliedPeToday = latestPit.pe * (barToday.adjClose / pubBar.adjClose);
         const histPeValues = snapshots.map((s) => s.pe).filter((pe) => pe > 0);
-        if (histPeValues.length < 2) continue;
+        if (histPeValues.length < 2) { modelDataFilteredCount++; continue; }
 
         const meanPe = mean(histPeValues);
         const sdPe = Math.max(0.4, stdDev(histPeValues));
         const peZ = (impliedPeToday - meanPe) / sdPe;
 
+        zScoreEvaluatedCount++;
         if (peZ <= -zThresh && latestPit.fcfYield > 5 && latestPit.debtEbitda < 2.8) {
+          thresholdPassedCount++;
           const strength = Math.min(95, Math.round(48 + (Math.abs(peZ) - zThresh) * 22));
           const netCashNote =
             latestPit.evEbitda < 0 && latestPit.debtEbitda <= 0
@@ -646,6 +666,7 @@ export function evaluateSignalsWithStats(
         i.listingStartDate <= dateStr &&
         (!i.delistingDate || i.delistingDate >= dateStr)
     );
+    candidateCount += futures.length;
     const keyRatePct = getKeyRateForDate(dataset, dateStr) ?? 16.0;
     const daysToExpiry = calcDaysToQuarterlyFortsExpiry(dateStr);
     const prevExpiryDate = getPrevQuarterlyFortsExpiry(dateStr);
@@ -669,18 +690,19 @@ export function evaluateSignalsWithStats(
 
       const futBars = dataset.barsBySecid.get(fut.secid) ?? [];
       const fIdx = dataset.barIdxMapBySecid.get(fut.secid)?.get(dateStr) ?? -1;
-      if (fIdx < lookback + 2) continue;
+      if (fIdx < lookback + 2) { insufficientHistoryCount++; continue; }
 
       const futBar = futBars[fIdx];
       const spotMap = dataset.barBySecidDate.get(spotSecid);
       const spotBar = spotMap?.get(dateStr);
-      if (!spotBar || !futBar.isValid || !spotBar.isValid) continue;
+      if (!spotBar || !futBar.isValid || !spotBar.isValid) { modelDataFilteredCount++; continue; }
+      validDataCount++;
       // Skip limit-locked / halted futures sessions with zero intraday range
-      if (futBar.high <= futBar.low && futBar.turnoverRub > 0) continue;
+      if (futBar.high <= futBar.low && futBar.turnoverRub > 0) { modelDataFilteredCount++; continue; }
 
       const spotBars = dataset.barsBySecid.get(spotSecid) ?? [];
       const sIdx = dataset.barIdxMapBySecid.get(spotSecid)?.get(dateStr) ?? -1;
-      if (sIdx < 0) continue;
+      if (sIdx < 0) { modelDataFilteredCount++; continue; }
 
       const atrPct = computeAtrPct(spotBars, sIdx, 14);
       if (maxAtrPct !== null && atrPct !== null && atrPct > maxAtrPct) {
@@ -690,7 +712,7 @@ export function evaluateSignalsWithStats(
 
       const avgFutTurn = getAvgTurnover(futBars, fIdx, 20);
       const spotTurn20 = getAvgTurnover(spotBars, sIdx, 20);
-      if (avgFutTurn < minTurnover * 0.2 || spotTurn20 < minTurnover * 0.35) continue;
+      if (avgFutTurn < minTurnover * 0.2 || spotTurn20 < minTurnover * 0.35) { liquidityFilteredCount++; continue; }
 
       const windowPoints: Array<{ date: string; rawBasisPct: number; excessBasisPct: number }> = [];
       for (let k = fIdx - lookback + 1; k <= fIdx; k++) {
@@ -710,7 +732,7 @@ export function evaluateSignalsWithStats(
           excessBasisPct: rawBasisPct - fairBasis,
         });
       }
-      if (windowPoints.length < 15) continue;
+      if (windowPoints.length < 15) { insufficientHistoryCount++; continue; }
 
       // Isolate post-roll contract regime if a quarterly roll caused a basis discontinuity (> 1.8%) around prevExpiryDate
       let activePoints = windowPoints;
@@ -725,6 +747,7 @@ export function evaluateSignalsWithStats(
         const postRoll = windowPoints.slice(rollSplitIdx);
         if (postRoll.length < 10) {
           // Too few observations in the new quarterly contract cycle to compute reliable basis Z-score
+          insufficientHistoryCount++;
           continue;
         }
         activePoints = postRoll;
@@ -795,11 +818,12 @@ export function evaluateSignalsWithStats(
   if (strategyCode === 'H7') {
     const universeMode: PairUniverseMode = params.pairUniverse ?? 'all';
     const pairs = H7_PAIR_DEFINITIONS.filter((p) => universeMode === 'all' || p.kind === universeMode);
+    candidateCount += pairs.length;
 
     for (const pair of pairs) {
       const metaA = dataset.instrumentsBySecid.get(pair.legA);
       const metaB = dataset.instrumentsBySecid.get(pair.legB);
-      if (!metaA || !metaB) continue;
+      if (!metaA || !metaB) { modelDataFilteredCount++; continue; }
       if (metaA.listingStartDate > dateStr || metaB.listingStartDate > dateStr) continue;
       if ((metaA.delistingDate && dateStr > metaA.delistingDate) || (metaB.delistingDate && dateStr > metaB.delistingDate)) {
         continue;
@@ -816,11 +840,12 @@ export function evaluateSignalsWithStats(
       const barsB = dataset.barsBySecid.get(pair.legB) ?? [];
       const idxA = dataset.barIdxMapBySecid.get(pair.legA)?.get(dateStr) ?? -1;
       const idxB = dataset.barIdxMapBySecid.get(pair.legB)?.get(dateStr) ?? -1;
-      if (idxA < lookback + 2 || idxB < lookback + 2) continue;
+      if (idxA < lookback + 2 || idxB < lookback + 2) { insufficientHistoryCount++; continue; }
 
       const barA = barsA[idxA];
       const barB = barsB[idxB];
-      if (!barA?.isValid || !barB?.isValid || barA.adjClose <= 0 || barB.adjClose <= 0) continue;
+      if (!barA?.isValid || !barB?.isValid || barA.adjClose <= 0 || barB.adjClose <= 0) { modelDataFilteredCount++; continue; }
+      validDataCount++;
 
       const atrA = computeAtrPct(barsA, idxA, 14);
       const atrB = computeAtrPct(barsB, idxB, 14);
@@ -833,7 +858,7 @@ export function evaluateSignalsWithStats(
       const avgTurnA = getAvgTurnover(barsA, idxA, 20);
       const avgTurnB = getAvgTurnover(barsB, idxB, 20);
       const minLegTurn = Math.min(avgTurnA, avgTurnB);
-      if (minLegTurn < minTurnover) continue;
+      if (minLegTurn < minTurnover) { liquidityFilteredCount++; continue; }
 
       const mapB = dataset.barBySecidDate.get(pair.legB)!;
       const alignedA: number[] = [];
@@ -845,7 +870,7 @@ export function evaluateSignalsWithStats(
         alignedA.push(ptA.adjClose);
         alignedB.push(ptB.adjClose);
       }
-      if (alignedA.length < Math.max(20, Math.floor(lookback * 0.7))) continue;
+      if (alignedA.length < Math.max(20, Math.floor(lookback * 0.7))) { insufficientHistoryCount++; continue; }
 
       const retA: number[] = [];
       const retB: number[] = [];
@@ -855,7 +880,7 @@ export function evaluateSignalsWithStats(
       }
       const { beta: rawBeta, corr } = computeBetaAndCorr(retB, retA);
       const minCorr = pair.kind === 'ord_pref' ? 0.3 : 0.4;
-      if (corr < minCorr) continue;
+      if (corr < minCorr) { correlationFilteredCount++; continue; }
 
       const hedgeRatio =
         pair.kind === 'ord_pref'
@@ -924,6 +949,14 @@ export function evaluateSignalsWithStats(
     regimeFilteredCount,
     dividendFilteredCount,
     atrFilteredCount,
+    candidateCount,
+    validDataCount,
+    insufficientHistoryCount,
+    liquidityFilteredCount,
+    modelDataFilteredCount,
+    correlationFilteredCount,
+    zScoreEvaluatedCount,
+    thresholdPassedCount,
   };
 }
 
