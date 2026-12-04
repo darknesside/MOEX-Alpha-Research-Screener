@@ -73,7 +73,7 @@ function averageValidTurnover(dataset: MarketDataset, secid: string, date: strin
 }
 
 /** Portfolio execution uses the same liquidity impact curve as BacktestLab. */
-function resolvePortfolioSlippageBps(dataset: MarketDataset, strategyCode: string, secid: string, pairSecid: string | null, date: string, baseBps: number): number {
+export function resolvePortfolioSlippageBps(dataset: MarketDataset, strategyCode: string, secid: string, pairSecid: string | null, date: string, baseBps: number): number {
   const primaryTurnover = averageValidTurnover(dataset, secid, date);
   const isTwoLeg = (strategyCode === 'H1' || strategyCode === 'H7') && pairSecid !== null && dataset.barsBySecid.has(pairSecid);
   const pairTurnover = isTwoLeg ? averageValidTurnover(dataset, pairSecid!, date) : primaryTurnover;
