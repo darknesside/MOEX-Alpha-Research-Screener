@@ -119,6 +119,13 @@ export function getKeyRateForDate(dataset: MarketDataset, dateStr: string): numb
   return series[Math.max(0, hi)].ratePct;
 }
 
+/** True only when two dates are adjacent in the dataset's observed MOEX session calendar. */
+export function areConsecutiveMarketSessions(dataset: MarketDataset, previousDate: string, currentDate: string): boolean {
+  const previousIndex = dataset.dateToIndex.get(previousDate);
+  const currentIndex = dataset.dateToIndex.get(currentDate);
+  return previousIndex !== undefined && currentIndex === previousIndex + 1;
+}
+
 /** Возвращает диагностику состояния кэша в памяти для UI и API. */
 export function getMarketCacheStatus(): CacheStatusInfo {
   const keySeries = cachedDataset?.keyRateSeries ?? [];
