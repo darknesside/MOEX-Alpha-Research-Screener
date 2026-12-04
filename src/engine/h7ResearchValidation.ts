@@ -168,6 +168,12 @@ function rollingBetaStability(logA: number[], logB: number[], window = 60) {
   };
 }
 
+function averageLegTurnover(points: AlignedPairPoint[], endIndex: number, leg: 'A' | 'B', window = 20): number {
+  const start = Math.max(0, endIndex - window + 1);
+  const values = points.slice(start, endIndex + 1).map((point) => leg === 'A' ? point.turnoverA : point.turnoverB);
+  return values.length ? mean(values) : 0;
+}
+
 function addCalendarDays(date: string, days: number): string {
   const value = new Date(`${date}T00:00:00Z`);
   value.setUTCDate(value.getUTCDate() + days);
@@ -226,10 +232,13 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       const grossPct = grossRatio * 100;
       const weightA = 1 / (1 + Math.abs(fit.beta));
       const weightB = Math.abs(fit.beta) / (1 + Math.abs(fit.beta));
-      const entrySlipA = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverA);
-      const entrySlipB = computeSlippageBpsPerSide('liquidity', 3, entry.turnoverB);
-      const exitSlipA = computeSlippageBpsPerSide('liquidity', 3, exit.turnoverA);
-      const exitSlipB = computeSlippageBpsPerSide('liquidity', 3, exit.turnoverB);
+      // Entry occurs at the next session open: only turnover through the signal close is observable.
+      const entryLiquidityIndex = active.entryIdx - 1;
+      const entrySlipA = computeSlippageBpsPerSide('liquidity', 3, averageLegTurnover(points, entryLiquidityIndex, 'A'));
+      const entrySlipB = computeSlippageBpsPerSide('liquidity', 3, averageLegTurnover(points, entryLiquidityIndex, 'B'));
+      // Exit occurs at the close, so the exit session's completed turnover is observable.
+      const exitSlipA = computeSlippageBpsPerSide('liquidity', 3, averageLegTurnover(points, i, 'A'));
+      const exitSlipB = computeSlippageBpsPerSide('liquidity', 3, averageLegTurnover(points, i, 'B'));
       const transactionCostBps =
         weightA * (3.45 + entrySlipA + 3.45 + exitSlipA) +
         weightB * (3.45 + entrySlipB + 3.45 + exitSlipB);
@@ -287,6 +296,8 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       commissionBpsPerSidePerLeg: 3.45,
       slippageModel: 'liquidity',
       slippageBaseBpsPerSidePerLeg: 3,
+      slippageTurnoverWindowSessions: 20,
+      entrySlippageUsesOnlyDataAvailableAtSignalClose: true,
       funding: 'calendar-day accrual using historical CBR key rate + 2.5% broker spread on short leg',
       execution: 'signal at close; enter next-session adjusted open; exit at adjusted close; equal gross capital split by hedge weights',
     },
