@@ -59,7 +59,10 @@ export interface ScreenerFunnelRow {
   thresholdPassedCount: number;
   signalsGenerated: number;
   oosTrades: number;
-  positiveOosExpectancy: boolean;
+  strategyOosMeanNetReturnPct: number;
+  oosTickerValidatedCount: number;
+  positiveOosTickerCount: number;
+  signalsWithPositiveOosEvidence: number;
 }
 
 export interface ScreenerDiagnostics {
@@ -301,7 +304,10 @@ export function ScreenerView({
                       <th className="py-2 px-2 text-right">Порог пройден</th>
                       <th className="py-2 px-2 text-right">Сигналы</th>
                       <th className="py-2 px-2 text-right">OOS сделок</th>
-                      <th className="py-2 px-2">OOS матожидание</th>
+                      <th className="py-2 px-2 text-right">OOS тикеров ≥5</th>
+                      <th className="py-2 px-2 text-right">Прибыльных тикеров</th>
+                      <th className="py-2 px-2 text-right">Сигналов с OOS +</th>
+                      <th className="py-2 px-2">Средняя OOS net</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -320,8 +326,11 @@ export function ScreenerView({
                         <td className="py-2 px-2 text-right tabular-nums">{row.thresholdPassedCount}</td>
                         <td className="py-2 px-2 text-right tabular-nums font-semibold">{row.signalsGenerated}</td>
                         <td className="py-2 px-2 text-right tabular-nums">{row.oosTrades}</td>
-                        <td className={`py-2 px-2 font-medium ${row.positiveOosExpectancy ? 'text-emerald-700' : 'text-rose-700'}`}>
-                          {row.oosTrades > 0 ? (row.positiveOosExpectancy ? 'Положительное' : 'Отрицательное') : 'Нет сделок'}
+                        <td className="py-2 px-2 text-right tabular-nums">{row.oosTickerValidatedCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.positiveOosTickerCount}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{row.signalsWithPositiveOosEvidence}</td>
+                        <td className={`py-2 px-2 font-medium ${row.strategyOosMeanNetReturnPct > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {row.oosTrades > 0 ? `${row.strategyOosMeanNetReturnPct >= 0 ? '+' : ''}${row.strategyOosMeanNetReturnPct.toFixed(3)}%` : 'Нет сделок'}
                         </td>
                       </tr>
                     ))}
