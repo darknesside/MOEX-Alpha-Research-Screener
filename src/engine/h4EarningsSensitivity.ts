@@ -15,6 +15,37 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
+export function calculateH4EarningsSensitivity(
+  currentImpliedPe: number,
+  historicalMeanPe: number,
+  historicalSdPe: number,
+  zThreshold = 1.35
+) {
+  if (!(currentImpliedPe > 0) || !(historicalSdPe > 0) || !Number.isFinite(historicalMeanPe)) return null;
+  const thresholdPe = historicalMeanPe - zThreshold * historicalSdPe;
+  const currentPeZ = (currentImpliedPe - historicalMeanPe) / historicalSdPe;
+  const earningsDeclineToEraseDiscountPct = thresholdPe > currentImpliedPe
+    ? (1 - currentImpliedPe / thresholdPe) * 100
+    : 0;
+  const scenarioChangesPct = [-30, -20, -10, 0, 10, 20];
+  const earningsScenarios = scenarioChangesPct.map((earningsChangePct) => {
+    const scenarioPe = currentImpliedPe / (1 + earningsChangePct / 100);
+    return {
+      earningsChangePct,
+      impliedPe: Number(scenarioPe.toFixed(2)),
+      peZ: Number(((scenarioPe - historicalMeanPe) / historicalSdPe).toFixed(2)),
+      passesH4PeThreshold: scenarioPe <= thresholdPe,
+    };
+  });
+  return {
+    thresholdPe: Number(thresholdPe.toFixed(2)),
+    currentPeZ: Number(currentPeZ.toFixed(2)),
+    earningsDeclineToEraseDiscountPct: Number(earningsDeclineToEraseDiscountPct.toFixed(1)),
+    passesCurrentH4PeThreshold: currentPeZ <= -zThreshold,
+    earningsScenarios,
+  };
+}
+
 /**
  * H4 sensitivity only: quantify how much deterioration in the latest reported
  * earnings would erase the apparent P/E discount, holding price and other
@@ -61,21 +92,8 @@ export function validateH4EarningsSensitivity(dataset: MarketDataset, asOfDate: 
     const historicalMeanPe = mean(historicalPe);
     const historicalSdPe = Math.max(0.4, sampleStd(historicalPe));
     const currentImpliedPe = latest.pe * (today.adjClose / publicationBar.adjClose);
-    const currentZ = (currentImpliedPe - historicalMeanPe) / historicalSdPe;
-    const thresholdPe = historicalMeanPe - zThreshold * historicalSdPe;
-    const earningsDeclineToEraseDiscountPct = thresholdPe > currentImpliedPe
-      ? (1 - currentImpliedPe / thresholdPe) * 100
-      : 0;
-    const scenarioChangesPct = [-30, -20, -10, 0, 10, 20];
-    const earningsScenarios = scenarioChangesPct.map((earningsChangePct) => {
-      const scenarioPe = currentImpliedPe / (1 + earningsChangePct / 100);
-      return {
-        earningsChangePct,
-        impliedPe: Number(scenarioPe.toFixed(2)),
-        peZ: Number(((scenarioPe - historicalMeanPe) / historicalSdPe).toFixed(2)),
-        passesH4PeThreshold: scenarioPe <= thresholdPe,
-      };
-    });
+    const sensitivity = calculateH4EarningsSensitivity(currentImpliedPe, historicalMeanPe, historicalSdPe, zThreshold);
+    if (!sensitivity) continue;
 
     rows.push({
       secid: instrument.secid,
@@ -88,11 +106,11 @@ export function validateH4EarningsSensitivity(dataset: MarketDataset, asOfDate: 
       currentImpliedPe: Number(currentImpliedPe.toFixed(2)),
       historicalMeanPe: Number(historicalMeanPe.toFixed(2)),
       historicalSdPe: Number(historicalSdPe.toFixed(2)),
-      currentPeZ: Number(currentZ.toFixed(2)),
-      h4PeThreshold: Number(thresholdPe.toFixed(2)),
-      earningsDeclineToEraseDiscountPct: Number(earningsDeclineToEraseDiscountPct.toFixed(1)),
-      passesCurrentH4PeThreshold: currentZ <= -zThreshold,
-      earningsScenarios,
+      currentPeZ: sensitivity.currentPeZ,
+      h4PeThreshold: sensitivity.thresholdPe,
+      earningsDeclineToEraseDiscountPct: sensitivity.earningsDeclineToEraseDiscountPct,
+      passesCurrentH4PeThreshold: sensitivity.passesCurrentH4PeThreshold,
+      earningsScenarios: sensitivity.earningsScenarios,
     });
   }
 
