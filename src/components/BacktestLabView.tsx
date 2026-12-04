@@ -1115,7 +1115,7 @@ export function BacktestLabView({
                     ['Mean Trade Return', `${result.trainMetrics.meanTradeReturnPct.toFixed(3)}%`, `${result.testMetrics.meanTradeReturnPct.toFixed(3)}%`],
                     ['Median Trade Return', `${result.trainMetrics.medianTradeReturnPct.toFixed(3)}%`, `${result.testMetrics.medianTradeReturnPct.toFixed(3)}%`],
                     ['Win Rate', `${result.trainMetrics.winRatePct.toFixed(1)}%`, `${result.testMetrics.winRatePct.toFixed(1)}%`],
-                    ['Profit Factor', result.trainMetrics.profitFactor.toFixed(2), result.testMetrics.profitFactor.toFixed(2)],
+                    ['Profit Factor', result.trainMetrics.profitFactor === null ? '∞ (без убытков)' : result.trainMetrics.profitFactor.toFixed(2), result.testMetrics.profitFactor === null ? '∞ (без убытков)' : result.testMetrics.profitFactor.toFixed(2)],
                     ['Sharpe Ratio', result.trainMetrics.sharpeRatio.toFixed(2), result.testMetrics.sharpeRatio.toFixed(2)],
                     ['Sortino Ratio', result.trainMetrics.sortinoRatio.toFixed(2), result.testMetrics.sortinoRatio.toFixed(2)],
                     ['Max Drawdown', `${result.trainMetrics.maxDrawdownPct.toFixed(2)}%`, `${result.testMetrics.maxDrawdownPct.toFixed(2)}%`],
