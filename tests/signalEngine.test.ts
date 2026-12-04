@@ -310,11 +310,16 @@ describe('Движок сигналов H1–H7 и защитные фильтр
   it('генерирует сигналы H5, H6 и H7 (парный спред с режимами all и ord_pref)', () => {
     const commonWalk: number[] = [];
     const stationarySpread: number[] = [];
+    let randomState = 20261204;
+    const noise = () => {
+      randomState = (1664525 * randomState + 1013904223) >>> 0;
+      return (randomState / 0x100000000 - 0.5) * 2;
+    };
     let walk = 0;
     let spread = 0;
     for (let idx = 0; idx < 60; idx++) {
-      walk += Math.sin(idx * 1.37) * 0.0015 + Math.cos(idx * 0.43) * 0.001;
-      spread = 0.65 * spread + Math.sin(idx * 1.91) * 0.0012;
+      walk += noise() * 0.025;
+      spread = 0.62 * spread + noise() * 0.012;
       commonWalk.push(walk);
       stationarySpread.push(spread);
     }
@@ -362,7 +367,7 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const h7All = evaluateSignalsForDate(
       ds,
       'H7',
-      { lookbackDays: 45, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, pairUniverse: 'all' },
+      { lookbackDays: 55, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, pairUniverse: 'all' },
       d55
     );
     const sberPair = h7All.find((s) => s.secid === 'SBER' && s.pairSecid === 'SBERP');
@@ -374,7 +379,7 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const h7OrdPref = evaluateSignalsForDate(
       ds,
       'H7',
-      { lookbackDays: 45, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, pairUniverse: 'ord_pref' },
+      { lookbackDays: 55, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, pairUniverse: 'ord_pref' },
       d55
     );
     assert.equal(h7OrdPref.some((s) => s.secid === 'LKOH'), false);
