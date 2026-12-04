@@ -177,6 +177,8 @@ interface AlignedPairPoint {
   date: string;
   priceA: number;
   priceB: number;
+  openA: number;
+  openB: number;
   turnoverA: number;
   turnoverB: number;
 }
@@ -206,7 +208,7 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       const spread = Math.log(point.priceA) - fit.intercept - fit.beta * Math.log(point.priceB);
       const z = (spread - spreadMean) / spreadSd;
       if (!active && Math.abs(z) >= options.entryZ && i < testEnd) {
-        active = { entryIdx: i, direction: z < 0 ? 1 : -1, days: 0 };
+        active = { entryIdx: i + 1, direction: z < 0 ? 1 : -1, days: 0 };
         continue;
       }
       if (!active) continue;
@@ -216,8 +218,8 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
 
       const entry = points[active.entryIdx];
       const exit = point;
-      const returnA = exit.priceA / entry.priceA - 1;
-      const returnB = exit.priceB / entry.priceB - 1;
+      const returnA = exit.priceA / entry.openA - 1;
+      const returnB = exit.priceB / entry.openB - 1;
       const grossRatio = active.direction * (returnA - fit.beta * returnB) / (1 + Math.abs(fit.beta));
       const grossPct = grossRatio * 100;
       const weightA = 1 / (1 + Math.abs(fit.beta));
@@ -227,7 +229,7 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       const transactionCostBps = 2 * weightA * (3.45 + slipA) + 2 * weightB * (3.45 + slipB);
       const shortWeight = active.direction === 1 ? weightB : weightA;
       let fundingBps = 0;
-      for (let day = active.entryIdx + 1; day <= i; day++) {
+      for (let day = active.entryIdx; day <= i; day++) {
         const dailyRate = resolveEffectiveFundingRatePct(dataset, points[day].date, 'cbr_dynamic', 18, 2.5);
         fundingBps += dailyRate / 365 * 100 * shortWeight;
       }
@@ -270,7 +272,7 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
       slippageModel: 'liquidity',
       slippageBaseBpsPerSidePerLeg: 3,
       funding: 'historical CBR key rate + 2.5% broker spread on short leg',
-      execution: 'close-to-close proxy; equal gross capital split by hedge weights',
+      execution: 'signal at close; enter next-session adjusted open; exit at adjusted close; equal gross capital split by hedge weights',
     },
   };
 }
@@ -288,6 +290,8 @@ function collectAlignedPoints(dataset: MarketDataset, pair: PairDefinition, endD
       date: a.tradeDate,
       priceA: a.adjClose,
       priceB: b.adjClose,
+      openA: a.close > 0 ? a.open * a.adjClose / a.close : a.open,
+      openB: b.close > 0 ? b.open * b.adjClose / b.close : b.open,
       turnoverA: a.turnoverRub,
       turnoverB: b.turnoverRub,
     });
