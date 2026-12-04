@@ -408,7 +408,11 @@ async function fetchYahooCommodity(
     const high = Math.max(open, close, Number(q.high?.[i] ?? close) || close);
     const low = Math.min(open, close, Number(q.low?.[i] ?? close) || close);
     const volume = Math.max(0, Number(q.volume?.[i] ?? 0) || 0);
-    const v = validateMarketBar({ secid, tradeDate, open, high, low, close, volume, turnoverRub: volume * close }, prevClose);
+    const v = validateMarketBar(
+      { secid, tradeDate, open, high, low, close, volume, turnoverRub: volume * close },
+      prevClose,
+      { calendar: 'weekday' }
+    );
     if (!v.isValid) continue;
     seen.add(tradeDate);
     out.push({
