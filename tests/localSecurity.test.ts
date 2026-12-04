@@ -6,6 +6,7 @@ import { attachWorkspace, type WorkspaceRequest } from '../src/middleware/worksp
 
 describe('local-only API request protection', () => {
   const app = express();
+  app.set('trust proxy', 1);
   let server: Server;
   let baseUrl = '';
 
@@ -52,6 +53,18 @@ describe('local-only API request protection', () => {
     assert.equal(response.status, 200);
     const body = await response.json() as { uid: string };
     assert.equal(body.uid, 'default-workspace');
+  });
+
+
+  it('allows same-origin mutations through a trusted preview proxy', async () => {
+    const response = await fetch(baseUrl + '/api/mutate', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://preview.example',
+        'X-Forwarded-Host': 'preview.example',
+      },
+    });
+    assert.equal(response.status, 200);
   });
 
   it('allows local command-line requests without browser Origin headers', async () => {
