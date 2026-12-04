@@ -331,7 +331,7 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     // Сбросим RVI в норму и проверим дивидендную отсечку и фильтр ATR
     ds.barBySecidDate.get('RVI')!.set(d55, makeBar(d55, 20.0, { turnoverRub: 0 }));
     ds.eventsBySecid.set('SBER', [
-      { eventType: 'dividend', exDate: ds.allDates[56], valueNumeric: 33.3, description: 'Дивиденд Сбера' },
+      { eventType: 'dividend', exDate: ds.allDates[56], announcementDate: ds.allDates[54], valueNumeric: 33.3, currency: 'RUB', description: 'Дивиденд Сбера' },
     ]);
 
     const resDivAtr = evaluateSignalsWithStats(
@@ -350,6 +350,18 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.ok(resDivAtr.dividendFilteredCount >= 1);
     assert.ok(resDivAtr.atrFilteredCount >= 1);
     assert.equal(resDivAtr.signals.length, 0);
+
+    // Событие, объявленное только после исторической даты сигнала, не должно влиять на PIT-фильтр.
+    ds.eventsBySecid.set('SBER', [
+      { eventType: 'dividend', exDate: ds.allDates[56], announcementDate: ds.allDates[56], valueNumeric: 33.3, currency: 'RUB', description: 'Позднее объявленный дивиденд' },
+    ]);
+    const resFutureAnnouncement = evaluateSignalsWithStats(
+      ds,
+      'H2',
+      { lookbackDays: 20, zScoreThreshold: 1.0, holdingDays: 5, minTurnoverRub: 300_000_000, skipDividendCutoffDays: 3 },
+      d55
+    );
+    assert.equal(resFutureAnnouncement.dividendFilteredCount, 0);
   });
 
   it('обрабатывает Net Cash в H4 (EV/EBITDA < 0 при нулевом долге), отсекает отрицательную EBITDA и устаревшие отчёты > 550 дн.', () => {

@@ -1,0 +1,136 @@
+import { getKeyRateForDate, type MarketDataset } from './marketCache.ts';
+
+function daysBetween(from: string, to: string): number {
+  const start = new Date(`${from}T00:00:00Z`).getTime();
+  const end = new Date(`${to}T00:00:00Z`).getTime();
+  return Math.round((end - start) / 86_400_000);
+}
+
+export interface H1FairBasisInputs {
+  spotPrice: number;
+  annualRatePct: number;
+  daysToExpiry: number;
+  dividends: Array<{ amountPerShare: number; daysToExDate: number }>;
+}
+
+/**
+ * Cost-of-carry fair basis with declared cash dividends.
+ * Dividend amounts are discounted to valuation date, then the net spot value
+ * is carried to expiry using annual effective compounding.
+ */
+export function calculateH1DividendAdjustedFairBasis(inputs: H1FairBasisInputs) {
+  const { spotPrice, annualRatePct, daysToExpiry, dividends } = inputs;
+  if (!(spotPrice > 0) || !(annualRatePct >= 0) || !(daysToExpiry > 0)) return null;
+  const annualRate = annualRatePct / 100;
+  const timeToExpiry = daysToExpiry / 365;
+  const growthFactor = Math.pow(1 + annualRate, timeToExpiry);
+  const pvDividendsPerShare = dividends.reduce((sum, dividend) => {
+    if (!(dividend.amountPerShare > 0) || dividend.daysToExDate < 0) return sum;
+    return sum + dividend.amountPerShare / Math.pow(1 + annualRate, dividend.daysToExDate / 365);
+  }, 0);
+  const simpleCarryBasisPct = annualRatePct * timeToExpiry;
+  const compoundedCarryBasisPct = (growthFactor - 1) * 100;
+  const pvDividendPct = pvDividendsPerShare / spotPrice * 100;
+  const dividendAdjustedFairBasisPct = ((1 - pvDividendsPerShare / spotPrice) * growthFactor - 1) * 100;
+  return {
+    simpleCarryBasisPct: Number(simpleCarryBasisPct.toFixed(4)),
+    compoundedCarryBasisPct: Number(compoundedCarryBasisPct.toFixed(4)),
+    pvDividendsPerShare: Number(pvDividendsPerShare.toFixed(4)),
+    pvDividendPct: Number(pvDividendPct.toFixed(4)),
+    dividendAdjustedFairBasisPct: Number(dividendAdjustedFairBasisPct.toFixed(4)),
+    dividendAdjustmentPct: Number((dividendAdjustedFairBasisPct - compoundedCarryBasisPct).toFixed(4)),
+  };
+}
+
+/** PIT-only H1 fair-value snapshot. It is diagnostic and never changes active H1 signals. */
+export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: string) {
+  const futures = Array.from(dataset.instrumentsBySecid.values()).filter((instrument) =>
+    instrument.assetType === 'future' &&
+    instrument.underlyingSecid &&
+    instrument.expiryDate &&
+    instrument.expiryDate > asOfDate &&
+    instrument.listingStartDate <= asOfDate &&
+    (!instrument.delistingDate || instrument.delistingDate >= asOfDate)
+  );
+  const rate = getKeyRateForDate(dataset, asOfDate);
+  const annualRatePct = rate ?? 16;
+  const rows = futures.map((future) => {
+    const underlying = future.underlyingSecid!;
+    const spotMeta = dataset.instrumentsBySecid.get(underlying);
+    const futureBar = dataset.barBySecidDate.get(future.secid)?.get(asOfDate);
+    const spotBar = dataset.barBySecidDate.get(underlying)?.get(asOfDate);
+    const daysToExpiry = daysBetween(asOfDate, future.expiryDate!);
+    if (!spotMeta || !futureBar?.isValid || !spotBar?.isValid || spotBar.adjClose <= 0 || futureBar.adjClose <= 0 || !(future.lotSize > 0)) {
+      return {
+        futureSecid: future.secid,
+        underlyingSecid: underlying,
+        expiryDate: future.expiryDate,
+        daysToExpiry,
+        status: 'missing_market_data',
+        knownDividendCount: 0,
+        excludedCurrencyEvents: 0,
+        fairValue: null,
+      };
+    }
+
+    const events = dataset.eventsBySecid.get(underlying) ?? [];
+    const knownDividends = events.filter((event) =>
+      event.eventType === 'dividend' &&
+      event.announcementDate <= asOfDate &&
+      event.exDate > asOfDate &&
+      event.exDate <= future.expiryDate! &&
+      event.valueNumeric > 0 &&
+      event.currency === spotMeta.currency
+    );
+    const excludedCurrencyEvents = events.filter((event) =>
+      event.eventType === 'dividend' &&
+      event.announcementDate <= asOfDate &&
+      event.exDate > asOfDate &&
+      event.exDate <= future.expiryDate! &&
+      event.valueNumeric > 0 &&
+      event.currency !== spotMeta.currency
+    ).length;
+    const fairValue = calculateH1DividendAdjustedFairBasis({
+      spotPrice: spotBar.adjClose,
+      annualRatePct,
+      daysToExpiry,
+      dividends: knownDividends.map((event) => ({
+        amountPerShare: event.valueNumeric,
+        daysToExDate: daysBetween(asOfDate, event.exDate),
+      })),
+    });
+    const actualBasisPct = (futureBar.adjClose / future.lotSize / spotBar.adjClose - 1) * 100;
+    return {
+      futureSecid: future.secid,
+      underlyingSecid: underlying,
+      expiryDate: future.expiryDate,
+      daysToExpiry,
+      spotPrice: Number(spotBar.adjClose.toFixed(4)),
+      futureUnitPrice: Number((futureBar.adjClose / future.lotSize).toFixed(4)),
+      actualBasisPct: Number(actualBasisPct.toFixed(4)),
+      annualRatePct,
+      rateFallbackUsed: rate === null,
+      knownDividendCount: knownDividends.length,
+      excludedCurrencyEvents,
+      knownDividends: knownDividends.map((event) => ({
+        exDate: event.exDate,
+        announcementDate: event.announcementDate,
+        amountPerShare: event.valueNumeric,
+        currency: event.currency,
+      })),
+      fairValue,
+      actualMinusDividendAdjustedFairBasisPct: fairValue
+        ? Number((actualBasisPct - fairValue.dividendAdjustedFairBasisPct).toFixed(4))
+        : null,
+      status: 'research_only',
+    };
+  });
+  return {
+    methodology: 'PIT_declared_cash_dividends_discounted_at_CBR_rate_then_carried_to_expiry',
+    asOfDate,
+    rateFallbackUsed: rate === null,
+    fallbackAnnualRatePct: rate === null ? 16 : null,
+    signalRulesChanged: false,
+    contracts: rows,
+  };
+}

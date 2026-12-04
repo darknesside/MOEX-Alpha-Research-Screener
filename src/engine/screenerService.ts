@@ -24,6 +24,7 @@ import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
 import { nextMoexTradingDay } from './moexCalendar.ts';
 import { evaluateSignalsWithStats } from './signalEngine.ts';
 import { validateH7ResearchUniverse } from './h7ResearchValidation.ts';
+import { validateH1DividendFairBasis } from './h1DividendFairValue.ts';
 import { calcTradeExecutionCosts, computeTradeBorrowFraction } from './tradeAccounting.ts';
 
 /** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
@@ -330,9 +331,11 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
     }
 
     const h7ResearchValidation = validateH7ResearchUniverse(dataset, latestDate);
+    const h1DividendFairBasis = validateH1DividendFairBasis(dataset, latestDate);
     const diagnostics = {
       signalDate: latestDate,
       h7ResearchValidation,
+      h1DividendFairBasis,
       generatedAt: new Date().toISOString(),
       costAssumptions: {
         commissionBuyBps: 3.45,

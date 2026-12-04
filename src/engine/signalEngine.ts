@@ -123,7 +123,7 @@ function hasUpcomingDividendCutoff(
   if (!events || events.length === 0) return null;
   const horizon = addCalendarDays(dateStr, cutoffDays);
   const hit = events.find(
-    (ev) => ev.eventType === 'dividend' && ev.exDate >= dateStr && ev.exDate <= horizon
+    (ev) => ev.eventType === 'dividend' && ev.announcementDate <= dateStr && ev.exDate >= dateStr && ev.exDate <= horizon
   );
   return hit ? hit.exDate : null;
 }
