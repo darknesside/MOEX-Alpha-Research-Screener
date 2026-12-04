@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck, Cpu, Clock } from 'lucide-react';
-import { useAuth } from '../context/AuthContext.tsx';
+import { useApi } from '../context/ApiContext.tsx';
 import { CacheStatusInfo, SchedulerStatusRow } from '../types/quant.ts';
 
 interface DataOverviewResponse {
@@ -80,7 +80,7 @@ interface DataOverviewResponse {
 
 /** Панель управления качеством исторических данных, кэшем в памяти и авто-планировщиком. */
 export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) {
-  const { apiFetch } = useAuth();
+  const { apiFetch } = useApi();
   const [data, setData] = useState<DataOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
