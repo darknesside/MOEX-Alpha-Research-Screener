@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { deduplicateH4PitSnapshots } from '../src/engine/h4EarningsSensitivity.ts';
 import type { PitSnapshot } from '../src/engine/marketCache.ts';
 
-function snapshot(overrides: Partial<PitSnapshot> & Pick<PitSnapshot, 'reportPeriod' | 'standard' | 'effectiveTradeDate' | 'publicationDate'>): PitSnapshot {
+function snapshot(overrides: Partial<PitSnapshot> = {}): PitSnapshot {
   return {
     secid: 'TEST',
     reportPeriod: '2024-Q1',
