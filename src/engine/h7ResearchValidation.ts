@@ -168,6 +168,27 @@ function rollingBetaStability(logA: number[], logB: number[], window = 60) {
   };
 }
 
+
+/** Summarizes fold-level robustness without allowing empty folds to dilute the positive-fold share. */
+export function summarizeH7WalkForwardFolds(folds: Array<{ trades: number; meanNetPct: number }>) {
+  const activeFolds = folds.filter((fold) => fold.trades > 0);
+  const returns = activeFolds.map((fold) => fold.meanNetPct).sort((a, b) => a - b);
+  const middle = Math.floor(returns.length / 2);
+  const medianNetPct = returns.length === 0
+    ? null
+    : returns.length % 2 === 0
+      ? (returns[middle - 1] + returns[middle]) / 2
+      : returns[middle];
+  return {
+    foldsWithTrades: activeFolds.length,
+    positiveFoldSharePct: activeFolds.length
+      ? Number((activeFolds.filter((fold) => fold.meanNetPct > 0).length / activeFolds.length * 100).toFixed(1))
+      : null,
+    medianFoldNetPct: medianNetPct === null ? null : Number(medianNetPct.toFixed(4)),
+    worstFoldNetPct: returns.length ? Number(returns[0].toFixed(4)) : null,
+  };
+}
+
 function averageLegTurnover(points: AlignedPairPoint[], endIndex: number, leg: 'A' | 'B', window = 20): number {
   const start = Math.max(0, endIndex - window + 1);
   const values = points.slice(start, endIndex + 1).map((point) => leg === 'A' ? point.turnoverA : point.turnoverB);
@@ -276,8 +297,10 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
     });
   }
 
+  const foldRobustness = summarizeH7WalkForwardFolds(foldStats);
   return {
     tradesCount: trades.length,
+    ...foldRobustness,
     meanGrossReturnPct: trades.length ? Number(mean(trades.map((trade) => trade.grossReturnPct)).toFixed(4)) : null,
     meanNetReturnPct: trades.length ? Number(mean(trades.map((trade) => trade.netReturnPct)).toFixed(4)) : null,
     winRatePct: trades.length ? Number((trades.filter((trade) => trade.netReturnPct > 0).length / trades.length * 100).toFixed(1)) : null,
