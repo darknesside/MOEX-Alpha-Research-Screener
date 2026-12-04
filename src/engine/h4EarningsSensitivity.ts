@@ -23,7 +23,7 @@ function daysBetween(from: string, to: string): number {
 export function validateH4EarningsSensitivity(dataset: MarketDataset, asOfDate: string, zThreshold = 1.35) {
   const rows = [];
   for (const instrument of dataset.instrumentsBySecid.values()) {
-    if (instrument.assetType !== 'stock' || instrument.listingStartDate > asOfDate ||
+    if ((instrument.assetType !== 'stock' && instrument.assetType !== 'pref') || instrument.listingStartDate > asOfDate ||
       (instrument.delistingDate && instrument.delistingDate < asOfDate)) continue;
     const snapshots = (dataset.pitBySecid.get(instrument.secid) ?? [])
       .filter((snapshot) => snapshot.effectiveTradeDate <= asOfDate)
