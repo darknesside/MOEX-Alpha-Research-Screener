@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiProvider, useApi } from './context/ApiContext.tsx';
-import { ScreenerSignalRow, ScreenerView } from './components/ScreenerView.tsx';
+import { ScreenerDiagnostics, ScreenerSignalRow, ScreenerView } from './components/ScreenerView.tsx';
 import { SignalCardModal } from './components/SignalCardModal.tsx';
 import { BacktestLabView, StrategyMeta } from './components/BacktestLabView.tsx';
 import { PortfolioView } from './components/PortfolioView.tsx';
@@ -45,6 +45,7 @@ function WorkspaceShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [signals, setSignals] = useState<ScreenerSignalRow[]>([]);
+  const [screenerDiagnostics, setScreenerDiagnostics] = useState<ScreenerDiagnostics | null>(null);
   const [strategies, setStrategies] = useState<StrategyMeta[]>([]);
   const [experiments, setExperiments] = useState<ExperimentRow[]>([]);
   const [signalDate, setSignalDate] = useState('2026-12-01');
@@ -61,7 +62,7 @@ function WorkspaceShell() {
     setLoading(true);
     setGlobalError(null);
     try {
-      const [screenerRes, expRes] = await Promise.all([
+      const [screenerRes, expRes, diagnosticsRes] = await Promise.all([
         apiFetch<{
           signals: ScreenerSignalRow[];
           strategies: StrategyMeta[];
@@ -69,8 +70,10 @@ function WorkspaceShell() {
           plannedEntryDate: string;
         }>('/api/screener/signals'),
         apiFetch<ExperimentRow[]>('/api/research/experiments'),
+        apiFetch<{ diagnostics: ScreenerDiagnostics | null }>('/api/screener/diagnostics'),
       ]);
       setSignals(screenerRes.signals);
+      setScreenerDiagnostics(diagnosticsRes.diagnostics);
       setStrategies(screenerRes.strategies);
       setSignalDate(screenerRes.signalDate);
       setPlannedEntryDate(screenerRes.plannedEntryDate);
@@ -263,6 +266,7 @@ function WorkspaceShell() {
               signals={signals}
               signalDate={signalDate}
               plannedEntryDate={plannedEntryDate}
+              diagnostics={screenerDiagnostics}
               loading={loading}
               refreshing={refreshing}
               onRefresh={handleRefreshScreener}
