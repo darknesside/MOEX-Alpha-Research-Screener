@@ -80,7 +80,7 @@ export interface H7ResearchPairDiagnostic {
     rejectsNoCointegrationAt10Pct: boolean;
     criticalValueMethod: string;
   };
-  halfLife: null | { lambda: number | null; halfLifeDays: number | null; status: string };
+  halfLife: null | { lambda: number | null; halfLifeSessions: number | null; status: string };
   hedgeStability: null | { observations: number; meanBeta: number | null; betaCvPct: number | null; minBeta: number | null; maxBeta: number | null };
   walkForward: null | {
     tradesCount: number;
@@ -88,9 +88,10 @@ export interface H7ResearchPairDiagnostic {
     meanNetReturnPct: number | null;
     winRatePct: number | null;
     totalCostBpsMean: number | null;
-    meanHoldingDays: number | null;
+    meanHoldingSessions: number | null;
     folds: number;
     positiveFolds: number;
+    fundingFallbackCalendarDays: number;
   };
   status: string;
 }
@@ -394,7 +395,7 @@ export function ScreenerView({
                           <th className="py-2 px-2 text-right">β level</th>
                           <th className="py-2 px-2 text-right">EG t-stat</th>
                           <th className="py-2 px-2 text-right">Крит. 5%</th>
-                          <th className="py-2 px-2 text-right">Half-life, дн.</th>
+                          <th className="py-2 px-2 text-right">Half-life, сессий</th>
                           <th className="py-2 px-2 text-right">CV β, %</th>
                           <th className="py-2 px-2 text-right">OOS сделок</th>
                           <th className="py-2 px-2 text-right">Net / сделку</th>
@@ -409,7 +410,7 @@ export function ScreenerView({
                             <td className="py-2 px-2 text-right tabular-nums">{pair.levelHedgeRatio?.toFixed(3) ?? '—'}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.cointegration?.statistic.toFixed(3) ?? '—'}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.cointegration?.criticalValues.fivePct.toFixed(3) ?? '—'}</td>
-                            <td className="py-2 px-2 text-right tabular-nums">{pair.halfLife?.halfLifeDays?.toFixed(1) ?? '—'}</td>
+                            <td className="py-2 px-2 text-right tabular-nums">{pair.halfLife?.halfLifeSessions?.toFixed(1) ?? '—'}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.hedgeStability?.betaCvPct?.toFixed(1) ?? '—'}</td>
                             <td className="py-2 px-2 text-right tabular-nums">{pair.walkForward?.tradesCount ?? '—'}</td>
                             <td className={`py-2 px-2 text-right tabular-nums font-medium ${(pair.walkForward?.meanNetReturnPct ?? 0) > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
@@ -426,7 +427,7 @@ export function ScreenerView({
                   <p className="text-[11px] text-slate-500">
                     Walk-forward: обучение 120 сессий, тестовые блоки по 20 сессий; вход при |Z| ≥ 1,9, выход при |Z| ≤ 0,25 или через 7 сессий.
                     В net учтены 3,45 б.п. комиссии на сторону каждой ноги, liquidity-slippage и историческая ставка ЦБ + 2,5% для короткой ноги с начислением по календарным дням.
-                    Вход моделируется на следующем открытии после сигнала, выход — по закрытию; это дневная аппроксимация, не фактическое исполнение. Для статуса кандидата требуется ≥20 OOS-сделок, положительная средняя net, EG на 5%, CV β ≤25% и half-life ≤20 сессий.
+                    Вход моделируется на следующем открытии после сигнала, выход — по закрытию; это дневная аппроксимация, не фактическое исполнение. Проскальзывание оценивается отдельно по обороту на входе и выходе. При отсутствии исторической ставки используется 18% годовых; число таких начислений по всем парам: {diagnostics.h7ResearchValidation.pairs.reduce((total, item) => total + (item.walkForward?.fundingFallbackCalendarDays ?? 0), 0)}. Для статуса кандидата требуется ≥20 OOS-сделок, положительная средняя net, EG на 5%, CV β ≤25% и half-life ≤20 сессий.
                   </p>
                 </div>
               )}
