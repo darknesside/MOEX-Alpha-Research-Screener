@@ -1,9 +1,11 @@
 /**
- * @file Middleware контекста рабочего пространства (единый пользовательский профиль исследования).
+ * @file Firebase ID-token authentication for all protected API routes.
  */
+import { getAuth } from 'firebase-admin/auth';
+import { getApps, initializeApp } from 'firebase-admin/app';
 import { Request, Response, NextFunction } from 'express';
+import firebaseConfig from '../../firebase-applet-config.json';
 
-/** Расширенный Express-запрос с прикреплённым профилем рабочего пространства. */
 export interface AuthRequest extends Request {
   user?: {
     uid: string;
@@ -12,16 +14,34 @@ export interface AuthRequest extends Request {
   };
 }
 
-/** Прикрепляет идентификатор исследовательского рабочего пространства к входящему запросу. */
-export const requireAuth = (
+const adminApp =
+  getApps()[0] ??
+  initializeApp({
+    projectId: process.env.FIREBASE_PROJECT_ID ?? firebaseConfig.projectId,
+  });
+
+/** Rejects anonymous requests and attaches the verified Firebase identity. */
+export async function requireAuth(
   req: AuthRequest,
-  _res: Response,
+  res: Response,
   next: NextFunction
-) => {
-  req.user = {
-    uid: 'default-workspace',
-    email: 'research@moex-alpha.local',
-    name: 'MOEX Research',
-  };
-  next();
-};
+): Promise<void> {
+  const authorization = req.header('authorization') ?? '';
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    res.status(401).json({ error: 'Требуется авторизация.' });
+    return;
+  }
+
+  try {
+    const decoded = await getAuth(adminApp).verifyIdToken(match[1], true);
+    req.user = {
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      name: decoded.name,
+    };
+    next();
+  } catch {
+    res.status(401).json({ error: 'Недействительный или просроченный токен авторизации.' });
+  }
+}
