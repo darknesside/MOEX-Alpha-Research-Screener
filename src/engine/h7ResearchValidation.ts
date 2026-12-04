@@ -197,20 +197,25 @@ function walkForwardPairBacktest(points: AlignedPairPoint[], dataset: MarketData
   };
 }
 
-function collectAlignedPoints(dataset: MarketDataset, pair: PairDefinition, endDate: string): AlignedPairPoint[] {
+function collectAlignedPoints(dataset: MarketDataset, pair: PairDefinition, endDate: string): { points: AlignedPairPoint[]; temporalGapBreakCount: number } {
   const barsA = dataset.barsBySecid.get(pair.legA) ?? [];
   const barsB = dataset.barBySecidDate.get(pair.legB);
-  if (!barsB) return [];
+  if (!barsB) return { points: [], temporalGapBreakCount: 0 };
   let points: AlignedPairPoint[] = [];
+  let temporalGapBreakCount = 0;
   for (const a of barsA) {
     if (a.tradeDate > endDate) break;
     const b = barsB.get(a.tradeDate);
     if (!a.isValid || a.adjClose <= 0 || !b?.isValid || b.adjClose <= 0) {
+      if (points.length > 0) temporalGapBreakCount++;
       points = [];
       continue;
     }
     const previous = points[points.length - 1];
-    if (previous && !areConsecutiveMarketSessions(dataset, previous.date, a.tradeDate)) points = [];
+    if (previous && !areConsecutiveMarketSessions(dataset, previous.date, a.tradeDate)) {
+      temporalGapBreakCount++;
+      points = [];
+    }
     points.push({
       date: a.tradeDate,
       priceA: a.adjClose,
@@ -221,7 +226,7 @@ function collectAlignedPoints(dataset: MarketDataset, pair: PairDefinition, endD
       turnoverB: b.turnoverRub,
     });
   }
-  return points;
+  return { points, temporalGapBreakCount };
 }
 
 /** Выполняет двухшаговый Engle–Granger test: log(A) ~ const + beta*log(B), затем residual ADF. */
@@ -235,14 +240,15 @@ export function runEngleGrangerTest(logA: number[], logB: number[]) {
 
 /** Рассчитывает независимую H7-валидацию для одной пары на заданную дату среза. */
 export function validateH7PairResearch(dataset: MarketDataset, pair: PairDefinition, endDate: string) {
-  const points = collectAlignedPoints(dataset, pair, endDate);
+  const aligned = collectAlignedPoints(dataset, pair, endDate);
+  const points = aligned.points;
   const sample = points.slice(-120);
   const logA = sample.map((point) => Math.log(point.priceA));
   const logB = sample.map((point) => Math.log(point.priceB));
   const fit = fitLevelHedgeRatio(logA, logB);
   if (!fit || sample.length < 40) {
     return {
-      pair: pair.label, legA: pair.legA, legB: pair.legB, sampleSize: sample.length,
+      pair: pair.label, legA: pair.legA, legB: pair.legB, sampleSize: sample.length, temporalGapBreakCount: aligned.temporalGapBreakCount,
       status: 'insufficient_history', cointegration: null, halfLife: null, hedgeStability: null, walkForward: null,
     };
   }
@@ -265,6 +271,7 @@ export function validateH7PairResearch(dataset: MarketDataset, pair: PairDefinit
     legA: pair.legA,
     legB: pair.legB,
     sampleSize: sample.length,
+    temporalGapBreakCount: aligned.temporalGapBreakCount,
     levelHedgeRatio: Number(fit.beta.toFixed(4)),
     levelRegressionIntercept: Number(fit.intercept.toFixed(5)),
     cointegration,
