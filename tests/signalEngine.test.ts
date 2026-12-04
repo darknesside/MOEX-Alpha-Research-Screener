@@ -227,6 +227,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.equal(lkohH4.paramsSnapshot.pitSourceVersioned, false);
     assert.equal(lkohH4.paramsSnapshot.strictPitVerified, false);
     assert.equal(lkohH4.paramsSnapshot.epsAssumedUnchangedSinceReport, true);
+    assert.equal(lkohH4.paramsSnapshot.pitReportingFrequency, 'nine_month');
+    assert.ok(typeof lkohH4.paramsSnapshot.pitSnapshotsAfterDeduplication === 'number');
     assert.ok(lkohH4.riskNotes.some((note) => note.includes('строгий PIT не подтверждён')));
     assert.ok(lkohH4.riskNotes.some((note) => note.includes('неизменной EPS')));
     // Будущий PIT-снимок не должен протекать в сигнал на sigDate
