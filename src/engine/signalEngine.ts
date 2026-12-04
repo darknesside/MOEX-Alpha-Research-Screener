@@ -568,6 +568,7 @@ export function evaluateSignalsWithStats(
 
         const impliedPeToday = latestPit.pe * (barToday.adjClose / pubBar.adjClose);
         const latestFrequency = getH4PitPeriodFrequency(latestPit.reportPeriod);
+        if (latestFrequency === 'unknown') { modelDataFilteredCount++; continue; }
         const histPeValues = snapshots
           .filter((snapshot) => getH4PitPeriodFrequency(snapshot.reportPeriod) === latestFrequency)
           .map((snapshot) => snapshot.pe)
