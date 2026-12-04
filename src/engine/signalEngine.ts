@@ -527,18 +527,16 @@ export function evaluateSignalsWithStats(
 
       // --- H4: Stock vs Own Historical PIT Valuation ---
       if (strategyCode === 'H4') {
-        const snapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
-          .filter((p) => p.effectiveTradeDate <= dateStr)
-          .sort((a, b) => {
-            const rankDiff = pitPeriodRank(a.reportPeriod) - pitPeriodRank(b.reportPeriod);
-            if (rankDiff !== 0) return rankDiff;
-            return a.effectiveTradeDate.localeCompare(b.effectiveTradeDate);
-          });
+        const availableSnapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
+          .filter((p) => p.effectiveTradeDate <= dateStr);
+        const snapshots = deduplicateH4PitSnapshots(availableSnapshots);
         if (snapshots.length < 2) { modelDataFilteredCount++; continue; }
 
         // The newest published report is authoritative: do not fall back to stale positive
         // earnings if that report is loss-making or lacks required H4 metrics.
-        const latestPit = snapshots[snapshots.length - 1];
+        const latestPit = [...snapshots].sort((a, b) =>
+          a.effectiveTradeDate.localeCompare(b.effectiveTradeDate) || a.publicationDate.localeCompare(b.publicationDate)
+        )[snapshots.length - 1];
         if (
           !Number.isFinite(latestPit.pe) ||
           latestPit.pe <= 0 ||
@@ -569,7 +567,11 @@ export function evaluateSignalsWithStats(
         if (!pubBar || pubBar.adjClose <= 0) { modelDataFilteredCount++; continue; }
 
         const impliedPeToday = latestPit.pe * (barToday.adjClose / pubBar.adjClose);
-        const histPeValues = snapshots.map((s) => s.pe).filter((pe) => pe > 0);
+        const latestFrequency = getH4PitPeriodFrequency(latestPit.reportPeriod);
+        const histPeValues = snapshots
+          .filter((snapshot) => getH4PitPeriodFrequency(snapshot.reportPeriod) === latestFrequency)
+          .map((snapshot) => snapshot.pe)
+          .filter((pe) => pe > 0);
         if (histPeValues.length < 2) { modelDataFilteredCount++; continue; }
 
         const meanPe = mean(histPeValues);
@@ -604,11 +606,15 @@ export function evaluateSignalsWithStats(
               `Использована отчётность ${latestPit.standard} за ${latestPit.reportPeriod} (дата в источнике ${latestPit.publicationDate}; применение с ${latestPit.effectiveTradeDate})`,
               'Источник Smart-Lab отдаёт текущую таблицу исторических показателей без доступной истории версий; ретроспективные пересчёты/рестейтменты не исключены, строгий PIT не подтверждён',
               'Implied P/E пересчитывается пропорционально изменению цены при предположении неизменной EPS после отчёта; фактическая прибыль могла измениться',
+              'Исторический P/E сравнивается только с отчётными периодами той же частоты; источники не предоставляют полную историю версий',
               'Фундаментальная недооценка может сохраняться дольше горизонта сделки',
               `FCF Yield: ${latestPit.fcfYield.toFixed(1)}%, Debt/EBITDA: ${latestPit.debtEbitda.toFixed(2)}x${netCashNote}`,
             ],
             paramsSnapshot: {
               pitPeriod: latestPit.reportPeriod,
+              pitReportingFrequency: latestFrequency,
+              pitSnapshotsAvailable: availableSnapshots.length,
+              pitSnapshotsAfterDeduplication: snapshots.length,
               publicationDate: latestPit.publicationDate,
               pitSourceVersioned: false,
               strictPitVerified: false,
