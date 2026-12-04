@@ -60,6 +60,12 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.ok(Number.isFinite(out.summaryMetrics.alphaPct));
     assert.ok(Number.isFinite(out.summaryMetrics.beta));
 
+    const h2Trades = out.trades.filter((tr) => tr.strategyCode === 'H2' && tr.status === 'CLOSED');
+    assert.ok(h2Trades.length > 0, 'Ожидались закрытые сделки H2 для проверки срока удержания');
+    for (const tr of h2Trades) {
+      assert.equal(tr.holdingDays, 5, 'holdingDays=5 должен означать ровно пять торговых сессий');
+    }
+
     for (const tr of out.trades) {
       assert.ok(tr.secid);
       assert.ok(tr.entryPrice > 0);
