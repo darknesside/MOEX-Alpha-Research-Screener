@@ -23,7 +23,7 @@ import {
   screenerSignals,
   strategies,
 } from './src/db/schema.ts';
-import { AuthRequest, requireAuth } from './src/middleware/auth.ts';
+import { WorkspaceRequest, requireWorkspace } from './src/middleware/auth.ts';
 import {
   ensureMarketRepositorySeeded,
   runFullDataQualityAudit,
@@ -99,7 +99,7 @@ async function bootstrapIfNeeded() {
 }
 
 // Authenticated user & workspace readiness
-app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
+app.get('/api/me', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     await bootstrapIfNeeded();
     res.json({
@@ -114,7 +114,7 @@ app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
 });
 
 // Screener signals
-app.get('/api/screener/signals', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/screener/signals', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await bootstrapIfNeeded();
     const [signals, instRows, stratRows, dataset] = await Promise.all([
@@ -159,7 +159,7 @@ app.get('/api/screener/signals', requireAuth, async (_req: AuthRequest, res) => 
   }
 });
 
-app.post('/api/screener/refresh', requireAuth, async (_req: AuthRequest, res) => {
+app.post('/api/screener/refresh', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     const dataset = await loadMarketDataset();
@@ -171,7 +171,7 @@ app.post('/api/screener/refresh', requireAuth, async (_req: AuthRequest, res) =>
   }
 });
 
-app.get('/api/screener/signals/:id', requireAuth, async (req: AuthRequest, res) => {
+app.get('/api/screener/signals/:id', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -190,7 +190,7 @@ app.get('/api/screener/signals/:id', requireAuth, async (req: AuthRequest, res) 
 });
 
 // Strategies
-app.get('/api/strategies', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/strategies', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await bootstrapIfNeeded();
     const rows = await db.select().from(strategies);
@@ -201,7 +201,7 @@ app.get('/api/strategies', requireAuth, async (_req: AuthRequest, res) => {
   }
 });
 
-app.patch('/api/strategies/:code/status', requireAuth, async (req: AuthRequest, res) => {
+app.patch('/api/strategies/:code/status', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const code = String(req.params.code).toUpperCase();
     const allowed = ['Research', 'Data Blocked', 'Failed', 'Promising', 'OOS Confirmed', 'Monitoring', 'Archived'];
@@ -226,7 +226,7 @@ app.patch('/api/strategies/:code/status', requireAuth, async (req: AuthRequest, 
 });
 
 // Backtest Engine
-app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/backtest/run', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body as BacktestRequest;
     if (!body?.strategyCode || !body?.params || !body?.dateFrom || !body?.dateTo || !body?.trainEndDate) {
@@ -343,7 +343,7 @@ app.post('/api/backtest/run', requireAuth, async (req: AuthRequest, res) => {
 });
 
 // 2D Grid-Search Parameter Optimizer (OOS Heatmap)
-app.post('/api/backtest/grid-search', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/backtest/grid-search', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body as GridSearchRequest;
     const base = body?.baseRequest;
@@ -391,7 +391,7 @@ app.post('/api/backtest/grid-search', requireAuth, async (req: AuthRequest, res)
 });
 
 // Research Registry
-app.get('/api/research/experiments', requireAuth, async (req: AuthRequest, res) => {
+app.get('/api/research/experiments', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     await bootstrapIfNeeded();
     const rows = await db
@@ -407,7 +407,7 @@ app.get('/api/research/experiments', requireAuth, async (req: AuthRequest, res) 
 });
 
 // Portfolio Simulator
-app.post('/api/portfolio/simulate', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/portfolio/simulate', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body as PortfolioSimRequest;
     if (
@@ -473,7 +473,7 @@ app.post('/api/portfolio/simulate', requireAuth, async (req: AuthRequest, res) =
   }
 });
 
-app.get('/api/portfolio/simulations', requireAuth, async (req: AuthRequest, res) => {
+app.get('/api/portfolio/simulations', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const rows = await db
       .select()
@@ -488,7 +488,7 @@ app.get('/api/portfolio/simulations', requireAuth, async (req: AuthRequest, res)
   }
 });
 
-app.delete('/api/portfolio/simulations/:id', requireAuth, async (req: AuthRequest, res) => {
+app.delete('/api/portfolio/simulations/:id', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const simId = Number(req.params.id);
     if (!Number.isInteger(simId) || simId <= 0) {
@@ -509,7 +509,7 @@ app.delete('/api/portfolio/simulations/:id', requireAuth, async (req: AuthReques
 });
 
 // Data Quality, Sources, Corporate Events, PIT Financials
-app.get('/api/data/overview', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/data/overview', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await bootstrapIfNeeded();
     const [sources, instRows, events, pitRows, logs, barStats] = await Promise.all([
@@ -553,7 +553,7 @@ app.get('/api/data/overview', requireAuth, async (_req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/data/sync-moex', requireAuth, async (_req: AuthRequest, res) => {
+app.post('/api/data/sync-moex', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     const syncRes = await syncLatestFromMoexIss();
@@ -566,7 +566,7 @@ app.post('/api/data/sync-moex', requireAuth, async (_req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/data/sync-moex-full', requireAuth, async (_req: AuthRequest, res) => {
+app.post('/api/data/sync-moex-full', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     const syncRes = await syncFullHistoricalDataFromMoex({ purgeExisting: true });
     const dataset = await loadMarketDataset(true);
@@ -578,7 +578,7 @@ app.post('/api/data/sync-moex-full', requireAuth, async (_req: AuthRequest, res)
   }
 });
 
-app.post('/api/data/audit', requireAuth, async (_req: AuthRequest, res) => {
+app.post('/api/data/audit', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     const report = await runFullDataQualityAudit();
@@ -590,7 +590,7 @@ app.post('/api/data/audit', requireAuth, async (_req: AuthRequest, res) => {
 });
 
 // In-Memory Cache & Daily Scheduler Endpoints
-app.get('/api/data/cache-status', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/data/cache-status', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     res.json(getMarketCacheStatus());
   } catch (error) {
@@ -599,7 +599,7 @@ app.get('/api/data/cache-status', requireAuth, async (_req: AuthRequest, res) =>
   }
 });
 
-app.post('/api/data/cache-refresh', requireAuth, async (_req: AuthRequest, res) => {
+app.post('/api/data/cache-refresh', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     await loadMarketDataset(true);
@@ -610,7 +610,7 @@ app.post('/api/data/cache-refresh', requireAuth, async (_req: AuthRequest, res) 
   }
 });
 
-app.get('/api/scheduler/status', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/scheduler/status', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     const status = await getSchedulerStatus();
     res.json(status);
@@ -620,7 +620,7 @@ app.get('/api/scheduler/status', requireAuth, async (_req: AuthRequest, res) => 
   }
 });
 
-app.post('/api/scheduler/config', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/scheduler/config', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const enabled = Boolean(req.body?.enabled);
     const runTimeMsk = String(req.body?.runTimeMsk ?? '19:05').trim();
@@ -635,7 +635,7 @@ app.post('/api/scheduler/config', requireAuth, async (req: AuthRequest, res) => 
   }
 });
 
-app.post('/api/scheduler/run-now', requireAuth, async (_req: AuthRequest, res) => {
+app.post('/api/scheduler/run-now', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
     const out = await runSchedulerCycleNow(true);
@@ -647,7 +647,7 @@ app.post('/api/scheduler/run-now', requireAuth, async (_req: AuthRequest, res) =
 });
 
 // Paper Trading Journal CRUD
-app.get('/api/paper-trades', requireAuth, async (req: AuthRequest, res) => {
+app.get('/api/paper-trades', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const rows = await db
       .select()
@@ -662,7 +662,7 @@ app.get('/api/paper-trades', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/paper-trades', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/paper-trades', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const body = req.body ?? {};
     const secid = String(body.secid ?? '').trim().toUpperCase();
@@ -745,7 +745,7 @@ app.post('/api/paper-trades', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) => {
+app.patch('/api/paper-trades/:id', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -851,7 +851,7 @@ app.patch('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =>
   }
 });
 
-app.delete('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) => {
+app.delete('/api/paper-trades/:id', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -869,7 +869,7 @@ app.delete('/api/paper-trades/:id', requireAuth, async (req: AuthRequest, res) =
 });
 
 // Telegram Daily Digest Alert Settings & Sending
-app.get('/api/alerts/config', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/alerts/config', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     const [existing] = await db
       .select()
@@ -911,7 +911,7 @@ app.get('/api/alerts/config', requireAuth, async (_req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/alerts/config', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/alerts/config', requireWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const chatId = String(req.body?.chatId ?? '').trim();
     const enabled = Boolean(req.body?.enabled);
@@ -970,7 +970,7 @@ app.post('/api/alerts/config', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/alerts/send-test', requireAuth, async (_req: AuthRequest, res) => {
+app.post('/api/alerts/send-test', requireWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
     const [cfg] = await db
