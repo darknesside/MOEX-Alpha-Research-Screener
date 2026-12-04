@@ -102,7 +102,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       2.5
     );
     const generatedRows: Array<typeof screenerSignals.$inferInsert> = [];
-    const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; strategyOosMeanNetReturnPct: number; oosTickerValidatedCount: number; positiveOosTickerCount: number; signalsWithPositiveOosEvidence: number }> = [];
+    const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; temporalGapFilteredCount: number; staleFxObservationCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; strategyOosMeanNetReturnPct: number; oosTickerValidatedCount: number; positiveOosTickerCount: number; signalsWithPositiveOosEvidence: number }> = [];
 
     // Ensure ALL hypotheses H1..H7 (including archived H5/H6) have real baseline runs saved on real MOEX history
     for (const strat of dataset.strategiesList) {
@@ -218,6 +218,8 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         atrFilteredCount: evaluation.atrFilteredCount,
         liquidityFilteredCount: evaluation.liquidityFilteredCount,
         modelDataFilteredCount: evaluation.modelDataFilteredCount,
+        temporalGapFilteredCount: evaluation.temporalGapFilteredCount ?? 0,
+        staleFxObservationCount: evaluation.staleFxObservationCount ?? 0,
         correlationFilteredCount: evaluation.correlationFilteredCount,
         regimeFilteredCount: evaluation.regimeFilteredCount,
         zScoreEvaluatedCount: evaluation.zScoreEvaluatedCount,
