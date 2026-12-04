@@ -1,0 +1,41 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { runEngleGrangerTest } from '../src/engine/h7ResearchValidation.ts';
+
+function seededNoise(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (1664525 * state + 1013904223) >>> 0;
+    return (state / 0x100000000 - 0.5) * 2;
+  };
+}
+
+describe('H7 independent research validation', () => {
+  it('uses finite-sample MacKinnon EG critical values and detects a cointegrated level spread', () => {
+    const random = seededNoise(20261204);
+    const logA: number[] = [];
+    const logB: number[] = [];
+    let walk = 4.2;
+    let spread = 0;
+    for (let i = 0; i < 700; i++) {
+      walk += random() * 0.025;
+      spread = 0.62 * spread + random() * 0.012;
+      logB.push(walk);
+      logA.push(0.35 + 1.4 * walk + spread);
+    }
+
+    const result = runEngleGrangerTest(logA, logB);
+    assert.ok(result);
+    assert.ok(Math.abs(result.beta - 1.4) < 0.08);
+    assert.equal(result.sampleSize, 700);
+    assert.equal(result.criticalValueMethod.includes('MacKinnon 2010 finite-sample'), true);
+    assert.ok(result.criticalValues.onePct < result.criticalValues.fivePct);
+    assert.ok(result.criticalValues.fivePct < result.criticalValues.tenPct);
+    assert.equal(result.rejectsNoCointegrationAt5Pct, true);
+  });
+
+  it('returns null when the pair is too short or misaligned', () => {
+    assert.equal(runEngleGrangerTest([1, 2, 3], [1, 2, 3]), null);
+    assert.equal(runEngleGrangerTest(Array(40).fill(1), Array(39).fill(1)), null);
+  });
+});
