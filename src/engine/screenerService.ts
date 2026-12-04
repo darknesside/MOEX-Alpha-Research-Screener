@@ -196,9 +196,9 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       for (const sig of rawSignals) {
         const lookupKey =
           sig.strategyCode === 'H7' && sig.pairSecid ? `${sig.secid}/${sig.pairSecid}` : sig.secid;
-        const tickerStat = histBt.tickerBreakdown.find(
-          (t) => t.secid === lookupKey || t.secid === sig.secid
-        );
+        // Only OOS trades are valid evidence for a ticker/pair-level status.
+        // H7 must match the exact pair key; one leg's history cannot validate the spread.
+        const tickerStat = (histBt.testTickerBreakdown ?? []).find((t) => t.secid === lookupKey);
         const evidence = resolveTickerHistoricalEvidence(tickerStat, histBt.testMetrics);
         const sampleSize = evidence.sampleSize;
         const histMeanNet = evidence.meanTradeReturnPct;
