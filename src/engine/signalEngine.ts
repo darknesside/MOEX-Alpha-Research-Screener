@@ -809,6 +809,7 @@ export function evaluateSignalsWithStats(
           riskNotes: [
             `Теоретический carry по ставке ЦБ (${keyRatePct.toFixed(2)}%): ${fairBasisPct.toFixed(2)}% на ~${daysToExpiry}д до экспирации`,
             'Риск несинхронного исполнения двух ног и дивидендной отсечки',
+            'Fair basis пока не учитывает приведённую стоимость ожидаемых дивидендов; carry — упрощённый ориентир, не полная модель справедливой цены фьючерса',
             `Оборот фьючерса: ${(avgFutTurn / 1e9).toFixed(2)} млрд ₽/день · Спот: ${(spotTurn20 / 1e9).toFixed(2)} млрд ₽/день`,
           ],
           paramsSnapshot: {
@@ -941,6 +942,7 @@ export function evaluateSignalsWithStats(
           riskNotes: [
             `Отношение хеджирования β=${hedgeRatio.toFixed(2)}, корреляция на окне ${lookback}д: ${corr.toFixed(2)}`,
             'Короткая нога облагается ставкой РЕПО ЦБ РФ + спред брокера и двойной комиссией',
+            'Методология пары пока не подтверждает коинтеграцию: beta оценивается по доходностям, но применяется к логарифмам уровней цен; корреляция доходностей не доказывает стационарность спреда',
             `Мин. ликвидность ноги: ${(minLegTurn / 1e9).toFixed(2)} млрд ₽/д`,
           ],
           paramsSnapshot: {
@@ -948,6 +950,8 @@ export function evaluateSignalsWithStats(
             legAPrice: Number(barA.close.toFixed(2)),
             legBPrice: Number(barB.close.toFixed(2)),
             hedgeRatio: Number(hedgeRatio.toFixed(3)),
+            hedgeRatioMethod: 'rolling_return_beta_applied_to_log_price_levels',
+            cointegrationValidated: false,
             corr: Number(corr.toFixed(3)),
             zScore: Number(zScore.toFixed(2)),
             ...(pairAtrPct !== null ? { atrPct: pairAtrPct } : {}),
