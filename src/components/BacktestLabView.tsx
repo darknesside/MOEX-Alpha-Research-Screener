@@ -1141,13 +1141,17 @@ export function BacktestLabView({
             </div>
 
             <div className="bg-white border border-slate-200 rounded-md p-4">
-              <h4 className="text-sm font-semibold text-slate-900 mb-3">
-                Критерии подтверждения (раздел 7.4)
+              <h4 className="text-sm font-semibold text-slate-900 mb-1">
+                Критерии подтверждения (TEST / OOS)
               </h4>
+              <p className="text-[11px] text-slate-500 mb-3">
+                Устойчивость, стресс-комиссии, концентрация и удаление лучших сделок проверяются только на TEST.
+                Promising — предварительная рекомендация бэктеста, а не OOS Confirmed.
+              </p>
               <ul className="space-y-2.5 text-xs">
                 {[
                   ['Положительное матожидание (нетто)', result.confirmationChecklist.positiveNetExpectancy],
-                  ['Достаточное число сделок (≥ 40)', result.confirmationChecklist.sufficientTrades],
+                  ['Достаточное число сделок (≥ 40 всего, ≥ 15 TEST)', result.confirmationChecklist.sufficientTrades],
                   ['Положительный результат TEST / OOS', result.confirmationChecklist.positiveOosResult],
                   ['Нет зависимости от 1 бумаги', result.confirmationChecklist.noSingleTickerDependency],
                   ['Нет зависимости от 1 года', result.confirmationChecklist.noSingleYearDependency],
