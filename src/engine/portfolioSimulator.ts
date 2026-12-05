@@ -71,10 +71,10 @@ export function hasCompletePortfolioExitBars(
   date: string
 ): boolean {
   const spotBar = dataset.barBySecidDate.get(secid)?.get(date);
-  if (!spotBar || spotBar.adjClose <= 0) return false;
+  if (!spotBar || !Number.isFinite(spotBar.adjClose) || spotBar.adjClose <= 0) return false;
   if (!pairSecid) return true;
   const pairBar = dataset.barBySecidDate.get(pairSecid)?.get(date);
-  return Boolean(pairBar && pairBar.adjClose > 0);
+  return Boolean(pairBar && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0);
 }
 
 /** Average valid turnover over the trailing execution window ending on the supplied date. */
