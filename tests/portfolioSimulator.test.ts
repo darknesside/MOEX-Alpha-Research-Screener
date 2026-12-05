@@ -120,6 +120,30 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.ok(illiquidBps > liquidBps);
   });
 
+  it('excludes the unfinished current session from intraday-exit slippage estimates', () => {
+    const ds = createTestMarketDataset({
+      sessionsCount: 30,
+      customSeries: {
+        SBER: (idx, d) => makeBar(d, 280, {
+          turnoverRub: idx === 29 ? 100_000_000_000 : 100_000_000,
+        }),
+        SBERP: (idx, d) => makeBar(d, 278, {
+          turnoverRub: idx === 29 ? 100_000_000_000 : 250_000_000,
+        }),
+      },
+    });
+
+    const date = ds.allDates[29];
+    const withCurrentSession = resolvePortfolioSlippageBps(ds, 'H7', 'SBER', 'SBERP', date, 3);
+    const intradayEstimate = resolvePortfolioSlippageBps(ds, 'H7', 'SBER', 'SBERP', date, 3, true);
+
+    assert.ok(
+      intradayEstimate > withCurrentSession,
+      'Intraday execution must not benefit from the full turnover that accumulated after the fill'
+    );
+    assert.equal(intradayEstimate, 9, 'Prior-session liquidity should control both legs');
+  });
+
   it('начисляет ежедневное фондирование РЕПО на открытые Short-позиции (OPEN_AT_END) и считает ликвидационную стоимость', () => {
     // На idx = 50 создадим резкий скачок вверх, чтобы сработал Short, а horizon = 12 оставит сделку открытой на dateTo (idx = 56)
     const ds = createTestMarketDataset({
