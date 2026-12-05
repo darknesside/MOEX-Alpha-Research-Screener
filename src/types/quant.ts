@@ -194,6 +194,8 @@ export interface BacktestOutput {
   trainMetrics: BacktestMetrics;
   testMetrics: BacktestMetrics;
   yearlyBreakdown: YearlyStat[];
+  /** Yearly metrics calculated only from TEST trades; used for OOS stability checks. */
+  testYearlyBreakdown?: YearlyStat[];
   tickerBreakdown: TickerStat[];
   /** Per-instrument / per-pair statistics calculated strictly from TEST trades. */
   testTickerBreakdown?: TickerStat[];
@@ -204,6 +206,8 @@ export interface BacktestOutput {
     winRatePct: number;
   }>;
   costSensitivity: CostStressPoint[];
+  /** Commission stress metrics calculated only from TEST trades. */
+  testCostSensitivity?: CostStressPoint[];
   brokerComparison: Array<{
     tariffId: string;
     broker: string;
@@ -215,6 +219,8 @@ export interface BacktestOutput {
     profitable: boolean;
   }>;
   withoutBestTrades: BestTradeRemovalStat[];
+  /** Best-trade removal diagnostics calculated only from TEST trades. */
+  testWithoutBestTrades?: BestTradeRemovalStat[];
   walkForwardFolds?: Array<{
     foldIndex: number;
     trainPeriod: string;
