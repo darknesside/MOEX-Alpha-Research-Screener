@@ -21,6 +21,7 @@ import {
   DataAuditFinding,
   FullDataAuditReport,
   isTradingWeekday,
+  isValidPersistedOhlc,
   nextMoexTradingDay,
   validateMarketBar,
 } from './dataValidator.ts';
@@ -1789,7 +1790,7 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
     if (!barsBySecid.has(b.secid)) barsBySecid.set(b.secid, []);
     barsBySecid.get(b.secid)!.push(b);
 
-    if (b.open <= 0 || b.high <= 0 || b.low <= 0 || b.close <= 0 || b.high < b.low) {
+    if (!isValidPersistedOhlc(b)) {
       ohlcErrorsCount++;
     }
 
@@ -1945,7 +1946,7 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
     recordsInserted: 0,
     duplicatesSkipped: duplicateCount,
     warningsCount: findings.filter((f) => f.severity === 'WARNING').length,
-    errorsCount: ohlcErrorsCount + survivorshipViolations + pitLookaheadViolations,
+    errorsCount: ohlcErrorsCount + duplicateCount + survivorshipViolations + pitLookaheadViolations,
     status: overallStatus === 'FAILED' ? 'ERROR' : 'SUCCESS',
     summary: `Аудит реальной истории: проверено ${barRows.length} дневных баров, ${instRows.length} инструментов, ${pitRows.length} PIT-снимков. Ошибок OHLC: ${ohlcErrorsCount}, дублей: ${duplicateCount}, нарушений PIT/survivorship: ${pitLookaheadViolations + survivorshipViolations}.`,
     errorDetails: findings.filter((f) => f.severity !== 'OK'),
