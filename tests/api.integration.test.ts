@@ -47,6 +47,20 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     assert.match(sched.data.currentMskTime, /^\d{2}:\d{2}$/);
   });
 
+  it('не позволяет менять статус без пояснения и не принимает OOS Confirmed без ссылки на эксперимент', async () => {
+    const missingNote = await apiJson<{ error: string }>('/api/strategies/H2/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'Monitoring' }),
+    });
+    assert.equal(missingNote.status, 400);
+
+    const missingEvidence = await apiJson<{ error: string }>('/api/strategies/H2/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'OOS Confirmed', note: 'Проверка защиты статуса' }),
+    });
+    assert.equal(missingEvidence.status, 400);
+  });
+
   it('возвращает сигналы скринера и валидирует ошибочные/закрытые запросы бэктеста', async () => {
     const screener = await apiJson<{ signals: unknown[]; signalDate: string }>('/api/screener/signals');
     assert.equal(screener.status, 200);

@@ -7,6 +7,7 @@ import {
   buildTelegramDigestText,
   resolveTickerHistoricalEvidence,
   resolveTickerVerificationStatus,
+  resolveSignalStrategyStatus,
 } from '../src/engine/screenerService.ts';
 
 describe('Формирование Telegram-сводки (screenerService)', () => {
@@ -124,5 +125,24 @@ describe('Оценка достаточности тикерной истори�
       strategyMetrics
     );
     assert.equal(resolveTickerVerificationStatus('OOS Confirmed', thinTicker), 'Insufficient ticker sample');
+  });
+});
+
+describe('Разделение утверждённого статуса и количественной рекомендации', () => {
+  it('не трактует Monitoring как OOS Confirmed', () => {
+    assert.equal(resolveSignalStrategyStatus('Monitoring', 'Promising', null), 'Promising');
+  });
+
+  it('не доверяет унаследованному OOS Confirmed без ссылки на доказательство', () => {
+    assert.equal(resolveSignalStrategyStatus('OOS Confirmed', 'Research', null), 'Research');
+    assert.equal(resolveSignalStrategyStatus('OOS Confirmed', 'OOS Confirmed', null), 'Research');
+  });
+
+  it('не превращает Monitoring в OOS Confirmed даже при некорректной рекомендации', () => {
+    assert.equal(resolveSignalStrategyStatus('Monitoring', 'OOS Confirmed', null), 'Research');
+  });
+
+  it('сохраняет OOS Confirmed только при наличии ссылки на подтверждающий эксперимент', () => {
+    assert.equal(resolveSignalStrategyStatus('OOS Confirmed', 'Research', 'EXP-H2-ABC123-1234'), 'OOS Confirmed');
   });
 });

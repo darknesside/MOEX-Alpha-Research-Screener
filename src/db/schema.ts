@@ -170,13 +170,35 @@ export const strategies = pgTable('strategies', {
   hypothesisType: text('hypothesis_type').notNull(),
   version: text('version').notNull(),
   description: text('description').notNull(),
-  status: text('status').notNull(), // Research | Data Blocked | Failed | Promising | OOS Confirmed | Monitoring | Archived
+  status: text('status').notNull(), // Approved operational status; automated evaluation is stored separately.
+  recommendedStatus: text('recommended_status').notNull().default('Research'),
+  statusEvidenceExperimentCode: text('status_evidence_experiment_code'),
   isClosed: boolean('is_closed').notNull().default(false),
   closedReason: text('closed_reason'),
   defaultParams: jsonb('default_params').notNull(),
   allowedDirections: jsonb('allowed_directions').notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+
+/** Неизменяемая история ручных решений по статусам стратегий. */
+export const strategyStatusHistory = pgTable(
+  'strategy_status_history',
+  {
+    id: serial('id').primaryKey(),
+    strategyCode: text('strategy_code').notNull(),
+    previousStatus: text('previous_status').notNull(),
+    newStatus: text('new_status').notNull(),
+    recommendedStatus: text('recommended_status').notNull(),
+    experimentCode: text('experiment_code'),
+    note: text('note').notNull(),
+    userUid: text('user_uid').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('strategy_status_history_code_created_idx').on(table.strategyCode, table.createdAt),
+  ]
+);
 
 /** Журнал всех проведённых исследовательских бэктестов (включая отрицательные результаты). */
 export const researchExperiments = pgTable('research_experiments', {
@@ -201,6 +223,7 @@ export const researchExperiments = pgTable('research_experiments', {
   costSensitivity: jsonb('cost_sensitivity').notNull(),
   withoutBestTrades: jsonb('without_best_trades').notNull(),
   status: text('status').notNull(),
+  confirmationChecklist: jsonb('confirmation_checklist').notNull().default({}),
   isNegativeResult: boolean('is_negative_result').notNull().default(false),
   notes: text('notes').notNull(),
   userUid: text('user_uid').notNull(),

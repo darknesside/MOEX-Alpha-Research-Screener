@@ -66,6 +66,38 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0001_nullable_pit_financials.sql');
     }
 
+
+    const lifecycleState = await client.query<{ missing_columns: number; history_table_exists: boolean }>(
+      `SELECT
+         (
+           SELECT COUNT(*)::int
+           FROM unnest(ARRAY[
+             'strategies.recommended_status',
+             'strategies.status_evidence_experiment_code',
+             'research_experiments.confirmation_checklist'
+           ]::text[]) AS required(column_ref)
+           WHERE NOT EXISTS (
+             SELECT 1
+             FROM information_schema.columns c
+             WHERE c.table_schema = 'public'
+               AND c.table_name = split_part(required.column_ref, '.', 1)
+               AND c.column_name = split_part(required.column_ref, '.', 2)
+           )
+         ) AS missing_columns,
+         to_regclass('public.strategy_status_history') IS NOT NULL AS history_table_exists`,
+    );
+    const lifecycleReady = lifecycleState.rows[0]?.missing_columns === 0 && lifecycleState.rows[0]?.history_table_exists;
+    if (!lifecycleReady) {
+      const lifecycleSql = await readFile(
+        new URL('./migrations/0002_auditable_strategy_status.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(lifecycleSql);
+      console.info('Applied database migration: 0002_auditable_strategy_status.sql');
+    } else {
+      console.info('Database migration already applied: 0002_auditable_strategy_status.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);

@@ -23,6 +23,7 @@ import {
   researchExperiments,
   screenerSignals,
   strategies,
+  strategyStatusHistory,
 } from './src/db/schema.ts';
 import { WorkspaceRequest, attachWorkspace } from './src/middleware/workspace.ts';
 import {
@@ -40,6 +41,7 @@ import {
   getKeyRateForDate,
   getMarketCacheStatus,
   loadMarketDataset,
+  updateCachedStrategyLifecycle,
 } from './src/engine/marketCache.ts';
 import {
   hashBacktestParams,
@@ -238,22 +240,112 @@ app.patch('/api/strategies/:code/status', attachWorkspace, async (req: Workspace
     const code = String(req.params.code).toUpperCase();
     const allowed = ['Research', 'Data Blocked', 'Failed', 'Promising', 'OOS Confirmed', 'Monitoring', 'Archived'];
     const status = String(req.body?.status ?? '');
+    const note = String(req.body?.note ?? '').trim();
+    const experimentCode = String(req.body?.experimentCode ?? '').trim() || null;
     if (!allowed.includes(status)) {
       return res.status(400).json({ error: 'Недопустимый статус стратегии.' });
     }
-    const [updated] = await db
-      .update(strategies)
-      .set({ status, updatedAt: new Date() })
-      .where(eq(strategies.code, code))
-      .returning();
-
-    if (!updated) {
-      return res.status(404).json({ error: 'Стратегия не найдена.' });
+    if (!note) {
+      return res.status(400).json({ error: 'Для аудита решения укажите пояснение (note).' });
     }
-    res.json(updated);
+
+    const result = await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(strategies).where(eq(strategies.code, code)).limit(1);
+      if (!current) return { kind: 'not_found' as const };
+      if (current.isClosed && status !== 'Archived') return { kind: 'closed' as const };
+
+      if (status === 'OOS Confirmed') {
+        if (!experimentCode) return { kind: 'missing_evidence' as const };
+        const [experiment] = await tx
+          .select()
+          .from(researchExperiments)
+          .where(and(
+            eq(researchExperiments.strategyCode, code),
+            eq(researchExperiments.experimentCode, experimentCode),
+            or(
+              eq(researchExperiments.userUid, req.user!.uid),
+              eq(researchExperiments.userUid, 'default-workspace'),
+              eq(researchExperiments.userUid, 'system-seed')
+            )
+          ))
+          .limit(1);
+        if (!experiment) return { kind: 'evidence_not_found' as const };
+        const checklist = experiment.confirmationChecklist as Record<string, unknown> | null;
+        const requiredChecks = [
+          'positiveNetExpectancy',
+          'sufficientTrades',
+          'positiveOosResult',
+          'noSingleTickerDependency',
+          'noSingleYearDependency',
+          'survivesCostStress',
+          'survivesBestTradeRemoval',
+          'noOverfittingGap',
+        ];
+        if (!checklist || !requiredChecks.every((key) => checklist[key] === true)) {
+          return { kind: 'evidence_incomplete' as const };
+        }
+        const testMetrics = experiment.testMetrics as { netReturnPct?: number; meanTradeReturnPct?: number; tradesCount?: number } | null;
+        if (!testMetrics || !(Number(testMetrics.netReturnPct) > 0) || !(Number(testMetrics.meanTradeReturnPct) > 0)) {
+          return { kind: 'evidence_incomplete' as const };
+        }
+      }
+
+      const [updated] = await tx
+        .update(strategies)
+        .set({
+          status,
+          statusEvidenceExperimentCode: status === 'OOS Confirmed' ? experimentCode : null,
+          updatedAt: new Date(),
+        })
+        .where(eq(strategies.code, code))
+        .returning();
+      await tx.insert(strategyStatusHistory).values({
+        strategyCode: code,
+        previousStatus: current.status,
+        newStatus: status,
+        recommendedStatus: current.recommendedStatus,
+        experimentCode: status === 'OOS Confirmed' ? experimentCode : null,
+        note,
+        userUid: req.user!.uid,
+      });
+      return { kind: 'updated' as const, updated };
+    });
+
+    if (result.kind === 'not_found') return res.status(404).json({ error: 'Стратегия не найдена.' });
+    if (result.kind === 'closed') return res.status(409).json({ error: 'Закрытую гипотезу нельзя вернуть в активный статус без отдельного процесса повторного открытия.' });
+    if (result.kind === 'missing_evidence') {
+      return res.status(400).json({ error: 'Для OOS Confirmed необходимо указать experimentCode сохранённого эксперимента.' });
+    }
+    if (result.kind === 'evidence_not_found') {
+      return res.status(404).json({ error: 'Эксперимент для подтверждения не найден в доступном реестре этой стратегии.' });
+    }
+    if (result.kind === 'evidence_incomplete') {
+      return res.status(422).json({ error: 'TEST-доказательства эксперимента не проходят действующий чек-лист подтверждения. Статус OOS Confirmed не изменён.' });
+    }
+    updateCachedStrategyLifecycle(code, {
+      status: result.updated.status,
+      recommendedStatus: result.updated.recommendedStatus,
+      statusEvidenceExperimentCode: result.updated.statusEvidenceExperimentCode,
+    });
+    res.json(result.updated);
   } catch (error) {
     console.error('Failed to update strategy status:', error);
     res.status(500).json({ error: 'Не удалось обновить статус стратегии.' });
+  }
+});
+
+app.get('/api/strategies/:code/status-history', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const code = String(req.params.code).toUpperCase();
+    const history = await db
+      .select()
+      .from(strategyStatusHistory)
+      .where(eq(strategyStatusHistory.strategyCode, code))
+      .orderBy(desc(strategyStatusHistory.createdAt));
+    res.json(history);
+  } catch (error) {
+    console.error('Failed to fetch strategy status history:', error);
+    res.status(500).json({ error: 'Не удалось загрузить историю статусов стратегии.' });
   }
 });
 
@@ -367,6 +459,7 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
       costSensitivity: result.costSensitivity,
       withoutBestTrades: result.withoutBestTrades,
       status: result.recommendedStatus,
+      confirmationChecklist: result.confirmationChecklist,
       isNegativeResult: result.isNegativeResult,
       notes:
         body.notes?.trim() ||
