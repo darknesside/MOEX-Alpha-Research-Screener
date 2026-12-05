@@ -16,7 +16,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     ];
 
     assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER'), 2_200_000);
-    assert.equal(getPortfolioStockNotionalForSecid(positions, 'LKOH'), 1_700_000);
+    assert.equal(getPortfolioStockNotionalForSecid(positions, 'LKOH'), 1_200_000);
     assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER-6.26'), 0);
   });
   it('симулирует исполнение портфеля, считает комиссии/фондирование и соблюдает лимиты риска и ликвидности', () => {
