@@ -185,6 +185,65 @@ describe('Движок бэктестинга и оптимизатор сетк
     }
   });
 
+  it('изолирует состояние каждого rolling Walk-Forward fold и воспроизводит независимую симуляцию', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 500 });
+    const req: BacktestRequest = {
+      strategyCode: 'H2',
+      params: {
+        lookbackDays: 20,
+        zScoreThreshold: 1.4,
+        holdingDays: 5,
+        minTurnoverRub: 300_000_000,
+        benchmarkMode: 'equal_weight_basket',
+        allowShort: true,
+      },
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+      trainEndDate: ds.allDates[249],
+      commissionBuyBps: 0,
+      commissionSellBps: 0,
+      exchangeFeeBps: 0,
+      futuresContractFeeRub: 0,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 0,
+      brokerBorrowSpreadPct: 0,
+      slippageModel: 'fixed',
+      slippageBps: 0,
+    };
+
+    const first = runBacktestOnDataset(ds, req).walkForwardFolds ?? [];
+    const repeated = runBacktestOnDataset(ds, req).walkForwardFolds ?? [];
+    assert.deepEqual(repeated, first, 'результаты фолдов должны быть детерминированными');
+    assert.equal(first.length, 2, '500 сессий должны сформировать два rolling fold');
+
+    for (let foldIdx = 0; foldIdx < first.length; foldIdx++) {
+      const startIdx = foldIdx * 125;
+      const trainEndIdx = startIdx + 249;
+      const testStartIdx = trainEndIdx + 1;
+      const testEndIdx = Math.min(ds.allDates.length - 1, startIdx + 374);
+      const executionEndIdx = Math.min(ds.allDates.length - 1, testEndIdx + req.params.holdingDays + 1);
+      const independentTrades = runCanonicalBacktestTrades(ds, {
+        ...req,
+        dateFrom: ds.allDates[startIdx],
+        dateTo: ds.allDates[executionEndIdx],
+        trainEndDate: ds.allDates[trainEndIdx],
+      });
+      const expectedTestTrades = independentTrades.filter(
+        (trade) =>
+          trade.signalDate >= ds.allDates[testStartIdx] &&
+          trade.signalDate <= ds.allDates[testEndIdx] &&
+          trade.exitDate <= ds.allDates[testEndIdx]
+      );
+
+      assert.ok(expectedTestTrades.length > 0, `fold ${foldIdx + 1} должен содержать тестовые сделки`);
+      assert.equal(
+        first[foldIdx].tradesCount,
+        expectedTestTrades.length,
+        `fold ${foldIdx + 1} должен совпадать с независимой симуляцией без состояния предыдущих фолдов`
+      );
+    }
+  });
+
   it('рассчитывает парный бэктест H7 и 2D Grid-Search оптимизацию (включая bestCell и isOverfit)', () => {
     const commonWalk: number[] = [];
     const stationarySpread: number[] = [];

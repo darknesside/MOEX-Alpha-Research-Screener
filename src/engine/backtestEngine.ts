@@ -1015,12 +1015,14 @@ export function runBacktestOnDataset(
       ? calcMetrics(testTrades, totalDates, testStartIdx, lastDateIdx)
       : calcMetrics([], totalDates, 0, 0);
 
-  // Rolling Walk-Forward Validation using daily MTM metrics
+  // Rolling fixed-parameter evaluation. Each fold is simulated independently so
+  // positions and instrument locks from other folds cannot leak into this fold.
   const walkForwardFolds: NonNullable<BacktestOutput['walkForwardFolds']> = [];
   if (req.runWalkForward !== false && totalDates >= 310) {
     const trainWindow = 250;
     const testWindow = 125;
     const step = 125;
+    const holdingDays = Math.max(1, req.params.holdingDays);
     let foldIdx = 1;
     for (let s = 0; s + trainWindow + 40 < totalDates; s += step) {
       const trStartIdx = s;
@@ -1033,10 +1035,37 @@ export function runBacktestOnDataset(
       const testStart = relevantDates[tsStartIdx];
       const testEnd = relevantDates[tsEndIdx];
 
-      const fTrain = trades.filter((t) => t.signalDate >= trainStart && t.exitDate <= trainEnd);
-      const fTest = trades.filter((t) => t.signalDate >= testStart && t.exitDate <= testEnd);
-      const mTrain = calcMetrics(fTrain, totalDates, trStartIdx, trEndIdx);
-      const mTest = calcMetrics(fTest, totalDates, tsStartIdx, tsEndIdx);
+      // Include enough trailing bars to resolve trades signalled through testEnd.
+      // Metrics below still exclude every trade whose exit occurs after testEnd.
+      const executionEndIdx = Math.min(totalDates - 1, tsEndIdx + holdingDays + 1);
+      const foldDates = relevantDates.slice(trStartIdx, executionEndIdx + 1);
+      const foldReq: BacktestRequest = {
+        ...req,
+        dateFrom: trainStart,
+        dateTo: foldDates[foldDates.length - 1],
+        trainEndDate: trainEnd,
+        runWalkForward: false,
+      };
+      const foldExecution = executeTradeCore(dataset, foldReq, foldDates);
+      const foldTrainEndIdx = trEndIdx - trStartIdx;
+      const foldTestStartIdx = tsStartIdx - trStartIdx;
+      const foldTestEndIdx = tsEndIdx - trStartIdx;
+
+      // TRAIN trades are purged at the boundary by executeTradeCore. TEST starts
+      // with a clean state because no TRAIN position is allowed to remain open.
+      const fTrain = foldExecution.trades.filter(
+        (t) => t.signalDate >= trainStart && t.signalDate <= trainEnd && t.exitDate <= trainEnd
+      );
+      const fTest = foldExecution.trades.filter(
+        (t) => t.signalDate >= testStart && t.signalDate <= testEnd && t.exitDate <= testEnd
+      );
+      const mTrain = calcMetrics(fTrain, foldDates.length, 0, foldTrainEndIdx);
+      const mTest = calcMetrics(
+        fTest,
+        foldDates.length,
+        foldTestStartIdx,
+        foldTestEndIdx
+      );
 
       walkForwardFolds.push({
         foldIndex: foldIdx++,
