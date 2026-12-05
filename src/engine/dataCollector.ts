@@ -438,7 +438,8 @@ async function fetchYahooCommodity(
 
 async function fetchQuarterlyFuturesSeries(
   futSpec: InstrumentUniverseSpec,
-  spotCloseByDate: Map<string, number>
+  spotCloseByDate: Map<string, number>,
+  fromDateLimit?: string
 ): Promise<Array<typeof marketBars.$inferInsert>> {
   const prefix = futSpec.futPrefix!;
   const quarters = [
@@ -447,18 +448,27 @@ async function fetchQuarterlyFuturesSeries(
     { m: 'U', month: 9 },
     { m: 'Z', month: 12 },
   ];
+  const maxYear = new Date().getUTCFullYear() + 1;
+  const years: number[] = [];
+  for (let y = 2022; y <= maxYear; y++) years.push(y);
+  const cutoffFutureIso = new Date(Date.now() + 110 * 86400_000).toISOString().slice(0, 10);
+
   const contracts: Array<{ code: string; from: string; till: string }> = [];
-  for (const year of [2022, 2023, 2024, 2025, 2026]) {
+  for (const year of years) {
     const yDigit = String(year).slice(-1);
     for (let qi = 0; qi < quarters.length; qi++) {
       const q = quarters[qi];
       // Active front-month window: ~95 days before mid-month expiry up to ~20th of expiry month
       const exp = new Date(Date.UTC(year, q.month - 1, 20));
       const start = new Date(exp.getTime() - 100 * 86400_000);
+      const from = start.toISOString().slice(0, 10);
+      const till = exp.toISOString().slice(0, 10);
+      if (from > cutoffFutureIso) continue;
+      if (fromDateLimit && till < fromDateLimit) continue;
       contracts.push({
         code: `${prefix}${q.m}${yDigit}`,
-        from: start.toISOString().slice(0, 10),
-        till: exp.toISOString().slice(0, 10),
+        from: fromDateLimit && fromDateLimit > from ? fromDateLimit : from,
+        till,
       });
     }
   }
@@ -498,8 +508,7 @@ async function fetchQuarterlyFuturesSeries(
       let normalizedOpen = open;
       let normalizedHigh = high;
       let normalizedLow = low;
-      const spot = spotCloseByDate.get(tradeDate);
-      if (spot && spot > 0 && futSpec.secid === 'GMKN-FUT' && tradeDate < '2024-04-04') {
+      if (futSpec.secid === 'GMKN-FUT' && tradeDate < '2024-04-04') {
         // Pre-split GK contract lot was 1 old share (= 100 post-split shares -> 10x lotSize=10)
         normalizedClose = close * 0.1;
         normalizedOpen = open * 0.1;
@@ -692,8 +701,101 @@ export function mergeSmartLabPitSnapshots(
   });
 }
 
+/**
+ * Разбирает общий календарь предстоящих дивидендов Smart-Lab (`https://smart-lab.ru/dividends/`).
+ * Использует `Купить До` (T-1) для вычисления `exDate = nextMoexTradingDay(lastCum)` и фиксирует `announcementDate` не позже `asOfDate`.
+ */
+export function parseSmartLabUpcomingDividendsHtml(
+  html: string,
+  allowedSecids: Set<string>,
+  asOfDate: string = new Date().toISOString().slice(0, 10),
+  delistingBySecid?: Map<string, string>
+): Array<typeof corporateEvents.$inferInsert> {
+  const tables = html.match(/<table[\s\S]*?<\/table>/gi) ?? [];
+  const targetTable =
+    tables.find((tbl) => tbl.includes('Дата закрытия реестра') && tbl.includes('Купить До')) ??
+    html;
+
+  const trs = targetTable.match(/<tr[\s\S]*?<\/tr>/gi) ?? [];
+  if (trs.length === 0) return [];
+
+  let idxTicker = -1;
+  let idxPeriod = -1;
+  let idxAmount = -1;
+  let idxBuyBefore = -1;
+  let idxRecordDate = -1;
+  let idxPrice = -1;
+
+  for (const tr of trs) {
+    const cells = parseSmartLabRowWithColspan(tr);
+    const tickerCol = cells.findIndex((c) => /^Тикер$/i.test(c));
+    const buyCol = cells.findIndex((c) => /Купить До/i.test(c));
+    const recCol = cells.findIndex((c) => /Дата закрытия реестра/i.test(c));
+    if (tickerCol >= 0 && buyCol >= 0 && recCol >= 0) {
+      idxTicker = tickerCol;
+      idxPeriod = cells.findIndex((c) => /^Период$/i.test(c));
+      idxAmount = cells.findIndex((c) => /^Дивиденд/i.test(c));
+      idxBuyBefore = buyCol;
+      idxRecordDate = recCol;
+      idxPrice = cells.findIndex((c) => /^Цена акции/i.test(c));
+      break;
+    }
+  }
+
+  if (idxTicker < 0 || idxAmount < 0 || idxBuyBefore < 0) return [];
+
+  const hasApprovedMarker = trs.some((tr) => /class\s*=\s*['"][^'"]*dividend_approved/i.test(tr));
+  const parsed: Array<typeof corporateEvents.$inferInsert> = [];
+
+  for (const tr of trs) {
+    if (hasApprovedMarker && !/class\s*=\s*['"][^'"]*dividend_approved/i.test(tr)) continue;
+    const cells = parseSmartLabRowWithColspan(tr);
+    const secid = (cells[idxTicker] ?? '').toUpperCase().trim();
+    if (!secid || !allowedSecids.has(secid)) continue;
+
+    const lastCum = parseRuDate(cells[idxBuyBefore] ?? '');
+    if (!lastCum) continue;
+    const exDate = nextMoexTradingDay(lastCum);
+    const delistingDate = delistingBySecid?.get(secid);
+    if (exDate < asOfDate || exDate < '2022-01-01' || (delistingDate && exDate > delistingDate)) {
+      continue;
+    }
+
+    const recordDate = (idxRecordDate >= 0 ? parseRuDate(cells[idxRecordDate] ?? '') : null) ?? exDate;
+    const amountRaw = cells[idxAmount] ?? '';
+    const currency = /\$|USD/i.test(amountRaw)
+      ? 'USD'
+      : /€|EUR/i.test(amountRaw)
+      ? 'EUR'
+      : 'RUB';
+    const amount = parseRuNum(amountRaw);
+    if (!amount || amount <= 0) continue;
+
+    const period = idxPeriod >= 0 ? (cells[idxPeriod] ?? '').trim() : '';
+    const priceAtCut = idxPrice >= 0 ? parseRuNum(cells[idxPrice] ?? '') : null;
+    const adjFactor =
+      priceAtCut && priceAtCut > amount ? Number(((priceAtCut - amount) / priceAtCut).toFixed(4)) : 1;
+    const announcementDate = asOfDate <= lastCum ? asOfDate : lastCum;
+
+    parsed.push({
+      secid,
+      eventType: 'dividend',
+      exDate,
+      recordDate,
+      announcementDate,
+      valueNumeric: amount,
+      currency,
+      description: `Ожидаемые дивиденды${period ? ` за ${period}` : ''}: ${amount.toFixed(2)} ${currency === 'RUB' ? '₽' : currency} на акцию (Т-1: ${lastCum})`,
+      adjustmentFactor: adjFactor,
+    });
+  }
+
+  return parsed;
+}
+
 async function fetchSmartLabDividendsAndPit(
-  equitySecids: string[]
+  equitySecids: string[],
+  asOfDateOverride?: string
 ): Promise<{
   events: Array<typeof corporateEvents.$inferInsert>;
   pitRows: Array<typeof pitFinancials.$inferInsert>;
@@ -836,6 +938,24 @@ async function fetchSmartLabDividendsAndPit(
   const delistingBySecid = new Map(
     UNIVERSE_SPECS.filter((s) => s.delistingDate).map((s) => [s.secid, s.delistingDate!])
   );
+  const todayMsk =
+    asOfDateOverride ??
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date());
+
+  let upcomingEvents: Array<typeof corporateEvents.$inferInsert> = [];
+  try {
+    const upcomingHtml = await fetchSmartLabWithRetry('https://smart-lab.ru/dividends/');
+    upcomingEvents = parseSmartLabUpcomingDividendsHtml(
+      upcomingHtml,
+      new Set(equitySecids),
+      todayMsk,
+      delistingBySecid
+    );
+  } catch {
+    // Non-fatal: fallback to per-ticker dividend pages
+  }
+  const upcomingRecordKeys = new Set(upcomingEvents.map((e) => `${e.secid}|${e.recordDate}`));
+  const upcomingExKeys = new Set(upcomingEvents.map((e) => `${e.secid}|${e.exDate}`));
 
   await runPool(equitySecids, 2, async (secid) => {
     const slTicker = getSmartLabTicker(secid);
@@ -858,6 +978,13 @@ async function fetchSmartLabDividendsAndPit(
         const amount = parseRuNum(tds[4]);
         const priceAtCut = parseRuNum(tds[5]);
         if (!exDate || exDate < '2022-01-01' || (delistingDate && exDate > delistingDate) || !amount || amount <= 0) {
+          continue;
+        }
+        // Prefer the upcoming calendar entry (accurate next trading exDate and live announcementDate)
+        if (
+          exDate >= todayMsk &&
+          (upcomingRecordKeys.has(`${secid}|${exDate}`) || upcomingExKeys.has(`${secid}|${exDate}`))
+        ) {
           continue;
         }
 
@@ -904,6 +1031,8 @@ async function fetchSmartLabDividendsAndPit(
       // Ignore individual ticker HTML fetch failure cleanly
     }
   });
+
+  events.push(...upcomingEvents);
 
   // Deduplicate corporate events by secid+eventType+exDate
   const uniqEvents = new Map<string, typeof corporateEvents.$inferInsert>();
@@ -1080,10 +1209,11 @@ async function seedStaticMetadata() {
       hypothesisType: 'Статистический арбитраж / Относительная стоимость',
       version: 'v2.4',
       description:
-        'Поиск краткосрочной относительной недооценённости или перекупленности акции против отраслевой корзины (с исключением самой акции) и rolling beta на горизонте 5–10 торговых сессий.',
-      status: 'OOS Confirmed',
-      isClosed: false,
-      closedReason: null,
+        'Поиск краткосрочной относительной недооценённости или перекупленности акции против отраслевой корзины (с исключением самой акции) и rolling beta на горизонте 5–10 торговых сессий. Закрыта по итогам аудита 2022–2026: статистическое преимущество на OOS отсутствует.',
+      status: 'Archived',
+      isClosed: true,
+      closedReason:
+        'Закрытая гипотеза по итогам аудита 2022–2026: 1384 сделок (OOS +0.029%/сделку при p=0.453; портфельная симуляция CAGR -6.47%, MaxDD -33.78%), преимущество не подтверждается после комиссий и РЕПО.',
       defaultParams: {
         lookbackDays: 40,
         zScoreThreshold: 1.85,
@@ -1103,10 +1233,11 @@ async function seedStaticMetadata() {
       hypothesisType: 'Межрыночная факторная регрессия',
       version: 'v1.9',
       description:
-        'Выявление расхождений между динамикой акций экспортёров/сырьевых компаний и ожидаемой доходностью по rolling beta к Brent, Gold, Palladium и курсу USD/RUB.',
-      status: 'Promising',
-      isClosed: false,
-      closedReason: null,
+        'Выявление расхождений между динамикой акций экспортёров/сырьевых компаний и ожидаемой доходностью по rolling beta к Brent, Gold, Palladium и курсу USD/RUB. Закрыта по итогам аудита 2022–2026: отрицательное матожидание после издержек.',
+      status: 'Archived',
+      isClosed: true,
+      closedReason:
+        'Закрытая гипотеза по итогам аудита 2022–2026: на чистой истории без forward-fill FX факторная модель даёт отрицательное матожидание (-0.19%/сделку на 1274 сделках, OOS -0.25%/сделку, DSR p=0.996).',
       defaultParams: {
         lookbackDays: 60,
         zScoreThreshold: 1.75,
@@ -1123,11 +1254,11 @@ async function seedStaticMetadata() {
     {
       code: 'H1',
       name: 'H1. Акция против фьючерса',
-      hypothesisType: 'Базисный арбитраж (Cash & Carry / Reverse)',
-      version: 'v1.6',
+      hypothesisType: 'Базисный арбитраж (Cash & Carry)',
+      version: 'v1.7',
       description:
-        'Отклонение базиса между ценой акции TQBR и склеенного одноименного фьючерса FORTS с поправкой на дивидендную отсечку, ставку переноса и ликвидность обеих ног.',
-      status: 'Monitoring',
+        'Отклонение базиса между ценой акции TQBR и склеенного одноименного фьючерса FORTS с поправкой на объявленные дивиденды (PV), ставку ЦБ РФ (carry) и ликвидность обеих ног. По умолчанию работает в режиме Cash & Carry (Long акция + Short фьючерс, Z > 0, allowShort: false) без затрат на РЕПО.',
+      status: 'Promising',
       isClosed: false,
       closedReason: null,
       defaultParams: {
@@ -1135,7 +1266,7 @@ async function seedStaticMetadata() {
         zScoreThreshold: 2.0,
         holdingDays: 4,
         minTurnoverRub: 400000000,
-        allowShort: true,
+        allowShort: false,
         skipDividendCutoffDays: 3,
         useRegimeFilter: false,
         maxRviThreshold: 40,
@@ -1148,10 +1279,11 @@ async function seedStaticMetadata() {
       hypothesisType: 'Фундаментальный Point-in-Time возврат к среднему',
       version: 'v1.2',
       description:
-        'Отклонение текущих мультипликаторов (P/E, EV/EBITDA, FCF Yield) от собственного исторического распределения строго на дату публичного раскрытия отчётности МСФО (без look-ahead bias).',
-      status: 'Research',
-      isClosed: false,
-      closedReason: null,
+        'Отклонение текущих мультипликаторов (P/E, EV/EBITDA, FCF Yield) от собственного исторического распределения строго на дату публичного раскрытия отчётности МСФО. Закрыта по итогам аудита 2022–2026 из-за недостаточной статистической выборки.',
+      status: 'Archived',
+      isClosed: true,
+      closedReason:
+        'Закрытая гипотеза по итогам аудита 2022–2026: при строгом PIT-окне 252д и фильтрации отчётности МСФО остаётся лишь 34 сделки за 5 лет (OOS 3 сделки, -1.78%/сделку), статистическая мощность недостаточна.',
       defaultParams: {
         lookbackDays: 252,
         zScoreThreshold: 1.35,
@@ -1214,10 +1346,11 @@ async function seedStaticMetadata() {
       hypothesisType: 'Статистический парный спред / Коинтеграция',
       version: 'v1.0',
       description:
-        'Торговля схождения лог-спреда между обыкновенными и привилегированными акциями (SBER/SBERP, SNGS/SNGSP, BANE/BANEP, RTKM/RTKMP) и тесно коррелирующими ликвидными парами одного сектора со скользящим коэффициентом хеджирования и учётом ставки ЦБ на короткую ногу.',
-      status: 'Promising',
-      isClosed: false,
-      closedReason: null,
+        'Торговля схождения лог-спреда между обыкновенными и привилегированными акциями и секторными парами со скользящим коэффициентом хеджирования и учётом ставки ЦБ на короткую ногу. Закрыта по итогам аудита 2022–2026.',
+      status: 'Archived',
+      isClosed: true,
+      closedReason:
+        'Закрытая гипотеза по итогам аудита 2022–2026: на 681 сделке чистая доходность отрицательна (-0.088%/сделку), на OOS затухает (-0.168%/сделку), портфельная симуляция даёт CAGR -5.08% и MaxDD -26.57%.',
       defaultParams: {
         lookbackDays: 45,
         zScoreThreshold: 1.9,
@@ -1245,6 +1378,7 @@ async function seedStaticMetadata() {
         target: strategies.code,
         set: {
           name: st.name,
+          version: st.version,
           description: st.description,
           defaultParams: st.defaultParams,
         },
@@ -1581,6 +1715,8 @@ export async function syncLatestFromMoexIss(): Promise<{
   const errorDetails: string[] = [];
 
   const fromDate = new Date(Date.now() - 25 * 86400_000).toISOString().slice(0, 10);
+  let latestEquityTradeDate = '';
+  const spotCloseByDate = new Map<string, Map<string, number>>();
 
   await runPool([...equitySpecs, ...indexSpecs], 6, async (spec) => {
     if (!VALID_SECID.test(spec.secid)) return;
@@ -1593,6 +1729,7 @@ export async function syncLatestFromMoexIss(): Promise<{
         fromDate
       );
       sourceReached = true;
+      const closeMap = new Map<string, number>();
 
       for (const r of rows) {
         const tradeDate = String(r.TRADEDATE ?? '');
@@ -1625,6 +1762,10 @@ export async function syncLatestFromMoexIss(): Promise<{
         });
 
         const adjClose = applyEquitySplitAdjustment(spec.secid, tradeDate, close);
+        closeMap.set(tradeDate, adjClose);
+        if ((spec.assetType === 'stock' || spec.assetType === 'pref') && tradeDate > latestEquityTradeDate) {
+          latestEquityTradeDate = tradeDate;
+        }
         const res = await db
           .insert(marketBars)
           .values({
@@ -1648,9 +1789,31 @@ export async function syncLatestFromMoexIss(): Promise<{
         if (res.length > 0) inserted++;
         else duplicates++;
       }
+      if (spec.assetType === 'stock' || spec.assetType === 'pref') {
+        spotCloseByDate.set(spec.secid, closeMap);
+      }
     } catch (err) {
       errors++;
       errorDetails.push(`${spec.secid}: ${err instanceof Error ? err.message : 'Network error'}`);
+    }
+  });
+
+  // Refresh recent FORTS single-stock futures (RFUD) so H1 basis stays aligned with TQBR equities
+  const futSpecs = UNIVERSE_SPECS.filter((s) => s.assetType === 'future' && s.futPrefix);
+  await runPool(futSpecs, 4, async (fut) => {
+    try {
+      const spotMap = spotCloseByDate.get(fut.underlyingSecid ?? 'SBER') ?? new Map<string, number>();
+      const futBars = await fetchQuarterlyFuturesSeries(fut, spotMap, fromDate);
+      fetched += futBars.length;
+      for (let i = 0; i < futBars.length; i += 500) {
+        const chunk = futBars.slice(i, i + 500);
+        const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
+        inserted += res.length;
+        duplicates += chunk.length - res.length;
+      }
+    } catch (err) {
+      errors++;
+      errorDetails.push(`${fut.secid}: ${err instanceof Error ? err.message : 'RFUD sync failed'}`);
     }
   });
 
@@ -1679,7 +1842,10 @@ export async function syncLatestFromMoexIss(): Promise<{
     const allEquitySecids = UNIVERSE_SPECS.filter(
       (s) => s.assetType === 'stock' || s.assetType === 'pref'
     ).map((s) => s.secid);
-    const { events, pitRows } = await fetchSmartLabDividendsAndPit(allEquitySecids);
+    const { events, pitRows } = await fetchSmartLabDividendsAndPit(
+      allEquitySecids,
+      latestEquityTradeDate || todayIso
+    );
     if (pitRows.length > 0) {
       const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
       await db.transaction(async (tx) => {
@@ -1711,15 +1877,65 @@ export async function syncLatestFromMoexIss(): Promise<{
     if (events.length > 0) {
       const existingEvents = await db
         .select({
+          id: corporateEvents.id,
           secid: corporateEvents.secid,
           eventType: corporateEvents.eventType,
           exDate: corporateEvents.exDate,
+          recordDate: corporateEvents.recordDate,
+          announcementDate: corporateEvents.announcementDate,
+          valueNumeric: corporateEvents.valueNumeric,
         })
         .from(corporateEvents);
-      const existingKeys = new Set(existingEvents.map((e) => `${e.secid}|${e.eventType}|${e.exDate}`));
-      const newEvents = events.filter((e) => !existingKeys.has(`${e.secid}|${e.eventType}|${e.exDate}`));
-      if (newEvents.length > 0) {
-        await db.insert(corporateEvents).values(newEvents);
+      const existingByExKey = new Map(
+        existingEvents.map((e) => [`${e.secid}|${e.eventType}|${e.exDate}`, e])
+      );
+      const existingUpcomingByRecordKey = new Map(
+        existingEvents
+          .filter((e) => e.eventType === 'dividend' && e.recordDate && e.exDate >= todayIso)
+          .map((e) => [`${e.secid}|${e.recordDate}`, e])
+      );
+
+      const toInsert: Array<typeof corporateEvents.$inferInsert> = [];
+      for (const ev of events) {
+        const exKey = `${ev.secid}|${ev.eventType}|${ev.exDate}`;
+        const matched =
+          existingByExKey.get(exKey) ??
+          (ev.eventType === 'dividend' && ev.exDate >= todayIso && ev.recordDate
+            ? existingUpcomingByRecordKey.get(`${ev.secid}|${ev.recordDate}`)
+            : undefined);
+
+        if (!matched) {
+          toInsert.push(ev);
+          continue;
+        }
+
+        if (ev.eventType === 'dividend' && ev.exDate >= todayIso) {
+          const earliestAnnouncement =
+            matched.announcementDate < ev.announcementDate
+              ? matched.announcementDate
+              : ev.announcementDate;
+          if (
+            matched.exDate !== ev.exDate ||
+            earliestAnnouncement !== matched.announcementDate ||
+            matched.valueNumeric !== ev.valueNumeric
+          ) {
+            await db
+              .update(corporateEvents)
+              .set({
+                exDate: ev.exDate,
+                recordDate: ev.recordDate,
+                announcementDate: earliestAnnouncement,
+                valueNumeric: ev.valueNumeric,
+                currency: ev.currency,
+                description: ev.description,
+                adjustmentFactor: ev.adjustmentFactor,
+              })
+              .where(eq(corporateEvents.id, matched.id));
+          }
+        }
+      }
+      if (toInsert.length > 0) {
+        await db.insert(corporateEvents).values(toInsert);
       }
     }
   } catch {

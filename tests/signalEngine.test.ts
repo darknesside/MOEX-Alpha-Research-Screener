@@ -630,4 +630,98 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.equal(sigNew.length, sigLegacy.length);
     assert.equal(sigNew[0].deviationValue, sigLegacy[0].deviationValue);
   });
+
+  it('соблюдает allowShort=false в H1 и учитывает PIT-известные дивиденды в fairBasisPct без ложных скачков', () => {
+    // 1. Отрицательный Z-score в H1 (Reverse Cash & Carry) допускается при allowShort=true и блокируется при allowShort=false
+    const revDs = createTestMarketDataset({
+      sessionsCount: 60,
+      customSeries: {
+        SBER: (idx, d) => makeBar(d, 280 + Math.sin(idx * 0.5) * 1.2, { turnoverRub: 10_000_000_000 }),
+        'SBRF-FUT': (idx, d) => {
+          const spot = 280 + Math.sin(idx * 0.5) * 1.2;
+          const basisPct = idx === 55 ? -0.055 : 0.02 + Math.sin(idx * 0.6) * 0.002;
+          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+        },
+      },
+    });
+    const revDate = revDs.allDates[55];
+    const allowed = evaluateSignalsForDate(
+      revDs,
+      'H1',
+      { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 4, minTurnoverRub: 300_000_000, allowShort: true },
+      revDate
+    );
+    assert.ok(allowed.some((s) => s.secid === 'SBER' && s.deviationValue < -1.5));
+
+    const cashAndCarryOnly = evaluateSignalsForDate(
+      revDs,
+      'H1',
+      { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 4, minTurnoverRub: 300_000_000, allowShort: false },
+      revDate
+    );
+    assert.equal(cashAndCarryOnly.some((s) => s.secid === 'SBER'), false);
+
+    // 2. PIT-известный будущий дивиденд снижает fairBasisPct в H1 на всём окне расчёта
+    const divDs = createTestMarketDataset({
+      startDate: '2024-02-15',
+      sessionsCount: 70,
+      customSeries: {
+        SBER: (idx, d) => makeBar(d, 280 + Math.sin(idx * 0.4) * 1.0, { turnoverRub: 10_000_000_000 }),
+        'SBRF-FUT': (idx, d) => {
+          const spot = 280 + Math.sin(idx * 0.4) * 1.0;
+          // Рынок торгует с дисконтом -5% из-за дивиденда 20 ₽; на 55-й день базис расширяется до -1.5%
+          const basisPct = idx === 55 ? -0.015 : -0.05 + Math.sin(idx * 0.6) * 0.002;
+          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+        },
+      },
+    });
+    const d55 = divDs.allDates[55];
+    divDs.eventsBySecid.set('SBER', [
+      {
+        eventType: 'dividend',
+        exDate: '2024-06-03',
+        announcementDate: divDs.allDates[0],
+        valueNumeric: 20,
+        currency: 'RUB',
+        description: 'Объявленный дивиденд SBER',
+      },
+    ]);
+    const divSigs = evaluateSignalsForDate(
+      divDs,
+      'H1',
+      { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 4, minTurnoverRub: 300_000_000, allowShort: false },
+      d55
+    );
+    const divHit = divSigs.find((s) => s.secid === 'SBER');
+    assert.ok(divHit);
+    assert.equal(divHit.paramsSnapshot.knownForwardDividendsCount, 1);
+    assert.ok(Number(divHit.paramsSnapshot.pvDividendPct) > 5);
+    assert.ok(Number(divHit.paramsSnapshot.dividendAdjustedFairBasisPct) < 0);
+
+    // 3. Если дивиденд появился внутри окна (на d55) и сдвинул fairBasis >1%, H1 не выдаёт ложный Z-скачок
+    divDs.eventsBySecid.set('SBER', [
+      {
+        eventType: 'dividend',
+        exDate: '2024-06-03',
+        announcementDate: d55,
+        valueNumeric: 20,
+        currency: 'RUB',
+        description: 'Только что объявленный дивиденд SBER',
+      },
+    ]);
+    // Пусть на d55 фактический базис полностью справедлив (-4.9%), без реального расширения
+    const barSpot55 = divDs.barBySecidDate.get('SBER')!.get(d55)!;
+    const futBars = divDs.barsBySecid.get('SBRF-FUT')!;
+    futBars[55] = makeBar(d55, barSpot55.adjClose * 100 * 0.951, { turnoverRub: 4_000_000_000 });
+    divDs.barBySecidDate.get('SBRF-FUT')!.set(d55, futBars[55]);
+
+    const stepStats = evaluateSignalsWithStats(
+      divDs,
+      'H1',
+      { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 4, minTurnoverRub: 300_000_000, allowShort: false },
+      d55
+    );
+    assert.equal(stepStats.signals.some((s) => s.secid === 'SBER'), false);
+    assert.ok(stepStats.insufficientHistoryCount > 0);
+  });
 });

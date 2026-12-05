@@ -7,9 +7,14 @@ import { PairUniverseMode, SignalDirection, StrategyParamSchema } from '../types
 import { H7_PAIR_DEFINITIONS } from './h7Pairs.ts';
 import { engleGrangerAdf, fitLevelHedgeRatio } from './h7Statistics.ts';
 import { deduplicateH4PitSnapshots, getH4PitPeriodFrequency } from './h4EarningsSensitivity.ts';
+import {
+  calculateH1DividendAdjustedFairBasis,
+  getKnownForwardDividends,
+} from './h1DividendFairValue.ts';
 import { BarPoint, MarketDataset, getKeyRateForDate, areConsecutiveMarketSessions } from './marketCache.ts';
 import {
   calcDaysToQuarterlyFortsExpiry,
+  getNextQuarterlyFortsExpiry,
   getPrevQuarterlyFortsExpiry,
 } from './moexCalendar.ts';
 
@@ -754,7 +759,54 @@ export function evaluateSignalsWithStats(
       const spotTurn20 = getAvgTurnover(spotBars, sIdx, 20);
       if (avgFutTurn < minTurnover * 0.2 || spotTurn20 < minTurnover * 0.35) { liquidityFilteredCount++; continue; }
 
-      const windowPoints: Array<{ date: string; rawBasisPct: number; excessBasisPct: number }> = [];
+      const resolveH1FairBasisPct = (
+        evalDate: string,
+        spotPrice: number,
+        annualRatePct: number,
+        dExp: number
+      ): { fairBasisPct: number; knownDividendCount: number; pvDividendPct: number } => {
+        const nextExpiry = getNextQuarterlyFortsExpiry(evalDate);
+        const { knownDividends } = getKnownForwardDividends(
+          dataset,
+          spotSecid,
+          evalDate,
+          nextExpiry,
+          spotMeta.currency
+        );
+        if (knownDividends.length > 0 && dExp > 0 && spotPrice > 0) {
+          const fv = calculateH1DividendAdjustedFairBasis({
+            spotPrice,
+            annualRatePct,
+            daysToExpiry: dExp,
+            dividends: knownDividends.map((ev) => ({
+              amountPerShare: ev.valueNumeric,
+              daysToExDate: Math.max(
+                0,
+                Math.round((Date.parse(`${ev.exDate}T00:00:00Z`) - Date.parse(`${evalDate}T00:00:00Z`)) / 86_400_000)
+              ),
+            })),
+          });
+          if (fv) {
+            return {
+              fairBasisPct: fv.dividendAdjustedFairBasisPct,
+              knownDividendCount: knownDividends.length,
+              pvDividendPct: fv.pvDividendPct,
+            };
+          }
+        }
+        return {
+          fairBasisPct: annualRatePct * (dExp / 365),
+          knownDividendCount: 0,
+          pvDividendPct: 0,
+        };
+      };
+
+      const windowPoints: Array<{
+        date: string;
+        rawBasisPct: number;
+        pvDividendPct: number;
+        excessBasisPct: number;
+      }> = [];
       for (let k = fIdx - lookback + 1; k <= fIdx; k++) {
         const fb = futBars[k];
         if (!fb.isValid || (fb.high <= fb.low && fb.turnoverRub > 0)) continue;
@@ -765,10 +817,11 @@ export function evaluateSignalsWithStats(
         const rawBasisPct = (futUnit / sb.adjClose - 1) * 100;
         const kr = getKeyRateForDate(dataset, d) ?? keyRatePct;
         const dExp = calcDaysToQuarterlyFortsExpiry(d);
-        const fairBasis = kr * (dExp / 365);
+        const { fairBasisPct: fairBasis, pvDividendPct } = resolveH1FairBasisPct(d, sb.adjClose, kr, dExp);
         windowPoints.push({
           date: d,
           rawBasisPct,
+          pvDividendPct,
           excessBasisPct: rawBasisPct - fairBasis,
         });
       }
@@ -793,10 +846,33 @@ export function evaluateSignalsWithStats(
         activePoints = postRoll;
       }
 
+      // Isolate post-dividend-regime observations if a PIT dividend entry shifted PV(dividends) without matching raw basis move
+      let divSplitIdx = -1;
+      for (let idx = activePoints.length - 1; idx > 0; idx--) {
+        const cur = activePoints[idx];
+        const prev = activePoints[idx - 1];
+        if (
+          Math.abs(cur.pvDividendPct - prev.pvDividendPct) > 1.0 &&
+          Math.abs(cur.excessBasisPct - prev.excessBasisPct) > 1.0
+        ) {
+          divSplitIdx = idx;
+          break;
+        }
+      }
+      if (divSplitIdx >= 0) {
+        const postDiv = activePoints.slice(divSplitIdx);
+        if (postDiv.length < 10) {
+          insufficientHistoryCount++;
+          continue;
+        }
+        activePoints = postDiv;
+      }
+
       const excessBasisSeries = activePoints.map((p) => p.excessBasisPct);
       const latestBasisPct = activePoints[activePoints.length - 1].rawBasisPct;
       const latestExcessPct = excessBasisSeries[excessBasisSeries.length - 1];
-      const fairBasisPct = keyRatePct * (daysToExpiry / 365);
+      const currentFairBasis = resolveH1FairBasisPct(dateStr, spotBar.adjClose, keyRatePct, daysToExpiry);
+      const fairBasisPct = currentFairBasis.fairBasisPct;
       const annualizedBasisPct = latestBasisPct * (365 / Math.max(1, daysToExpiry));
       const impliedCarrySpreadPct = annualizedBasisPct - keyRatePct;
 
@@ -807,12 +883,16 @@ export function evaluateSignalsWithStats(
       zScoreEvaluatedCount++;
 
       if (Math.abs(zScore) >= zThresh) {
-
         thresholdPassedCount++;
+        if (!allowShort && zScore <= 0) continue;
         const strength = Math.min(97, Math.round(52 + (Math.abs(zScore) - zThresh) * 24));
         const futUnit = futBar.adjClose / fut.lotSize;
         const basisRub = futUnit - spotBar.adjClose;
         const turnoverRatio40d = getTurnoverRatio40d(spotBars, sIdx);
+        const legDescription =
+          zScore > 0
+            ? 'Long акция + Short фьючерс (Cash & Carry, 0% РЕПО)'
+            : 'Short акция + Long фьючерс (Reverse Cash & Carry, с учётом РЕПО)';
 
         signals.push({
           secid: spotSecid,
@@ -832,16 +912,23 @@ export function evaluateSignalsWithStats(
           turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
           avgTurnoverRub: Math.round(Math.min(avgFutTurn, spotTurn20)),
           atrPct,
-          reasonSummary: `${zScore > 0 ? 'Расширение' : 'Сжатие'} базиса ${spotSecid}/${fut.secid}: ${basisRub.toFixed(2)} ₽ (${latestBasisPct.toFixed(2)}%, аннуализ. ${annualizedBasisPct.toFixed(1)}% vs ставка ЦБ ${keyRatePct.toFixed(2)}%, carry-спред ${impliedCarrySpreadPct >= 0 ? '+' : ''}${impliedCarrySpreadPct.toFixed(1)}%, Z=${zScore.toFixed(2)}). ${zScore > 0 ? 'Long акция + Short фьючерс' : 'Short акция + Long фьючерс'}.`,
+          reasonSummary: `${zScore > 0 ? 'Расширение' : 'Сжатие'} базиса ${spotSecid}/${fut.secid}: ${basisRub.toFixed(2)} ₽ (${latestBasisPct.toFixed(2)}%, аннуализ. ${annualizedBasisPct.toFixed(1)}% vs ставка ЦБ ${keyRatePct.toFixed(2)}%, carry-спред ${impliedCarrySpreadPct >= 0 ? '+' : ''}${impliedCarrySpreadPct.toFixed(1)}%, Z=${zScore.toFixed(2)}). ${legDescription}.`,
           riskNotes: [
-            `Теоретический carry по ставке ЦБ (${keyRatePct.toFixed(2)}%): ${fairBasisPct.toFixed(2)}% на ~${daysToExpiry}д до экспирации`,
+            currentFairBasis.knownDividendCount > 0
+              ? `Fair basis с вычетом PV(${currentFairBasis.knownDividendCount} объявл. див., ${currentFairBasis.pvDividendPct.toFixed(2)}%) и ставкой ЦБ (${keyRatePct.toFixed(2)}%): ${fairBasisPct.toFixed(2)}% на ~${daysToExpiry}д`
+              : `Теоретический carry по ставке ЦБ (${keyRatePct.toFixed(2)}%): ${fairBasisPct.toFixed(2)}% на ~${daysToExpiry}д до экспирации`,
             'Риск несинхронного исполнения двух ног и дивидендной отсечки',
-            'Fair basis пока не учитывает приведённую стоимость ожидаемых дивидендов; carry — упрощённый ориентир, не полная модель справедливой цены фьючерса',
+            currentFairBasis.knownDividendCount > 0
+              ? 'При расчёте справедливого базиса учтены только объявленные до даты сигнала дивиденды (PIT)'
+              : 'На дату сигнала будущие объявленные дивиденды до экспирации отсутствуют в PIT-реестре (carry-only оценка)',
             `Оборот фьючерса: ${(avgFutTurn / 1e9).toFixed(2)} млрд ₽/день · Спот: ${(spotTurn20 / 1e9).toFixed(2)} млрд ₽/день`,
           ],
           paramsSnapshot: {
             basisPct: Number(latestBasisPct.toFixed(3)),
             fairBasisPct: Number(fairBasisPct.toFixed(3)),
+            dividendAdjustedFairBasisPct: Number(fairBasisPct.toFixed(3)),
+            knownForwardDividendsCount: currentFairBasis.knownDividendCount,
+            pvDividendPct: Number(currentFairBasis.pvDividendPct.toFixed(3)),
             annualizedBasisPct: Number(annualizedBasisPct.toFixed(2)),
             keyRatePct: Number(keyRatePct.toFixed(2)),
             impliedCarrySpreadPct: Number(impliedCarrySpreadPct.toFixed(2)),
@@ -849,6 +936,8 @@ export function evaluateSignalsWithStats(
             futLotSize: fut.lotSize,
             futContractNotionalRub: Number(futBar.adjClose.toFixed(2)),
             zScore: Number(zScore.toFixed(2)),
+            allowShort,
+            h1LegMode: zScore > 0 ? 'CashAndCarry_LongSpot_ShortFut' : 'ReverseCashAndCarry_ShortSpot_LongFut',
           },
         });
       }

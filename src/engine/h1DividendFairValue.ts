@@ -42,6 +42,63 @@ export function calculateH1DividendAdjustedFairBasis(inputs: H1FairBasisInputs) 
   };
 }
 
+/** Extract PIT-known, deduplicated forward dividends between valuation date and futures expiry. */
+export function getKnownForwardDividends(
+  dataset: MarketDataset,
+  underlyingSecid: string,
+  asOfDate: string,
+  expiryDate: string,
+  spotCurrency: string
+) {
+  const events = dataset.eventsBySecid.get(underlyingSecid) ?? [];
+  const forwardDividendEvents = events.filter(
+    (event) =>
+      event.eventType === 'dividend' &&
+      event.exDate > asOfDate &&
+      event.exDate <= expiryDate
+  );
+  const candidateDividends = forwardDividendEvents.filter(
+    (event) => event.announcementDate <= asOfDate && event.valueNumeric > 0
+  );
+
+  // Full ingestion can persist the same event more than once because corporate_events
+  // has no unique constraint. Collapse identical rows by ex-date and exclude conflicting
+  // records rather than overstating PV dividends or choosing an arbitrary amount.
+  const dividendsByExDate = new Map<string, typeof candidateDividends>();
+  for (const event of candidateDividends) {
+    const group = dividendsByExDate.get(event.exDate) ?? [];
+    group.push(event);
+    dividendsByExDate.set(event.exDate, group);
+  }
+  const deduplicatedDividends: typeof candidateDividends = [];
+  let duplicateDividendEventsSkipped = 0;
+  let conflictingDividendDates = 0;
+  for (const group of dividendsByExDate.values()) {
+    duplicateDividendEventsSkipped += Math.max(0, group.length - 1);
+    const first = group[0];
+    const hasConflict = group.some(
+      (event) => event.valueNumeric !== first.valueNumeric || event.currency !== first.currency
+    );
+    if (hasConflict) {
+      conflictingDividendDates++;
+      continue;
+    }
+    deduplicatedDividends.push(first);
+  }
+  const knownDividends = deduplicatedDividends.filter((event) => event.currency === spotCurrency);
+  const excludedCurrencyEvents = deduplicatedDividends.filter(
+    (event) => event.currency !== spotCurrency
+  ).length;
+
+  return {
+    forwardDividendEvents,
+    knownDividends,
+    excludedCurrencyEvents,
+    duplicateDividendEventsSkipped,
+    conflictingDividendDates,
+  };
+}
+
 /** PIT-only H1 fair-value snapshot. It is diagnostic and never changes active H1 signals. */
 export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: string) {
   const futures = Array.from(dataset.instrumentsBySecid.values()).filter((instrument) =>
@@ -76,43 +133,14 @@ export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: st
       };
     }
 
-    const events = dataset.eventsBySecid.get(underlying) ?? [];
-    const forwardDividendEvents = events.filter((event) =>
-      event.eventType === 'dividend' &&
-      event.exDate > asOfDate &&
-      event.exDate <= future.expiryDate!
-    );
-    const candidateDividends = forwardDividendEvents.filter((event) =>
-      event.announcementDate <= asOfDate &&
-      event.valueNumeric > 0
-    );
+    const {
+      forwardDividendEvents,
+      knownDividends,
+      excludedCurrencyEvents,
+      duplicateDividendEventsSkipped,
+      conflictingDividendDates,
+    } = getKnownForwardDividends(dataset, underlying, asOfDate, future.expiryDate!, spotMeta.currency);
 
-    // Full ingestion can persist the same event more than once because corporate_events
-    // has no unique constraint. Collapse identical rows by ex-date and exclude conflicting
-    // records rather than overstating PV dividends or choosing an arbitrary amount.
-    const dividendsByExDate = new Map<string, typeof candidateDividends>();
-    for (const event of candidateDividends) {
-      const group = dividendsByExDate.get(event.exDate) ?? [];
-      group.push(event);
-      dividendsByExDate.set(event.exDate, group);
-    }
-    const deduplicatedDividends: typeof candidateDividends = [];
-    let duplicateDividendEventsSkipped = 0;
-    let conflictingDividendDates = 0;
-    for (const group of dividendsByExDate.values()) {
-      duplicateDividendEventsSkipped += Math.max(0, group.length - 1);
-      const first = group[0];
-      const hasConflict = group.some((event) =>
-        event.valueNumeric !== first.valueNumeric || event.currency !== first.currency
-      );
-      if (hasConflict) {
-        conflictingDividendDates++;
-        continue;
-      }
-      deduplicatedDividends.push(first);
-    }
-    const knownDividends = deduplicatedDividends.filter((event) => event.currency === spotMeta.currency);
-    const excludedCurrencyEvents = deduplicatedDividends.filter((event) => event.currency !== spotMeta.currency).length;
     const fairValue = calculateH1DividendAdjustedFairBasis({
       spotPrice: spotBar.adjClose,
       annualRatePct,

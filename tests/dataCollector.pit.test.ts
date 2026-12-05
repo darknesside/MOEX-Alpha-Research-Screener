@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   mergeSmartLabPitSnapshots,
   parseSmartLabFinancialTable,
+  parseSmartLabUpcomingDividendsHtml,
 } from '../src/engine/dataCollector.ts';
 
 const MOCK_ANNUAL_HTML = `
@@ -134,5 +135,50 @@ describe('Парсер Point-in-Time МСФО Smart-Lab (dataCollector)', () => 
     assert.equal(rows[1].pe, -0.38);
     assert.equal(rows[2].pe, -0.25);
     assert.equal(rows[2].evEbitda, null);
+  });
+
+  it('разбирает календарь предстоящих дивидендов Smart-Lab с корректным exDate и PIT announcementDate', () => {
+    const upcomingHtml = `
+      <table>
+        <tr>
+          <th>Название</th><th>Тикер</th><th>Период</th><th>Дивиденд, руб</th>
+          <th>Див. Дох.</th><th>СД</th><th>Купить До</th><th>Дата закрытия реестра</th><th>Выплата До</th><th>Цена акции</th>
+        </tr>
+        <tr class="dividend_approved">
+          <td>ЛУКОЙЛ</td><td>LKOH</td><td>3кв 2026</td><td><strong>535</strong></td>
+          <td>9,2%</td><td></td><td>08.12.2026</td><td>09.12.2026</td><td>19.12.2026</td><td>5820</td>
+        </tr>
+        <tr class="dividend_approved">
+          <td>ФосАгро ао</td><td>PHOR</td><td>2026н/расп</td><td><strong>309</strong></td>
+          <td>5,6%</td><td></td><td>10.12.2026</td><td>13.12.2026</td><td>23.12.2026</td><td>5515</td>
+        </tr>
+        <tr class="dividend_approved">
+          <td>Вне вселенной</td><td>ZAYM</td><td>3кв 2026</td><td><strong>7,14</strong></td>
+          <td>5,5%</td><td></td><td>10.12.2026</td><td>13.12.2026</td><td>23.12.2026</td><td>130,6</td>
+        </tr>
+        <tr>
+          <td>Прогноз без утверждения</td><td>SBER</td><td>2026</td><td><strong>35</strong></td>
+          <td>12,0%</td><td></td><td>15.12.2026</td><td>16.12.2026</td><td>26.12.2026</td><td>285</td>
+        </tr>
+      </table>
+    `;
+    const parsed = parseSmartLabUpcomingDividendsHtml(
+      upcomingHtml,
+      new Set(['LKOH', 'PHOR', 'SBER']),
+      '2026-12-04'
+    );
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].secid, 'LKOH');
+    assert.equal(parsed[0].exDate, '2026-12-09');
+    assert.equal(parsed[0].recordDate, '2026-12-09');
+    assert.equal(parsed[0].announcementDate, '2026-12-04');
+    assert.equal(parsed[0].valueNumeric, 535);
+    assert.equal(parsed[0].currency, 'RUB');
+
+    // Для PHOR (Купить До: четверг 10.12.2026, реестр: воскресенье 13.12.2026) exDate = пятница 11.12.2026
+    assert.equal(parsed[1].secid, 'PHOR');
+    assert.equal(parsed[1].exDate, '2026-12-11');
+    assert.equal(parsed[1].recordDate, '2026-12-13');
+    assert.equal(parsed[1].valueNumeric, 309);
   });
 });
