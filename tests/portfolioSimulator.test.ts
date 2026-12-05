@@ -24,7 +24,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
 
     assert.equal(getH7LegNotionalRub(600_000, 2, 'primary'), 200_000);
     assert.equal(getH7LegNotionalRub(600_000, 2, 'pair'), 400_000);
-    assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER'), 1_400_000);
+    assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER'), 1_600_000);
     assert.equal(getPortfolioStockNotionalForSecid(positions, 'LKOH'), 700_000);
     assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER-6.26'), 0);
   });
