@@ -66,6 +66,15 @@ export function resolveTickerHistoricalEvidence(
  * evidence availability; they do not make a negative ticker OOS result confirmed.
  */
 /** Manual Monitoring is not quantitative confirmation. Only an evidence-backed OOS approval can elevate the signal status. */
+/** Archived hypotheses remain closed whether archived by catalog metadata or by a manual status decision. */
+export function canTransitionStrategyStatus(
+  currentStatus: string,
+  isClosed: boolean,
+  nextStatus: string
+): boolean {
+  return !(isClosed || currentStatus === 'Archived') || nextStatus === 'Archived';
+}
+
 export function resolveSignalStrategyStatus(
   approvedStatus: string,
   recommendedStatus: string,

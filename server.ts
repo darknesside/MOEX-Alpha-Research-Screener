@@ -51,6 +51,7 @@ import {
 import { runPortfolioSimulation } from './src/engine/portfolioSimulator.ts';
 import {
   buildTelegramDigestText,
+  canTransitionStrategyStatus,
   getSignalDetailPayload,
   refreshDailyScreener,
 } from './src/engine/screenerService.ts';
@@ -252,7 +253,7 @@ app.patch('/api/strategies/:code/status', attachWorkspace, async (req: Workspace
     const result = await db.transaction(async (tx) => {
       const [current] = await tx.select().from(strategies).where(eq(strategies.code, code)).limit(1);
       if (!current) return { kind: 'not_found' as const };
-      if (current.isClosed && status !== 'Archived') return { kind: 'closed' as const };
+      if (!canTransitionStrategyStatus(current.status, current.isClosed, status)) return { kind: 'closed' as const };
 
       if (status === 'OOS Confirmed') {
         if (!experimentCode) return { kind: 'missing_evidence' as const };
