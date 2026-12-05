@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isTradingWeekday, validateMarketBar } from '../src/engine/dataValidator.ts';
+import { isTradingWeekday, isValidPersistedOhlc, validateMarketBar } from '../src/engine/dataValidator.ts';
 import {
   getNextQuarterlyFortsExpiry,
   getThirdThursdayOfMonth,
@@ -13,6 +13,16 @@ import {
 } from '../src/engine/moexCalendar.ts';
 
 describe('Валидатор рыночных данных (dataValidator)', () => {
+  it('detects non-finite and structurally invalid persisted OHLC values', () => {
+    const valid = { open: 100, high: 110, low: 90, close: 105 };
+    assert.equal(isValidPersistedOhlc(valid), true);
+    assert.equal(isValidPersistedOhlc({ ...valid, close: Number.NaN }), false);
+    assert.equal(isValidPersistedOhlc({ ...valid, high: Number.POSITIVE_INFINITY }), false);
+    assert.equal(isValidPersistedOhlc({ ...valid, low: 0 }), false);
+    assert.equal(isValidPersistedOhlc({ ...valid, high: 80 }), false);
+  });
+
+
   it('корректно определяет будние торговые дни и отсекает выходные/невалидные даты', () => {
     assert.equal(isTradingWeekday('2024-01-03'), true); // Среда
     assert.equal(isTradingWeekday('2024-01-06'), false); // Суббота
