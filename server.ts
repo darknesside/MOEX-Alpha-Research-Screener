@@ -41,6 +41,7 @@ import {
   getKeyRateForDate,
   getMarketCacheStatus,
   loadMarketDataset,
+  updateCachedStrategyLifecycle,
 } from './src/engine/marketCache.ts';
 import {
   hashBacktestParams,
@@ -321,6 +322,11 @@ app.patch('/api/strategies/:code/status', attachWorkspace, async (req: Workspace
     if (result.kind === 'evidence_incomplete') {
       return res.status(422).json({ error: 'TEST-доказательства эксперимента не проходят действующий чек-лист подтверждения. Статус OOS Confirmed не изменён.' });
     }
+    updateCachedStrategyLifecycle(code, {
+      status: result.updated.status,
+      recommendedStatus: result.updated.recommendedStatus,
+      statusEvidenceExperimentCode: result.updated.statusEvidenceExperimentCode,
+    });
     res.json(result.updated);
   } catch (error) {
     console.error('Failed to update strategy status:', error);
