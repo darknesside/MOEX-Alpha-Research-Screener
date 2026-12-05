@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { getBacktestTradeLockKeys } from '../src/engine/backtestEngine.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
@@ -19,6 +19,13 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.deepEqual(getBacktestTradeLockKeys('H7', 'GAZP', 'SBER'), ['GAZP', 'SBER']);
     assert.deepEqual(getBacktestTradeLockKeys('H1', 'SBER', 'SBER-6.26'), ['SBER']);
     assert.deepEqual(getBacktestTradeLockKeys('H2', 'SBER', 'MOEXFN'), ['SBER']);
+  });
+  it('rejects non-positive or non-finite equity before sizing new positions', () => {
+    assert.equal(hasPositiveFiniteEquity(1), true);
+    assert.equal(hasPositiveFiniteEquity(0), false);
+    assert.equal(hasPositiveFiniteEquity(-1), false);
+    assert.equal(hasPositiveFiniteEquity(Number.NaN), false);
+    assert.equal(hasPositiveFiniteEquity(Number.POSITIVE_INFINITY), false);
   });
   it('counts reserved capital for long, short, and spread positions in margin usage', () => {
     assert.equal(getPortfolioMarginUsedRub([

@@ -99,6 +99,11 @@ export function hasCompletePortfolioExitBars(
  * Aggregate stock exposure by instrument, counting both legs of H7 pairs.
  * H1's pairSecid is a futures contract and is intentionally excluded.
  */
+/** True only when portfolio equity can safely support positive position sizing. */
+export function hasPositiveFiniteEquity(equityRub: number): boolean {
+  return Number.isFinite(equityRub) && equityRub > 0;
+}
+
 /** Sum all reserved capital, including 100% reserves for long stock positions. */
 export function getPortfolioMarginUsedRub(positions: Array<{ marginLockedRub: number }>): number {
   return positions.reduce((total, position) => total + Math.max(0, position.marginLockedRub), 0);
@@ -601,10 +606,19 @@ export function runPortfolioSimulation(
         continue;
       }
 
+      if (!hasPositiveFiniteEquity(totalEquity)) {
+        skippedDueToCapital++;
+        continue;
+      }
+
       let targetNotional = totalEquity * (req.positionSizePct / 100);
       if (volatilitySizing && sig.atrPct && sig.atrPct > 0) {
         const volFactor = Math.max(0.45, Math.min(1.5, 2.2 / Math.max(0.8, sig.atrPct)));
         targetNotional *= volFactor;
+      }
+      if (!Number.isFinite(targetNotional) || targetNotional <= 0) {
+        skippedDueToCapital++;
+        continue;
       }
 
       const maxStockNotional = totalEquity * (req.maxSingleStockPct / 100);
