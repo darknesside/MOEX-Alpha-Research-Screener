@@ -4,9 +4,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { getBacktestTradeLockKeys } from '../src/engine/backtestEngine.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Портфельный симулятор (portfolioSimulator)', () => {
+  it('locks each H7 leg independently to prevent overlapping trades that share a stock', () => {
+    assert.deepEqual(getBacktestTradeLockKeys('H7', 'SBER', 'LKOH'), ['SBER', 'LKOH']);
+    assert.deepEqual(getBacktestTradeLockKeys('H7', 'GAZP', 'SBER'), ['GAZP', 'SBER']);
+    assert.deepEqual(getBacktestTradeLockKeys('H1', 'SBER', 'SBER-6.26'), ['SBER']);
+    assert.deepEqual(getBacktestTradeLockKeys('H2', 'SBER', 'MOEXFN'), ['SBER']);
+  });
   it('counts both H7 stock legs toward the single-stock concentration limit, but not H1 futures legs', () => {
     const positions = [
       { secid: 'SBER', pairSecid: 'LKOH', strategyCode: 'H7', notionalRub: 1_000_000 },
