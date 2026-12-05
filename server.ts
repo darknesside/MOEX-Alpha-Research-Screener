@@ -49,6 +49,7 @@ import {
   runGridSearchOptimization,
 } from './src/engine/backtestEngine.ts';
 import { runPortfolioSimulation } from './src/engine/portfolioSimulator.ts';
+import { hasCompleteOosEvidence } from './src/engine/oosEvidence.ts';
 import {
   buildTelegramDigestText,
   canTransitionStrategyStatus,
@@ -285,8 +286,21 @@ app.patch('/api/strategies/:code/status', attachWorkspace, async (req: Workspace
         if (!checklist || !requiredChecks.every((key) => checklist[key] === true)) {
           return { kind: 'evidence_incomplete' as const };
         }
-        const testMetrics = experiment.testMetrics as { netReturnPct?: number; meanTradeReturnPct?: number; tradesCount?: number } | null;
-        if (!testMetrics || !(Number(testMetrics.netReturnPct) > 0) || !(Number(testMetrics.meanTradeReturnPct) > 0)) {
+        const trainMetrics = experiment.trainMetrics as { meanTradeReturnPct?: number } | null;
+        const testMetrics = experiment.testMetrics as {
+          netReturnPct?: number;
+          meanTradeReturnPct?: number;
+          sharpeRatio?: number;
+          tradesCount?: number;
+        } | null;
+        if (!hasCompleteOosEvidence({
+          totalTrades: experiment.tradesCount,
+          trainMeanTradeReturnPct: trainMetrics?.meanTradeReturnPct,
+          testNetReturnPct: testMetrics?.netReturnPct,
+          testMeanTradeReturnPct: testMetrics?.meanTradeReturnPct,
+          testSharpeRatio: testMetrics?.sharpeRatio,
+          testTrades: testMetrics?.tradesCount,
+        })) {
           return { kind: 'evidence_incomplete' as const };
         }
       }
