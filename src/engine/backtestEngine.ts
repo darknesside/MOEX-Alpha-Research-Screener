@@ -525,6 +525,21 @@ function recomputeTradeWithAdjustedCosts(
   };
 }
 
+/**
+ * Reserve every traded instrument for the lifetime of a backtest position.
+ * H7 is a two-stock spread, so both legs must be locked independently.
+ */
+export function getBacktestTradeLockKeys(
+  strategyCode: string,
+  secid: string,
+  pairSecid: string | null
+): string[] {
+  if (strategyCode === 'H7' && pairSecid && pairSecid !== secid) {
+    return [secid, pairSecid];
+  }
+  return [secid];
+}
+
 function executeTradeCore(
   dataset: MarketDataset,
   req: BacktestRequest,
@@ -564,10 +579,9 @@ function executeTradeCore(
     atrFilteredCount += evalRes.atrFilteredCount;
 
     for (const sig of evalRes.signals) {
-      const lockKey =
-        req.strategyCode === 'H7' && sig.pairSecid ? `${sig.secid}|${sig.pairSecid}` : sig.secid;
-      const busyUntil = activeUntilIndex.get(lockKey) ?? -1;
-      if (i <= busyUntil) continue;
+      const lockKeys = getBacktestTradeLockKeys(req.strategyCode, sig.secid, sig.pairSecid);
+      const hasBusyLeg = lockKeys.some((key) => i <= (activeUntilIndex.get(key) ?? -1));
+      if (hasBusyLeg) continue;
 
       const spotMap = dataset.barBySecidDate.get(sig.secid);
       const entryBar = spotMap?.get(entryDate);
@@ -922,7 +936,7 @@ function executeTradeCore(
         exitAllCommissionBps: costs.exitAllCommissionBps,
       });
 
-      activeUntilIndex.set(lockKey, actualExitIdx);
+      for (const key of lockKeys) activeUntilIndex.set(key, actualExitIdx);
     }
   }
 
