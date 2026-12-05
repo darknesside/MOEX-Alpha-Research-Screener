@@ -228,6 +228,8 @@ export interface BacktestOutput {
     deflatedSharpeRatio: number;
     permutationPValue: number;
     multipleTestingTrials: number;
+    /** Defaults to one unless caller supplies the actual number of trials. */
+    multipleTestingTrialsSource?: 'explicit' | 'default_single_trial';
     effectiveSampleSize?: number;
     bootstrapBlockSizeDays?: number;
     regimeFilteredCount: number;

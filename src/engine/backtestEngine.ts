@@ -129,6 +129,72 @@ function normalInv(p: number): number {
   );
 }
 
+
+/** Expected maximum of N standard-normal trials; one trial has no selection premium. */
+export function expectedMaxSharpeZ(trials: number): number {
+  const n = Number.isFinite(trials) ? Math.max(1, Math.floor(trials)) : 1;
+  if (n === 1) return 0;
+  const gamma = 0.5772156649;
+  return (1 - gamma) * normalInv(1 - 1 / n) +
+    gamma * normalInv(1 - 1 / (n * Math.E));
+}
+
+/** Bailey–López de Prado DSR with expected maximum and Sharpe uncertainty on the same scale. */
+export function calculateDeflatedSharpeRatio(
+  observedSharpe: number, skew: number, kurtosis: number, effectiveSampleSize: number, trials: number
+): number {
+  const nEff = Math.max(2, Number.isFinite(effectiveSampleSize) ? effectiveSampleSize : 2);
+  const nTrials = Math.max(1, Number.isFinite(trials) ? Math.floor(trials) : 1);
+  const varianceNumerator =
+    1 - skew * observedSharpe + ((kurtosis - 1) / 4) * observedSharpe * observedSharpe;
+  if (!Number.isFinite(varianceNumerator) || varianceNumerator <= 0) return 0;
+  const sharpeStdError = Math.sqrt(varianceNumerator / (nEff - 1));
+  if (!Number.isFinite(sharpeStdError) || sharpeStdError <= 0) return 0;
+  const expectedMaxSharpe = sharpeStdError * expectedMaxSharpeZ(nTrials);
+  return Math.max(0, Math.min(1, normalCdf((observedSharpe - expectedMaxSharpe) / sharpeStdError)));
+}
+
+/** One-sided circular block sign-flip randomization test; assumes block-level sign symmetry. */
+export function computeBlockSignFlipPValue(
+  returns: number[], blockSize: number, seed: number, permutations = 999
+): number {
+  const n = returns.length;
+  if (n < 2 || returns.some((value) => !Number.isFinite(value))) return 1;
+  const mean = returns.reduce((sum, value) => sum + value, 0) / n;
+  const variance = returns.reduce((sum, value) => sum + (value - mean) ** 2, 0) / Math.max(1, n - 1);
+  const observedSharpe = mean / Math.sqrt(Math.max(1e-12, variance));
+  const size = Math.max(1, Math.min(n, Math.floor(blockSize) || 1));
+  const reps = Math.max(1, Math.floor(permutations));
+  let state = (seed >>> 0) || 1337;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  let exceedances = 0;
+  for (let p = 0; p < reps; p++) {
+    const offset = Math.floor(nextRand() * n);
+    let sum = 0;
+    let sumSq = 0;
+    let pos = 0;
+    while (pos < n) {
+      const sign = nextRand() >= 0.5 ? 1 : -1;
+      const end = Math.min(n, pos + size);
+      for (let k = pos; k < end; k++) {
+        const value = sign * returns[(offset + k) % n];
+        sum += value;
+        sumSq += value * value;
+      }
+      pos = end;
+    }
+    const permMean = sum / n;
+    const permVariance = Math.max(1e-12, (sumSq - n * permMean * permMean) / Math.max(1, n - 1));
+    if (permMean / Math.sqrt(permVariance) >= observedSharpe) exceedances++;
+  }
+  return Number(((exceedances + 1) / (reps + 1)).toFixed(4));
+}
+
 /**
  * Строит дневной ряд MTM-доходностей портфеля (валовой и чистой, в долях 0.01 = 1%)
  * на заданном срезе торговых сессий `[startIdx..endIdx]` массива `relevantDates`.
@@ -198,7 +264,8 @@ function computeStatisticalTests(
   trialsCount?: number
 ) {
   const nTrades = testTrades.length;
-  const multipleTestingTrials = Math.max(1, Math.round(trialsCount ?? 6));
+  const hasExplicitTrialCount = Number.isFinite(trialsCount) && (trialsCount as number) >= 1;
+  const multipleTestingTrials = Math.max(1, Math.floor(hasExplicitTrialCount ? (trialsCount as number) : 1));
   const avgFundingCostBps =
     allTrades.length > 0
       ? Number((allTrades.reduce((s, t) => s + t.fundingCostBps, 0) / allTrades.length).toFixed(2))
@@ -230,6 +297,7 @@ function computeStatisticalTests(
       deflatedSharpeRatio: 0,
       permutationPValue: 1,
       multipleTestingTrials,
+      multipleTestingTrialsSource: hasExplicitTrialCount ? 'explicit' as const : 'default_single_trial' as const,
       effectiveSampleSize: nTrades,
       bootstrapBlockSizeDays: 1,
       regimeFilteredCount,
@@ -284,55 +352,20 @@ function computeStatisticalTests(
   const skew = Math.max(-3, Math.min(3, m3 / T));
   const kurt = Math.max(1.5, Math.min(12, m4 / T));
 
-  const gamma = 0.5772156649;
-  const stdTrialsDaily = 0.12 / Math.sqrt(252);
-  const srZero =
-    stdTrialsDaily *
-    ((1 - gamma) * normalInv(1 - 1 / multipleTestingTrials) +
-      gamma * normalInv(1 - 1 / (multipleTestingTrials * Math.E)));
-  const srVarianceFactor = Math.max(
-    1e-7,
-    (1 - skew * srDaily + ((kurt - 1) / 4) * srDaily * srDaily) / Math.max(1, effectiveSampleSize - 1)
+  const dsrRaw = calculateDeflatedSharpeRatio(
+    srDaily, skew, kurt, effectiveSampleSize, multipleTestingTrials
   );
-  const dsrRaw = normalCdf((srDaily - srZero) / Math.sqrt(srVarianceFactor));
 
-  // Circular block sign-flip permutation test on daily TEST returns (preserves concurrent & holding autocorrelation)
-  let state = (parseInt(paramsHash.slice(0, 8), 16) || 1337) >>> 0;
-  const nextRand = () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-
-  const permutations = 500;
-  let geCount = 0;
-  for (let p = 0; p < permutations; p++) {
-    const startOffset = Math.floor(nextRand() * T);
-    let sum = 0;
-    let sumSq = 0;
-    let pos = 0;
-    while (pos < T) {
-      const sign = nextRand() >= 0.5 ? 1 : -1;
-      const bEnd = Math.min(T, pos + blockSize);
-      for (let k = pos; k < bEnd; k++) {
-        const val = sign * dailyTestNetReturns[(startOffset + k) % T];
-        sum += val;
-        sumSq += val * val;
-      }
-      pos = bEnd;
-    }
-    const pMean = sum / T;
-    const pVar = Math.max(1e-12, (sumSq - T * pMean * pMean) / Math.max(1, T - 1));
-    const pSr = pMean / Math.sqrt(pVar);
-    if (pSr >= srDaily) geCount++;
-  }
-  const permutationPValue = Number(((geCount + 1) / (permutations + 1)).toFixed(4));
+  // Exploratory one-sided circular block sign-flip test; assumes block-level sign symmetry.
+  const permutationPValue = computeBlockSignFlipPValue(
+    dailyTestNetReturns, blockSize, parseInt(paramsHash.slice(0, 8), 16) || 1337, 999
+  );
 
   return {
     deflatedSharpeRatio: Number(Math.max(0, Math.min(1, dsrRaw)).toFixed(3)),
     permutationPValue,
     multipleTestingTrials,
+    multipleTestingTrialsSource: hasExplicitTrialCount ? 'explicit' as const : 'default_single_trial' as const,
     effectiveSampleSize,
     bootstrapBlockSizeDays: blockSize,
     regimeFilteredCount,

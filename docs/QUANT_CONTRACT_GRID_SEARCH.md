@@ -50,3 +50,13 @@ Rolling folds that evaluate fixed parameters are rolling temporal performance ev
 ## Change control
 
 Changes to partition boundaries, eligibility thresholds, score inputs, fallback behavior, or holdout semantics are methodology changes and require an explicit Quant Contract update and user approval.
+
+## Statistical validation: DSR and block sign-flip
+
+- DSR is calculated on the daily TEST Sharpe ratio. The expected-maximum Sharpe threshold and observed Sharpe uncertainty use the same standard error: the skewness/kurtosis-adjusted Sharpe variance divided by effective sample size minus one. A fixed assumed annual volatility must not be mixed into this threshold.
+- One trial has zero expected-maximum selection premium. If no explicit `multipleTestingTrials` is supplied, the engine defaults to one; it must not silently assume six or 36.
+- After parameter/search selection, the caller must supply the actual number of trials. It should include the relevant cumulative search history, not merely the number of cells in the final visible grid. If unknown, DSR is conditional on one trial and must not be represented as fully deflated.
+- Effective sample size remains an approximation derived from daily returns and a truncated Bartlett/Newey–West-style autocorrelation adjustment; it is not an exact independent-observation count. DSR remains conditional on this approximation.
+- The block statistic is a one-sided circular block sign-flip randomization test, not an unrestricted permutation test or bootstrap. It preserves within-block order and assumes block-level sign symmetry; it does not establish independence between blocks. Its p-value is exploratory evidence, not standalone proof of strategy validity.
+- Historical strategy results must be recalculated before relying on revised DSR or block-test values.
+
