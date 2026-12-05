@@ -62,21 +62,42 @@ function resolveThresholdPct(
 }
 
 /** Average valid turnover over the trailing execution window ending on the supplied date. */
-function averageValidTurnover(dataset: MarketDataset, secid: string, date: string, window = 20): number {
+function averageValidTurnover(
+  dataset: MarketDataset,
+  secid: string,
+  date: string,
+  window = 20,
+  excludeCurrentSession = false
+): number {
   const bars = dataset.barsBySecid.get(secid) ?? [];
   const index = dataset.barIdxMapBySecid.get(secid)?.get(date) ?? -1;
-  if (index < 0) return 0;
-  const values = bars.slice(Math.max(0, index - window + 1), index + 1)
+  const endIndex = index - (excludeCurrentSession ? 1 : 0);
+  if (endIndex < 0) return 0;
+  const values = bars.slice(Math.max(0, endIndex - window + 1), endIndex + 1)
     .filter((bar) => bar.isValid)
     .map((bar) => bar.turnoverRub);
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
 }
 
-/** Portfolio execution uses the same liquidity impact curve as BacktestLab. */
-export function resolvePortfolioSlippageBps(dataset: MarketDataset, strategyCode: string, secid: string, pairSecid: string | null, date: string, baseBps: number): number {
-  const primaryTurnover = averageValidTurnover(dataset, secid, date);
+/**
+ * Portfolio execution uses the same liquidity impact curve as BacktestLab.
+ * Exclude the current session for intraday exits: its final turnover is not known
+ * when a stop, take-profit, or opening-gap exit is executed.
+ */
+export function resolvePortfolioSlippageBps(
+  dataset: MarketDataset,
+  strategyCode: string,
+  secid: string,
+  pairSecid: string | null,
+  date: string,
+  baseBps: number,
+  excludeCurrentSession = false
+): number {
+  const primaryTurnover = averageValidTurnover(dataset, secid, date, 20, excludeCurrentSession);
   const isTwoLeg = (strategyCode === 'H1' || strategyCode === 'H7') && pairSecid !== null && dataset.barsBySecid.has(pairSecid);
-  const pairTurnover = isTwoLeg ? averageValidTurnover(dataset, pairSecid!, date) : primaryTurnover;
+  const pairTurnover = isTwoLeg
+    ? averageValidTurnover(dataset, pairSecid!, date, 20, excludeCurrentSession)
+    : primaryTurnover;
   const effectiveTurnover = isTwoLeg ? Math.min(primaryTurnover, pairTurnover) : primaryTurnover;
   return computeSlippageBpsPerSide('liquidity', baseBps, effectiveTurnover);
 }
@@ -316,7 +337,15 @@ export function runPortfolioSimulation(
           commissionSellBps: sellBps,
           exchangeFeeBps: exchBps,
           futuresContractFeeRub,
-          slippageBpsPerSide: resolvePortfolioSlippageBps(dataset, pos.strategyCode, pos.secid, pos.pairSecid, today, req.slippageBps),
+          slippageBpsPerSide: resolvePortfolioSlippageBps(
+            dataset,
+            pos.strategyCode,
+            pos.secid,
+            pos.pairSecid,
+            today,
+            req.slippageBps,
+            exitReason !== 'HOLDING_EXPIRY'
+          ),
         });
 
         const exitCommRub = pos.notionalRub * (exitCosts.exitAllCommissionBps / 10000);
