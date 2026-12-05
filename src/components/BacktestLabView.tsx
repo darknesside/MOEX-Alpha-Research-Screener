@@ -29,6 +29,7 @@ export interface StrategyMeta {
   version: string;
   description: string;
   status: string;
+  recommendedStatus: string;
   isClosed: boolean;
   closedReason: string | null;
   defaultParams: StrategyParamSchema;
@@ -325,6 +326,9 @@ export function BacktestLabView({
                   >
                     {s.isClosed ? 'Archived (закрыта)' : s.status}
                   </span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1">
+                  Рекомендация модели: {s.recommendedStatus}
                 </div>
                 <div className="text-sm font-medium text-slate-900 mt-1 truncate">
                   {s.name.replace(/^H\d\.\s*/, '')}
