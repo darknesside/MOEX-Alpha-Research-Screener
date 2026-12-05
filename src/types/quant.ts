@@ -279,6 +279,10 @@ export interface PortfolioTradeRecord {
   futuresContractsCount?: number | null;
   futuresNotionalRub?: number | null;
   hedgeMismatchPct?: number | null;
+  /** Calendar days since the last valid mark; populated for positions open at simulation end. */
+  staleMarkAgeDays?: number | null;
+  /** Calendar days since the last valid mark of the paired leg; null for single-leg trades. */
+  pairStaleMarkAgeDays?: number | null;
   grossPnlRub: number;
   commissionRub: number;
   slippageRub: number;
