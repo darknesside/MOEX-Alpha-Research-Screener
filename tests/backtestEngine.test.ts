@@ -5,6 +5,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  calculateDeflatedSharpeRatio,
+  computeBlockSignFlipPValue,
+  expectedMaxSharpeZ,
   computeSlippageBpsPerSide,
   hashBacktestParams,
   resolveEffectiveFundingRatePct,
@@ -19,6 +22,27 @@ import type { BacktestRequest, GridSearchCell } from '../src/types/quant.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Движок бэктестинга и оптимизатор сетки (backtestEngine)', () => {
+  it('рассчитывает DSR с согласованной стандартной ошибкой Sharpe и числом испытаний', () => {
+    assert.equal(expectedMaxSharpeZ(1), 0);
+    assert.ok(expectedMaxSharpeZ(36) > expectedMaxSharpeZ(6));
+    const one = calculateDeflatedSharpeRatio(0.08, 0, 3, 100, 1);
+    const six = calculateDeflatedSharpeRatio(0.08, 0, 3, 100, 6);
+    const thirtySix = calculateDeflatedSharpeRatio(0.08, 0, 3, 100, 36);
+    assert.ok(one > six && six > thirtySix);
+    assert.equal(calculateDeflatedSharpeRatio(0, 0, 3, 100, 1), 0.5);
+    assert.equal(calculateDeflatedSharpeRatio(1, 0, 3, 1, 6), 0);
+  });
+
+  it('воспроизводит блочный sign-flip тест и валидирует входной ряд', () => {
+    const returns = Array.from({ length: 120 }, (_, i) =>
+      0.001 + Math.sin(i * 0.7) * 0.002 + Math.cos(i * 0.13) * 0.001
+    );
+    const first = computeBlockSignFlipPValue(returns, 5, 12345, 999);
+    assert.equal(computeBlockSignFlipPValue(returns, 5, 12345, 999), first);
+    assert.ok(first >= 0 && first <= 1);
+    assert.equal(computeBlockSignFlipPValue([1, Number.NaN], 2, 1), 1);
+  });
+
   it('выбирает Grid Search только по TRAIN и не зависит от TEST/OOS-метрик', () => {
     const makeCell = (overrides: Partial<GridSearchCell> = {}): GridSearchCell => ({
       xVal: 1,
