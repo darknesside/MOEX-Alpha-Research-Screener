@@ -1029,6 +1029,25 @@ export function runCanonicalBacktestTrades(
  * Выполняет полный исторический бэктест стратегии на загруженном датасете:
  * разделение TRAIN/TEST с правилом Purge/Embargo, контроль Stop-Loss/Take-Profit, расчёт всех метрик и чеклиста подтверждения.
  */
+/**
+ * Converts the backtest checklist into a recommendation.
+ * Sufficient sample size is a hard gate for Promising, not one of seven interchangeable votes.
+ */
+export function recommendBacktestStatus(
+  isClosed: boolean,
+  totalTrades: number,
+  checklist: ConfirmationChecklist
+): StrategyStatus {
+  if (isClosed) return 'Archived';
+  if (totalTrades < 15) return 'Data Blocked';
+  if (!checklist.positiveNetExpectancy || !checklist.positiveOosResult) return 'Failed';
+
+  const passedCount = Object.values(checklist).filter(Boolean).length;
+  if (checklist.sufficientTrades && passedCount >= 7) return 'Promising';
+  if (passedCount >= 5) return 'Research';
+  return 'Failed';
+}
+
 export function runBacktestOnDataset(
   dataset: MarketDataset,
   req: BacktestRequest
@@ -1184,6 +1203,37 @@ export function runBacktestOnDataset(
       };
     });
 
+  // TEST-only yearly breakdown for OOS stability checks.
+  const byTestYear = new Map<string, InternalTrade[]>();
+  for (const trade of testTrades) {
+    const year = trade.entryDate.slice(0, 4);
+    if (!byTestYear.has(year)) byTestYear.set(year, []);
+    byTestYear.get(year)!.push(trade);
+  }
+  const testYearlyBreakdown: YearlyStat[] = Array.from(byTestYear.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([year, list]) => {
+      let yearStartIdx = -1;
+      let yearEndIdx = -1;
+      for (let idx = testStartIdx; idx <= lastDateIdx; idx++) {
+        if (relevantDates[idx].startsWith(year)) {
+          if (yearStartIdx < 0) yearStartIdx = idx;
+          yearEndIdx = idx;
+        }
+      }
+      const metrics = yearStartIdx >= 0
+        ? calcMetrics(list, totalDates, yearStartIdx, yearEndIdx)
+        : calcMetrics([], totalDates, 0, 0);
+      return {
+        year,
+        tradesCount: list.length,
+        grossReturnPct: metrics.totalReturnPct,
+        netReturnPct: metrics.netReturnPct,
+        winRatePct: metrics.winRatePct,
+        sharpeRatio: metrics.sharpeRatio,
+      };
+    });
+
   // Ticker breakdown
   const byTicker = new Map<string, InternalTrade[]>();
   for (const t of trades) {
@@ -1214,7 +1264,7 @@ export function runBacktestOnDataset(
   }
   const testTickerBreakdown: TickerStat[] = Array.from(byTestTicker.entries())
     .map(([secid, list]) => {
-      const m = calcMetrics(list, totalDates, 0, lastDateIdx);
+      const m = calcMetrics(list, totalDates, testStartIdx, lastDateIdx);
       return {
         secid,
         tradesCount: list.length,
@@ -1260,6 +1310,22 @@ export function runBacktestOnDataset(
       meanTradeReturnPct: m.meanTradeReturnPct,
       sharpeRatio: m.sharpeRatio,
       profitable: m.netReturnPct > 0 && m.meanTradeReturnPct > 0,
+    };
+  });
+
+  // OOS-only commission stress: TRAIN trades must not contribute to confirmation.
+  const testCostSensitivity: CostStressPoint[] = stressScenarios.map((scenario) => {
+    const adjusted = testTrades.map((trade) =>
+      recomputeTradeWithAdjustedCosts(trade, scenario.bps, scenario.bps, 0, req.futuresContractFeeRub)
+    );
+    const metrics = calcMetrics(adjusted, totalDates, testStartIdx, lastDateIdx);
+    return {
+      commissionPerSideBps: scenario.bps,
+      label: scenario.label,
+      netReturnPct: metrics.netReturnPct,
+      meanTradeReturnPct: metrics.meanTradeReturnPct,
+      sharpeRatio: metrics.sharpeRatio,
+      profitable: metrics.netReturnPct > 0 && metrics.meanTradeReturnPct > 0,
     };
   });
 
@@ -1317,6 +1383,19 @@ export function runBacktestOnDataset(
     };
   });
 
+  // OOS-only best-trade removal; all-history diagnostics remain available above.
+  const testSortedByNetDesc = [...testTrades].sort((a, b) => b.netReturnPct - a.netReturnPct);
+  const testWithoutBestTrades: BestTradeRemovalStat[] = [1, 3, 5].map((k) => {
+    const trimmed = testSortedByNetDesc.slice(k);
+    const metrics = calcMetrics(trimmed, totalDates, testStartIdx, lastDateIdx);
+    return {
+      removedCount: k,
+      netReturnPct: metrics.netReturnPct,
+      meanTradeReturnPct: metrics.meanTradeReturnPct,
+      stillPositive: metrics.netReturnPct > 0 && metrics.meanTradeReturnPct > 0,
+    };
+  });
+
   // Daily MTM equity curve across TRAIN & TEST
   const { dailyGross: allDailyGross, dailyNet: allDailyNet } =
     totalDates > 0
@@ -1371,42 +1450,36 @@ export function runBacktestOnDataset(
     count: trades.filter((t) => t.netReturnPct >= b.min && t.netReturnPct < b.max).length,
   }));
 
-  // 8 Confirmation Checklist Criteria
-  const totalNet = trainMetrics.netReturnPct + testMetrics.netReturnPct;
-  const topTickerShare =
-    tickerBreakdown.length > 0 && totalNet > 0
-      ? tickerBreakdown[0].netReturnPct / Math.max(1, totalNet)
-      : 1;
-  const positiveYears = yearlyBreakdown.filter((y) => y.netReturnPct > 0).length;
+  // Confirmation criteria: robustness evidence is calculated strictly on TEST.
+  const positiveTestTickerReturns = testTickerBreakdown.map((ticker) => Math.max(0, ticker.netReturnPct));
+  const positiveTickerReturnTotal = positiveTestTickerReturns.reduce((sum, value) => sum + value, 0);
+  const topTestTickerShare = positiveTickerReturnTotal > 0
+    ? Math.max(...positiveTestTickerReturns) / positiveTickerReturnTotal
+    : 1;
+  const positiveTestYears = testYearlyBreakdown.filter((year) => year.netReturnPct > 0).length;
 
   const confirmationChecklist: ConfirmationChecklist = {
     positiveNetExpectancy: trainMetrics.meanTradeReturnPct > 0 && testMetrics.meanTradeReturnPct > 0,
     sufficientTrades: trades.length >= 40 && testTrades.length >= 15,
     positiveOosResult: testMetrics.netReturnPct > 0 && testMetrics.sharpeRatio > 0.2,
-    noSingleTickerDependency: tickerBreakdown.length >= 3 && topTickerShare < 0.55,
+    noSingleTickerDependency:
+      testTickerBreakdown.length >= 3 && positiveTickerReturnTotal > 0 && topTestTickerShare < 0.55,
     noSingleYearDependency:
-      yearlyBreakdown.length >= 2 && positiveYears >= Math.ceil(yearlyBreakdown.length * 0.6),
-    survivesCostStress: costSensitivity[1]?.profitable ?? false,
-    survivesBestTradeRemoval: withoutBestTrades[1]?.stillPositive ?? false,
+      testYearlyBreakdown.length >= 2 &&
+      positiveTestYears >= Math.ceil(testYearlyBreakdown.length * 0.6),
+    survivesCostStress: testCostSensitivity[1]?.profitable ?? false,
+    survivesBestTradeRemoval: testWithoutBestTrades[1]?.stillPositive ?? false,
     noOverfittingGap:
       trainMetrics.sharpeRatio > 0
         ? testMetrics.sharpeRatio >= trainMetrics.sharpeRatio * 0.45
         : testMetrics.sharpeRatio > 0,
   };
 
-  let recommendedStatus: StrategyStatus = 'Research';
-  if (stratMeta?.isClosed) {
-    recommendedStatus = 'Archived';
-  } else if (trades.length < 15) {
-    recommendedStatus = 'Data Blocked';
-  } else if (!confirmationChecklist.positiveNetExpectancy || !confirmationChecklist.positiveOosResult) {
-    recommendedStatus = 'Failed';
-  } else {
-    const passedCount = Object.values(confirmationChecklist).filter(Boolean).length;
-    if (passedCount >= 7) recommendedStatus = 'Promising';
-    else if (passedCount >= 5) recommendedStatus = 'Research';
-    else recommendedStatus = 'Failed';
-  }
+  const recommendedStatus = recommendBacktestStatus(
+    Boolean(stratMeta?.isClosed),
+    trades.length,
+    confirmationChecklist
+  );
 
   const isNegativeResult =
     testMetrics.netReturnPct <= 0 ||
@@ -1432,12 +1505,15 @@ export function runBacktestOnDataset(
     trainMetrics,
     testMetrics,
     yearlyBreakdown,
+    testYearlyBreakdown,
     tickerBreakdown,
     testTickerBreakdown,
     directionBreakdown,
     costSensitivity,
+    testCostSensitivity,
     brokerComparison,
     withoutBestTrades,
+    testWithoutBestTrades,
     walkForwardFolds,
     statisticalTests,
     confirmationChecklist,
