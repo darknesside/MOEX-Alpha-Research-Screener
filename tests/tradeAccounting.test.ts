@@ -144,7 +144,7 @@ describe('Единая торговая бухгалтерия (tradeAccounting)
     assert.equal(costs.futuresContractsCount, 10);
     assert.equal(costs.entryCommissionBps, 3);
     assert.equal(costs.entryFuturesFeeBps, 0.59);
-    assert.equal(costs.entryExchangeBps, 5.97);
+    assert.equal(costs.entryExchangeBps, 3);
     assert.equal(costs.entrySlippageBps, 5.97);
   });
 
