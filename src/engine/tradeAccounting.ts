@@ -323,7 +323,8 @@ export function calcTradeExecutionCosts(input: ExecutionCostInput): ExecutionCos
       const exitSpotBps = (isSpotLong ? sellBps : buyBps) * spotNotional / baseNotional;
       entryCommissionBps = entrySpotBps;
       exitCommissionBps = exitSpotBps;
-      entryExchangeBps = exchBps * (spotNotional + futuresNotional) / baseNotional;
+      // The configured exchange bps applies to the stock leg; FORTS uses its per-contract fee.
+      entryExchangeBps = exchBps * spotNotional / baseNotional;
       exitExchangeBps = entryExchangeBps;
       entryFuturesFeeBps = (futFeeRub * contracts / baseNotional) * 10000;
       exitFuturesFeeBps = entryFuturesFeeBps;
