@@ -39,5 +39,11 @@ SELECT
   code, status, status, recommended_status, NULL,
   'Initial state carried forward by migration; historical approval evidence is unavailable.',
   'system-migration'
-FROM strategies
-ON CONFLICT DO NOTHING;
+FROM strategies s
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM strategy_status_history h
+  WHERE h.strategy_code = s.code
+    AND h.user_uid = 'system-migration'
+    AND h.note = 'Initial state carried forward by migration; historical approval evidence is unavailable.'
+);
