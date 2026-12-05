@@ -231,6 +231,7 @@ export interface BacktestOutput {
     /** Defaults to one unless caller supplies the actual number of trials. */
     multipleTestingTrialsSource?: 'explicit' | 'default_single_trial';
     effectiveSampleSize?: number;
+    effectiveSampleSizeMethod?: 'daily_hac_bartlett' | 'insufficient_sample';
     bootstrapBlockSizeDays?: number;
     regimeFilteredCount: number;
     dividendFilteredCount: number;
