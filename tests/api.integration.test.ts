@@ -60,6 +60,27 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     });
     assert.equal(badBt.status, 400);
 
+    // Invalid explicit DSR trial counts must be rejected before market data is loaded.
+    const invalidTrials = await apiJson<{ error: string }>('/api/backtest/run', {
+      method: 'POST',
+      body: JSON.stringify({
+        strategyCode: 'H2',
+        params: { lookbackDays: 30, zScoreThreshold: 1.8, holdingDays: 5, minTurnoverRub: 500000000 },
+        dateFrom: '2024-01-03',
+        dateTo: '2025-12-30',
+        trainEndDate: '2024-12-31',
+        commissionBuyBps: 3.45,
+        commissionSellBps: 3.45,
+        exchangeFeeBps: 0,
+        futuresContractFeeRub: 1.5,
+        slippageModel: 'liquidity',
+        slippageBps: 3,
+        multipleTestingTrials: 0,
+      }),
+    });
+    assert.equal(invalidTrials.status, 400);
+
+
     // Закрытая гипотеза H5 без forceRerunClosed -> 409 CLOSED_HYPOTHESIS (без записи в БД)
     const closedBt = await apiJson<{ warningType: string }>('/api/backtest/run', {
       method: 'POST',

@@ -159,7 +159,11 @@ export function BacktestLabView({
     }
   }, [selectedCode, currentStrat]);
 
-  const executeBacktest = async (forceRerun = false, overrideParams?: StrategyParamSchema) => {
+  const executeBacktest = async (
+    forceRerun = false,
+    overrideParams?: StrategyParamSchema,
+    gridSearchTrials?: number
+  ) => {
     setRunning(true);
     setError(null);
     setWarningPrompt(null);
@@ -183,6 +187,7 @@ export function BacktestLabView({
       slippageBps,
       runWalkForward,
       forceRerunClosed: forceRerun,
+      ...(gridSearchTrials !== undefined ? { multipleTestingTrials: gridSearchTrials } : {}),
       notes,
     };
 
@@ -269,7 +274,9 @@ export function BacktestLabView({
 
   const applyGridCellAndRun = async (cell: GridSearchCell) => {
     setParams(cell.params);
-    await executeBacktest(true, cell.params);
+    // The API adds previously saved experiments to this actual grid size.
+    const gridSearchTrials = Math.max(1, gridResult?.cells.length ?? 1);
+    await executeBacktest(true, cell.params, gridSearchTrials);
   };
 
   return (

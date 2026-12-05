@@ -267,6 +267,12 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
     if (body.trainEndDate <= body.dateFrom || body.trainEndDate >= body.dateTo) {
       return res.status(400).json({ error: 'Граница TRAIN/TEST должна находиться строго внутри периода исследования.' });
     }
+    if (
+      body.multipleTestingTrials !== undefined &&
+      (!Number.isInteger(body.multipleTestingTrials) || body.multipleTestingTrials < 1 || body.multipleTestingTrials > 10000)
+    ) {
+      return res.status(400).json({ error: 'Число испытаний должно быть целым числом от 1 до 10000.' });
+    }
 
     await ensureMarketRepositorySeeded();
     const dataset = await loadMarketDataset();
@@ -322,7 +328,8 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
 
     const result = runBacktestOnDataset(dataset, {
       ...body,
-      multipleTestingTrials: body.multipleTestingTrials ?? Math.max(1, trialsCount + 1),
+      // A grid-selected run contributes the actual grid size; prior saved experiments are cumulative.
+      multipleTestingTrials: Math.max(1, trialsCount + (body.multipleTestingTrials ?? 1)),
     });
     if (existingForStrat) {
       result.duplicateWarning = {
