@@ -21,6 +21,7 @@ import {
   calcTradeExecutionCosts,
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
+  resolveH1DiscreteExecution,
 } from './tradeAccounting.ts';
 
 interface OpenPosition {
@@ -43,6 +44,9 @@ interface OpenPosition {
   stopLossPct: number | null;
   takeProfitPct: number | null;
   notionalRub: number;
+  stockQuantity: number | null;
+  futuresContractsCount: number | null;
+  futuresNotionalRub: number | null;
   marginLockedRub: number;
   entryCommRub: number;
   entrySlipRub: number;
@@ -305,6 +309,9 @@ export function runPortfolioSimulation(
             pairExitPrice: curPairPrice,
             deviationValue: pos.deviationValue,
             hedgeRatio: pos.hedgeRatio,
+            spotQuantity: pos.stockQuantity ?? undefined,
+            futuresContractsCount: pos.futuresContractsCount ?? undefined,
+            referenceNotionalRub: pos.notionalRub,
           });
           if (pos.stopLossPct !== null && stepRatio * 100 <= -pos.stopLossPct) {
             shouldExit = true;
@@ -398,6 +405,10 @@ export function runPortfolioSimulation(
           deviationValue: pos.deviationValue,
           hedgeRatio: pos.hedgeRatio,
           contractNotionalRub: pos.pairEntryPrice,
+          notionalRub: pos.notionalRub,
+          spotNotionalRub: pos.stockQuantity ? pos.notionalRub : undefined,
+          futuresNotionalRub: pos.futuresNotionalRub ?? undefined,
+          futuresContractsCount: pos.futuresContractsCount ?? undefined,
           commissionBuyBps: buyBps,
           commissionSellBps: sellBps,
           exchangeFeeBps: exchBps,
@@ -486,6 +497,9 @@ export function runPortfolioSimulation(
         pairExitPrice: curPairPrice,
         deviationValue: pos.deviationValue,
         hedgeRatio: pos.hedgeRatio,
+        spotQuantity: pos.stockQuantity ?? undefined,
+        futuresContractsCount: pos.futuresContractsCount ?? undefined,
+        referenceNotionalRub: pos.notionalRub,
       });
       const unrealizedPnl = pos.notionalRub * grossRatio;
 
@@ -606,18 +620,32 @@ export function runPortfolioSimulation(
       if (!entryBar || entryBar.open <= 0) continue;
 
       let pairEntryPrice: number | null = null;
+      let pairEntryBar: typeof entryBar | undefined;
       if (sig.direction === 'Pair / Spread' && sig.pairSecid) {
         const pairBar = dataset.barBySecidDate.get(sig.pairSecid)?.get(nextSession);
+        pairEntryBar = pairBar;
         if (!pairBar || pairBar.open <= 0) continue;
         const pAdj = pairBar.close > 0 ? pairBar.adjClose / pairBar.close : 1;
         pairEntryPrice = pairBar.open * pAdj;
       }
 
+      const entryAdj = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
+      const entryPrice = entryBar.open * entryAdj;
+      let h1Execution: ReturnType<typeof resolveH1DiscreteExecution> = null;
+      if (sig.strategyCode === 'H1' && sig.direction === 'Pair / Spread' && pairEntryBar && pairEntryPrice) {
+        const stockMeta = dataset.instrumentsBySecid.get(sig.secid);
+        const futuresMeta = sig.pairSecid ? dataset.instrumentsBySecid.get(sig.pairSecid) : undefined;
+        if (!stockMeta || !futuresMeta) continue;
+        h1Execution = resolveH1DiscreteExecution(targetNotional, entryPrice, pairEntryPrice, stockMeta.lotSize, futuresMeta.lotSize);
+        if (!h1Execution) continue;
+      }
+      const positionNotionalRub = h1Execution?.stockNotionalRub ?? targetNotional;
+      const marginBasisRub = h1Execution ? Math.max(h1Execution.stockNotionalRub, h1Execution.futuresNotionalRub) : targetNotional;
       const marginRequired =
         sig.direction === 'Pair / Spread'
           ? sig.strategyCode === 'H7'
             ? targetNotional * 0.65
-            : targetNotional * 0.35
+            : marginBasisRub * 0.35
           : targetNotional;
 
       const entryCosts = calcTradeExecutionCosts({
@@ -626,6 +654,10 @@ export function runPortfolioSimulation(
         deviationValue: sig.deviationValue,
         hedgeRatio: sig.hedgeRatio ?? null,
         contractNotionalRub: pairEntryPrice,
+        notionalRub: positionNotionalRub,
+        spotNotionalRub: h1Execution?.stockNotionalRub,
+        futuresNotionalRub: h1Execution?.futuresNotionalRub,
+        futuresContractsCount: h1Execution?.futuresContracts,
         commissionBuyBps: buyBps,
         commissionSellBps: sellBps,
         exchangeFeeBps: exchBps,
@@ -633,8 +665,8 @@ export function runPortfolioSimulation(
         slippageBpsPerSide: resolvePortfolioSlippageBps(dataset, sig.strategyCode, sig.secid, sig.pairSecid, today, req.slippageBps),
       });
 
-      const entryCommRub = targetNotional * (entryCosts.entryAllCommissionBps / 10000);
-      const entrySlipRub = targetNotional * (entryCosts.entrySlippageBps / 10000);
+      const entryCommRub = positionNotionalRub * (entryCosts.entryAllCommissionBps / 10000);
+      const entrySlipRub = positionNotionalRub * (entryCosts.entrySlippageBps / 10000);
 
       if (cashRub < marginRequired + entryCommRub + entrySlipRub) {
         skippedDueToCapital++;
@@ -668,7 +700,6 @@ export function runPortfolioSimulation(
       totalCommissionsRub += entryCommRub;
       totalSlippageRub += entrySlipRub;
 
-      const entryAdj = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
       openPositions.push({
         tradeId: nextTradeId++,
         secid: sig.secid,
@@ -680,15 +711,18 @@ export function runPortfolioSimulation(
         lastFundingDate: nextSession,
         entryBarIdx: i + 1,
         exitDate,
-        entryPrice: entryBar.open * entryAdj,
-        lastMarkPrice: entryBar.open * entryAdj,
+        entryPrice,
+        lastMarkPrice: entryPrice,
         pairEntryPrice,
         lastPairMarkPrice: pairEntryPrice,
         hedgeRatio: sig.hedgeRatio ?? null,
         atrPctAtEntry: sig.atrPct,
         stopLossPct: resolveThresholdPct(stopLossMode, stopLossValue, sig.atrPct),
         takeProfitPct: resolveThresholdPct(takeProfitMode, takeProfitValue, sig.atrPct),
-        notionalRub: targetNotional,
+        notionalRub: positionNotionalRub,
+        stockQuantity: h1Execution?.stockShares ?? null,
+        futuresContractsCount: h1Execution?.futuresContracts ?? null,
+        futuresNotionalRub: h1Execution?.futuresNotionalRub ?? null,
         marginLockedRub: marginRequired,
         entryCommRub,
         entrySlipRub,
@@ -724,6 +758,9 @@ export function runPortfolioSimulation(
         pairExitPrice: curPairPrice,
         deviationValue: pos.deviationValue,
         hedgeRatio: pos.hedgeRatio,
+        spotQuantity: pos.stockQuantity ?? undefined,
+        futuresContractsCount: pos.futuresContractsCount ?? undefined,
+        referenceNotionalRub: pos.notionalRub,
       });
       const unrealizedPnl = pos.notionalRub * grossRatio;
 
@@ -733,6 +770,10 @@ export function runPortfolioSimulation(
         deviationValue: pos.deviationValue,
         hedgeRatio: pos.hedgeRatio,
         contractNotionalRub: pos.pairEntryPrice,
+        notionalRub: pos.notionalRub,
+        spotNotionalRub: pos.stockQuantity ? pos.notionalRub : undefined,
+        futuresNotionalRub: pos.futuresNotionalRub ?? undefined,
+        futuresContractsCount: pos.futuresContractsCount ?? undefined,
         commissionBuyBps: buyBps,
         commissionSellBps: sellBps,
         exchangeFeeBps: exchBps,
