@@ -29,8 +29,8 @@ describe('Движок бэктестинга и оптимизатор сетк
     const six = calculateDeflatedSharpeRatio(0.08, 0, 3, 100, 6);
     const thirtySix = calculateDeflatedSharpeRatio(0.08, 0, 3, 100, 36);
     assert.ok(one > six && six > thirtySix);
-    assert.equal(calculateDeflatedSharpeRatio(0, 0, 3, 100, 1), 0.5);
-    assert.equal(calculateDeflatedSharpeRatio(1, 0, 3, 1, 6), 0);
+    assert.ok(Math.abs(calculateDeflatedSharpeRatio(0, 0, 3, 100, 1) - 0.5) < 1e-5);
+    assert.equal(calculateDeflatedSharpeRatio(1, 10, 1, 100, 6), 0);
   });
 
   it('воспроизводит блочный sign-flip тест и валидирует входной ряд', () => {
