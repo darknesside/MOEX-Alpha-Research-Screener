@@ -1336,6 +1336,9 @@ export function BacktestLabView({
                         ? `, N_eff=${result.statisticalTests.effectiveSampleSize}`
                         : ''}
                       )
+                      {result.statisticalTests.multipleTestingTrialsSource === 'default_single_trial'
+                        ? ' · без учёта истории перебора'
+                        : ' · сохранённые эксперименты + текущий поиск'}
                     </span>
                     <span
                       className={`font-mono tabular-nums font-semibold ${
@@ -1349,7 +1352,7 @@ export function BacktestLabView({
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-100">
                     <span className="text-slate-600">
-                      Block Permutation p-value
+                      Block sign-flip p-value
                       {result.statisticalTests.bootstrapBlockSizeDays
                         ? ` (блок ${result.statisticalTests.bootstrapBlockSizeDays}д)`
                         : ''}
