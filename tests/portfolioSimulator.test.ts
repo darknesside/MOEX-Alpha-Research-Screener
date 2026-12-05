@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Портфельный симулятор (portfolioSimulator)', () => {
@@ -118,6 +118,31 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.equal(illiquidBps, 9);
     assert.equal(liquidBps, 2.6);
     assert.ok(illiquidBps > liquidBps);
+  });
+
+  it('does not execute scheduled exits without fresh prices for every position leg', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 30 });
+    const date = ds.allDates[20];
+
+    assert.equal(hasCompletePortfolioExitBars(ds, 'H2', 'SBER', null, date), true);
+    assert.equal(hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date), true);
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H2', 'SBER', 'MOEXFN', date),
+      true,
+      'H2 benchmark metadata is not a second traded leg'
+    );
+
+    ds.barBySecidDate.get('SBER')!.delete(date);
+    assert.equal(hasCompletePortfolioExitBars(ds, 'H2', 'SBER', null, date), false);
+    assert.equal(hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date), false);
+
+    ds.barBySecidDate.get('SBER')!.set(date, makeBar(date, 280));
+    ds.barBySecidDate.get('SBERP')!.delete(date);
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date),
+      false,
+      'A pair must not be closed using a stale price for its missing leg'
+    );
   });
 
   it('excludes the unfinished current session from intraday-exit slippage estimates', () => {
