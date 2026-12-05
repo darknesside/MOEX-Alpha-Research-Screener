@@ -61,6 +61,10 @@ export function computeTradeGrossReturnRatio(params: {
   pairExitPrice?: number | null;
   deviationValue?: number;
   hedgeRatio?: number | null;
+  /** Actual H1 quantities; when supplied, P&L is calculated from discrete legs. */
+  spotQuantity?: number;
+  futuresContractsCount?: number;
+  referenceNotionalRub?: number;
 }): number {
   const {
     strategyCode,
@@ -71,6 +75,9 @@ export function computeTradeGrossReturnRatio(params: {
     pairExitPrice,
     deviationValue = 0,
     hedgeRatio = 1,
+    spotQuantity,
+    futuresContractsCount,
+    referenceNotionalRub,
   } = params;
 
   if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice < 0) {
@@ -108,7 +115,20 @@ export function computeTradeGrossReturnRatio(params: {
       return sign * (wA * rSpot - wB * rPair);
     }
 
-    // H1: Spot leg vs FORTS futures leg (matched initial notional)
+    // H1 discrete execution: use actual stock shares and whole FORTS contracts.
+    if (
+      strategyCode === 'H1' &&
+      Number.isFinite(spotQuantity) && spotQuantity! > 0 &&
+      Number.isInteger(futuresContractsCount) && futuresContractsCount! > 0 &&
+      Number.isFinite(referenceNotionalRub) && referenceNotionalRub! > 0
+    ) {
+      const { sign } = getH1LegDirections(deviationValue);
+      const stockPnlRub = spotQuantity! * (exitPrice - entryPrice);
+      const futuresPnlRub = futuresContractsCount! * (pairEntryPrice - pairExitPrice);
+      return (sign * (stockPnlRub + futuresPnlRub)) / referenceNotionalRub!;
+    }
+
+    // Legacy normalized H1 return for signal-level research without execution quantities.
     const { sign } = getH1LegDirections(deviationValue);
     return sign * (rSpot - rPair);
   }
@@ -155,6 +175,10 @@ export interface ExecutionCostInput {
   futuresContractFeeRub: number;
   slippageBpsPerSide?: number;
   notionalRub?: number;
+  /** Actual H1 leg notionals for discrete portfolio execution. */
+  spotNotionalRub?: number;
+  futuresNotionalRub?: number;
+  futuresContractsCount?: number;
 }
 
 export interface ExecutionCostBreakdown {
@@ -230,26 +254,49 @@ export function calcTradeExecutionCosts(input: ExecutionCostInput): ExecutionCos
     exitExchangeBps = exchBps * (wLong + wShort);
     slippageLegsMultiplier = 1;
   } else {
-    // H1_FUT_SPREAD: 1 Spot Stock Leg (100% notional) + 1 FORTS Futures Leg (100% notional)
+    // H1_FUT_SPREAD: use actual leg notionals and whole-contract counts when supplied.
     const { spotDirection } = getH1LegDirections(deviationValue);
     const isSpotLong = spotDirection === 'Long';
     entryCommissionBps = isSpotLong ? buyBps : sellBps;
     exitCommissionBps = isSpotLong ? sellBps : buyBps;
-    entryExchangeBps = exchBps;
-    exitExchangeBps = exchBps;
-
     contractNotionalRubUsed =
       input.contractNotionalRub && input.contractNotionalRub > 0
         ? input.contractNotionalRub
         : DEFAULT_FALLBACK_CONTRACT_NOTIONAL_RUB;
 
-    const futSideBps = (futFeeRub / contractNotionalRubUsed) * 10000;
-    entryFuturesFeeBps = futSideBps;
-    exitFuturesFeeBps = futSideBps;
-    slippageLegsMultiplier = 2;
+    const hasDiscreteH1Legs =
+      Number.isFinite(input.spotNotionalRub) && (input.spotNotionalRub ?? 0) > 0 &&
+      Number.isFinite(input.futuresNotionalRub) && (input.futuresNotionalRub ?? 0) > 0 &&
+      Number.isInteger(input.futuresContractsCount) && (input.futuresContractsCount ?? 0) > 0 &&
+      Number.isFinite(input.notionalRub) && (input.notionalRub ?? 0) > 0;
 
-    if (input.notionalRub && input.notionalRub > 0) {
-      futuresContractsCount = input.notionalRub / contractNotionalRubUsed;
+    if (hasDiscreteH1Legs) {
+      const baseNotional = input.notionalRub!;
+      const spotNotional = input.spotNotionalRub!;
+      const futuresNotional = input.futuresNotionalRub!;
+      const contracts = input.futuresContractsCount!;
+      const entrySpotBps = (isSpotLong ? buyBps : sellBps) * spotNotional / baseNotional;
+      const exitSpotBps = (isSpotLong ? sellBps : buyBps) * spotNotional / baseNotional;
+      entryCommissionBps = entrySpotBps;
+      exitCommissionBps = exitSpotBps;
+      entryExchangeBps = exchBps * (spotNotional + futuresNotional) / baseNotional;
+      exitExchangeBps = entryExchangeBps;
+      entryFuturesFeeBps = (futFeeRub * contracts / baseNotional) * 10000;
+      exitFuturesFeeBps = entryFuturesFeeBps;
+      futuresContractsCount = contracts;
+      slippageLegsMultiplier = (spotNotional + futuresNotional) / baseNotional;
+    } else {
+      entryCommissionBps = isSpotLong ? buyBps : sellBps;
+      exitCommissionBps = isSpotLong ? sellBps : buyBps;
+      entryExchangeBps = exchBps;
+      exitExchangeBps = exchBps;
+      const futSideBps = (futFeeRub / contractNotionalRubUsed) * 10000;
+      entryFuturesFeeBps = futSideBps;
+      exitFuturesFeeBps = futSideBps;
+      slippageLegsMultiplier = 2;
+      if (input.notionalRub && input.notionalRub > 0) {
+        futuresContractsCount = input.notionalRub / contractNotionalRubUsed;
+      }
     }
   }
 
