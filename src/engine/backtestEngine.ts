@@ -134,6 +134,224 @@ function normalInv(p: number): number {
 export function expectedMaxSharpeZ(trials: number): number {
   const n = Number.isFinite(trials) ? Math.max(1, Math.floor(trials)) : 1;
   if (n === 1) return 0;
+  const gamma = 0.5772156649;
+  return (1 - gamma) * normalInv(1 - 1 / n) +
+    gamma * normalInv(1 - 1 / (n * Math.E));
+}
+
+/** Bailey–López de Prado DSR with expected maximum and Sharpe uncertainty on the same scale. */
+export function calculateDeflatedSharpeRatio(
+  observedSharpe: number, skew: number, kurtosis: number, effectiveSampleSize: number, trials: number
+): number {
+  const nEff = Math.max(2, Number.isFinite(effectiveSampleSize) ? effectiveSampleSize : 2);
+  const nTrials = Math.max(1, Number.isFinite(trials) ? Math.floor(trials) : 1);
+  const varianceNumerator =
+    1 - skew * observedSharpe + ((kurtosis - 1) / 4) * observedSharpe * observedSharpe;
+  if (!Number.isFinite(varianceNumerator) || varianceNumerator <= 0) return 0;
+  const sharpeStdError = Math.sqrt(varianceNumerator / (nEff - 1));
+  if (!Number.isFinite(sharpeStdError) || sharpeStdError <= 0) return 0;
+  const expectedMaxSharpe = sharpeStdError * expectedMaxSharpeZ(nTrials);
+  return Math.max(0, Math.min(1, normalCdf((observedSharpe - expectedMaxSharpe) / sharpeStdError)));
+}
+
+/** One-sided circular block sign-flip randomization test; assumes block-level sign symmetry. */
+export function computeBlockSignFlipPValue(
+  returns: number[], blockSize: number, seed: number, permutations = 999
+): number {
+  const n = returns.length;
+  if (n < 2 || returns.some((value) => !Number.isFinite(value))) return 1;
+  const mean = returns.reduce((sum, value) => sum + value, 0) / n;
+  const variance = returns.reduce((sum, value) => sum + (value - mean) ** 2, 0) / Math.max(1, n - 1);
+  const observedSharpe = mean / Math.sqrt(Math.max(1e-12, variance));
+  const size = Math.max(1, Math.min(n, Math.floor(blockSize) || 1));
+  const reps = Math.max(1, Math.floor(permutations));
+  let state = (seed >>> 0) || 1337;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  let exceedances = 0;
+  for (let p = 0; p < reps; p++) {
+    const offset = Math.floor(nextRand() * n);
+    let sum = 0;
+    let sumSq = 0;
+    let pos = 0;
+    while (pos < n) {
+      const sign = nextRand() >= 0.5 ? 1 : -1;
+      const end = Math.min(n, pos + size);
+      for (let k = pos; k < end; k++) {
+        const value = sign * returns[(offset + k) % n];
+        sum += value;
+        sumSq += value * value;
+      }
+      pos = end;
+    }
+    const permMean = sum / n;
+    const permVariance = Math.max(1e-12, (sumSq - n * permMean * permMean) / Math.max(1, n - 1));
+    if (permMean / Math.sqrt(permVariance) >= observedSharpe) exceedances++;
+  }
+  return Number(((exceedances + 1) / (reps + 1)).toFixed(4));
+}
+
+/**
+ * Строит дневной ряд MTM-доходностей портфеля (валовой и чистой, в долях 0.01 = 1%)
+ * на заданном срезе торговых сессий `[startIdx..endIdx]` массива `relevantDates`.
+ */
+function buildDailyWindowSeries(
+  trades: InternalTrade[],
+  relevantDatesCount: number,
+  startIdx: number,
+  endIdx: number
+): { dailyGross: number[]; dailyNet: number[] } {
+  const len = Math.max(0, endIdx - startIdx + 1);
+  const dailyGross = new Array<number>(len).fill(0);
+  const dailyNet = new Array<number>(len).fill(0);
+  if (len === 0 || trades.length === 0 || relevantDatesCount === 0) {
+    return { dailyGross, dailyNet };
+  }
+
+  for (const t of trades) {
+    if (t.exitBarIdx < startIdx || t.entryBarIdx > endIdx) continue;
+    const w = t.slotWeight ?? 0.15;
+    const days = t.dailyGrossPct.length;
+    if (days === 0) continue;
+
+    let prevGross = 0;
+    let prevNet = 0;
+
+    for (let k = 0; k < days; k++) {
+      const barIdx = t.entryBarIdx + k;
+      const gCum = t.dailyGrossPct[k];
+      const fCum = t.dailyCumFundingBps[k] ?? 0;
+      const entryCostPct = (t.entryAllCommissionBps + t.entrySlippageBps) / 100;
+      const exitCostPct =
+        k === days - 1 ? (t.exitAllCommissionBps + t.exitSlippageBps) / 100 : 0;
+      const nCum = gCum - entryCostPct - exitCostPct - fCum / 100;
+
+      const dGross = ((gCum - prevGross) / 100) * w;
+      const dNet = ((nCum - prevNet) / 100) * w;
+
+      if (barIdx >= startIdx && barIdx <= endIdx) {
+        const localIdx = barIdx - startIdx;
+        dailyGross[localIdx] += dGross;
+        dailyNet[localIdx] += dNet;
+      }
+      prevGross = gCum;
+      prevNet = nCum;
+    }
+  }
+
+  return { dailyGross, dailyNet };
+}
+
+/**
+ * Статистические тесты устойчивости на OOS:
+ * - Блочный круговой permutation test на дневном ряду доходностей TEST (учитывает пересекающиеся позиции);
+ * - Deflated Sharpe Ratio с поправкой на эффективный размер независимой выборки (Newey-West).
+ */
+function computeStatisticalTests(
+  dailyTestNetReturns: number[],
+  testTrades: InternalTrade[],
+  paramsHash: string,
+  regimeFilteredCount: number,
+  dividendFilteredCount: number,
+  atrFilteredCount: number,
+  allTrades: InternalTrade[],
+  fundingMode: BacktestRequest['fundingMode'],
+  latestKeyRatePct: number | null,
+  trialsCount?: number
+) {
+  const nTrades = testTrades.length;
+  const hasExplicitTrialCount = Number.isFinite(trialsCount) && (trialsCount as number) >= 1;
+  const multipleTestingTrials = Math.max(1, Math.floor(hasExplicitTrialCount ? (trialsCount as number) : 1));
+  const avgFundingCostBps =
+    allTrades.length > 0
+      ? Number((allTrades.reduce((s, t) => s + t.fundingCostBps, 0) / allTrades.length).toFixed(2))
+      : 0;
+
+  const borrowedTrades = allTrades.filter(
+    (t) => (t.appliedFundingRatePct ?? 0) > 0 && t.fundingCostBps > 0
+  );
+  const avgAppliedFundingRatePct =
+    borrowedTrades.length > 0
+      ? Number(
+          (
+            borrowedTrades.reduce((s, t) => s + (t.appliedFundingRatePct ?? 0), 0) /
+            borrowedTrades.length
+          ).toFixed(2)
+        )
+      : latestKeyRatePct ?? 0;
+
+  const stopLossExits = allTrades.filter(
+    (t) => t.exitReason === 'STOP_LOSS' || t.exitReason === 'GAP_STOP'
+  ).length;
+  const takeProfitExits = allTrades.filter(
+    (t) => t.exitReason === 'TAKE_PROFIT' || t.exitReason === 'GAP_TAKE'
+  ).length;
+
+  const T = dailyTestNetReturns.length;
+  if (nTrades < 5 || T < 10) {
+    return {
+      deflatedSharpeRatio: 0,
+      permutationPValue: 1,
+      multipleTestingTrials,
+      multipleTestingTrialsSource: hasExplicitTrialCount ? 'explicit' as const : 'default_single_trial' as const,
+      effectiveSampleSize: nTrades,
+      bootstrapBlockSizeDays: 1,
+      regimeFilteredCount,
+      dividendFilteredCount,
+      atrFilteredCount,
+      stopLossExits,
+      takeProfitExits,
+      avgFundingCostBps,
+      avgAppliedFundingRatePct,
+      fundingMode: fundingMode ?? 'cbr_dynamic',
+      latestKeyRatePct,
+    };
+  }
+
+  const avgHold = Math.max(
+    1,
+    testTrades.reduce((s, t) => s + t.holdingDays, 0) / nTrades
+  );
+  const blockSize = Math.max(2, Math.min(10, Math.round(avgHold)));
+
+  const meanDaily = dailyTestNetReturns.reduce((a, b) => a + b, 0) / T;
+  const varDaily =
+    dailyTestNetReturns.reduce((acc, r) => acc + (r - meanDaily) ** 2, 0) / Math.max(1, T - 1);
+  const sdDaily = Math.sqrt(Math.max(1e-12, varDaily));
+  const srDaily = meanDaily / sdDaily;
+
+  // Estimate autocorrelation-adjusted effective independent sample size (Newey-West / Bartlett kernel)
+  const maxLag = Math.min(blockSize, Math.floor(T / 4));
+  let neweyWestFactor = 1;
+  if (varDaily > 1e-12 && maxLag >= 1) {
+    for (let lag = 1; lag <= maxLag; lag++) {
+      let cov = 0;
+      for (let t = lag; t < T; t++) {
+        cov += (dailyTestNetReturns[t] - meanDaily) * (dailyTestNetReturns[t - lag] - meanDaily);
+      }
+      const rho = cov / ((T - 1) * varDaily);
+      const weight = 1 - lag / (maxLag + 1);
+      neweyWestFactor += 2 * weight * Math.max(0, rho);
+    }
+  }
+  const activeDays = dailyTestNetReturns.filter((r) => Math.abs(r) > 1e-12).length;
+  const nEffFromDaily = Math.max(4, Math.round(Math.max(activeDays, T * 0.5) / neweyWestFactor));
+  const effectiveSampleSize = Math.max(4, Math.min(T, nEffFromDaily));
+
+  let m3 = 0;
+  let m4 = 0;
+  for (const r of dailyTestNetReturns) {
+    const z = (r - meanDaily) / sdDaily;
+    m3 += z ** 3;
+    m4 += z ** 4;
+  }
+  const skew = Math.max(-3, Math.min(3, m3 / T));
+  const kurt = Math.max(1.5, Math.min(12, m4 / T));
+
   const dsrRaw = calculateDeflatedSharpeRatio(
     srDaily, skew, kurt, effectiveSampleSize, multipleTestingTrials
   );
