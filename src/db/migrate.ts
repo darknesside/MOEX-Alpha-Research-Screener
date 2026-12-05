@@ -67,7 +67,11 @@ export async function runDatabaseMigrations(): Promise<void> {
     }
 
 
-    const lifecycleState = await client.query<{ missing_columns: number; history_table_exists: boolean }>(
+    const lifecycleState = await client.query<{
+      missing_columns: number;
+      history_table_exists: boolean;
+      missing_legacy_history: number;
+    }>(
       `SELECT
          (
            SELECT COUNT(*)::int
@@ -84,9 +88,26 @@ export async function runDatabaseMigrations(): Promise<void> {
                AND c.column_name = split_part(required.column_ref, '.', 2)
            )
          ) AS missing_columns,
-         to_regclass('public.strategy_status_history') IS NOT NULL AS history_table_exists`,
+         to_regclass('public.strategy_status_history') IS NOT NULL AS history_table_exists,
+         CASE
+           WHEN to_regclass('public.strategy_status_history') IS NULL THEN 0
+           ELSE (
+             SELECT COUNT(*)::int
+             FROM strategies s
+             WHERE NOT EXISTS (
+               SELECT 1
+               FROM strategy_status_history h
+               WHERE h.strategy_code = s.code
+                 AND h.user_uid = 'system-migration'
+                 AND h.note = 'Initial state carried forward by migration; historical approval evidence is unavailable.'
+             )
+           )
+         END AS missing_legacy_history`,
     );
-    const lifecycleReady = lifecycleState.rows[0]?.missing_columns === 0 && lifecycleState.rows[0]?.history_table_exists;
+    const lifecycleReady =
+      lifecycleState.rows[0]?.missing_columns === 0 &&
+      lifecycleState.rows[0]?.history_table_exists &&
+      lifecycleState.rows[0]?.missing_legacy_history === 0;
     if (!lifecycleReady) {
       const lifecycleSql = await readFile(
         new URL('./migrations/0002_auditable_strategy_status.sql', import.meta.url),
