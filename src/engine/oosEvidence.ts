@@ -15,15 +15,20 @@ export function hasCompleteOosEvidence(metrics: OosEvidenceMetrics): boolean {
   return (
     Number.isFinite(metrics.totalTrades) &&
     metrics.totalTrades >= 40 &&
+    typeof metrics.testTrades === 'number' &&
     Number.isFinite(metrics.testTrades) &&
-    Number(metrics.testTrades) >= 15 &&
+    metrics.testTrades >= 15 &&
+    typeof metrics.trainMeanTradeReturnPct === 'number' &&
     Number.isFinite(metrics.trainMeanTradeReturnPct) &&
-    Number(metrics.trainMeanTradeReturnPct) > 0 &&
+    metrics.trainMeanTradeReturnPct > 0 &&
+    typeof metrics.testNetReturnPct === 'number' &&
     Number.isFinite(metrics.testNetReturnPct) &&
-    Number(metrics.testNetReturnPct) > 0 &&
+    metrics.testNetReturnPct > 0 &&
+    typeof metrics.testMeanTradeReturnPct === 'number' &&
     Number.isFinite(metrics.testMeanTradeReturnPct) &&
-    Number(metrics.testMeanTradeReturnPct) > 0 &&
+    metrics.testMeanTradeReturnPct > 0 &&
+    typeof metrics.testSharpeRatio === 'number' &&
     Number.isFinite(metrics.testSharpeRatio) &&
-    Number(metrics.testSharpeRatio) > 0.2
+    metrics.testSharpeRatio > 0.2
   );
 }
