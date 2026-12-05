@@ -66,13 +66,15 @@ function resolveThresholdPct(
 /** Require fresh, valid prices for every leg before executing a scheduled portfolio exit. */
 export function hasCompletePortfolioExitBars(
   dataset: MarketDataset,
+  strategyCode: string,
   secid: string,
   pairSecid: string | null,
   date: string
 ): boolean {
   const spotBar = dataset.barBySecidDate.get(secid)?.get(date);
   if (!spotBar || !Number.isFinite(spotBar.adjClose) || spotBar.adjClose <= 0) return false;
-  if (!pairSecid) return true;
+  const isTwoLeg = (strategyCode === 'H1' || strategyCode === 'H7') && pairSecid !== null;
+  if (!isTwoLeg) return true;
   const pairBar = dataset.barBySecidDate.get(pairSecid)?.get(date);
   return Boolean(pairBar && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0);
 }
@@ -238,7 +240,7 @@ export function runPortfolioSimulation(
       if (pairBar && pairBar.adjClose > 0) pos.lastPairMarkPrice = pairBar.adjClose;
       const isExpiry = today >= pos.exitDate;
 
-      let shouldExit = isExpiry && hasCompletePortfolioExitBars(dataset, pos.secid, pos.pairSecid, today);
+      let shouldExit = isExpiry && hasCompletePortfolioExitBars(dataset, pos.strategyCode, pos.secid, pos.pairSecid, today);
       let fillExitPrice = spotBar && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
       let fillPairExitPrice: number | null = pairBar && pairBar.adjClose > 0
         ? pairBar.adjClose
