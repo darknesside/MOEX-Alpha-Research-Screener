@@ -79,6 +79,24 @@ export function hasCompletePortfolioExitBars(
   return Boolean(pairBar && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0);
 }
 
+/**
+ * Aggregate stock exposure by instrument, counting both legs of H7 pairs.
+ * H1's pairSecid is a futures contract and is intentionally excluded.
+ */
+export function getPortfolioStockNotionalForSecid(
+  positions: Array<Pick<OpenPosition, 'secid' | 'pairSecid' | 'strategyCode' | 'notionalRub'>>,
+  secid: string
+): number {
+  return positions.reduce((total, position) => {
+    const primaryExposure = position.secid === secid ? position.notionalRub : 0;
+    const pairExposure =
+      position.strategyCode === 'H7' && position.pairSecid === secid && position.secid !== secid
+        ? position.notionalRub
+        : 0;
+    return total + primaryExposure + pairExposure;
+  }, 0);
+}
+
 /** Average valid turnover over the trailing execution window ending on the supplied date. */
 function averageValidTurnover(
   dataset: MarketDataset,
@@ -533,10 +551,19 @@ export function runPortfolioSimulation(
         targetNotional *= volFactor;
       }
 
-      const currentStockNotional = openPositions
-        .filter((p) => p.secid === sig.secid)
-        .reduce((s, p) => s + p.notionalRub, 0);
-      if (currentStockNotional + targetNotional > totalEquity * (req.maxSingleStockPct / 100)) {
+      const maxStockNotional = totalEquity * (req.maxSingleStockPct / 100);
+      const currentStockNotional = getPortfolioStockNotionalForSecid(openPositions, sig.secid);
+      if (currentStockNotional + targetNotional > maxStockNotional) {
+        skippedDueToRiskLimit++;
+        continue;
+      }
+      // H7 trades two stocks: enforce the same issuer/instrument cap on its second leg.
+      if (
+        sig.strategyCode === 'H7' &&
+        sig.pairSecid &&
+        sig.pairSecid !== sig.secid &&
+        getPortfolioStockNotionalForSecid(openPositions, sig.pairSecid) + targetNotional > maxStockNotional
+      ) {
         skippedDueToRiskLimit++;
         continue;
       }

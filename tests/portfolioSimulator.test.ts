@@ -3,10 +3,22 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Портфельный симулятор (portfolioSimulator)', () => {
+  it('counts both H7 stock legs toward the single-stock concentration limit, but not H1 futures legs', () => {
+    const positions = [
+      { secid: 'SBER', pairSecid: 'LKOH', strategyCode: 'H7', notionalRub: 1_000_000 },
+      { secid: 'GAZP', pairSecid: 'SBER', strategyCode: 'H7', notionalRub: 500_000 },
+      { secid: 'SBER', pairSecid: 'SBER-6.26', strategyCode: 'H1', notionalRub: 700_000 },
+      { secid: 'LKOH', pairSecid: null, strategyCode: 'H2', notionalRub: 200_000 },
+    ];
+
+    assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER'), 2_200_000);
+    assert.equal(getPortfolioStockNotionalForSecid(positions, 'LKOH'), 1_200_000);
+    assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER-6.26'), 0);
+  });
   it('симулирует исполнение портфеля, считает комиссии/фондирование и соблюдает лимиты риска и ликвидности', () => {
     const ds = createTestMarketDataset({
       sessionsCount: 90,
