@@ -1393,13 +1393,42 @@ function applyAxisValue(params: StrategyParamSchema, key: GridSearchAxisKey, val
   return next;
 }
 
+/**
+ * Выбирает параметры только по TRAIN. TEST-поля намеренно не читаются здесь:
+ * они остаются независимой holdout-оценкой и диагностикой после выбора.
+ */
 function scoreGridSearchCell(c: GridSearchCell): number {
-  const ddPenalty = 0.04 * Math.abs(c.testMaxDrawdownPct);
-  const returnBonus = 0.015 * Math.min(40, Math.max(-20, c.testNetReturnPct));
-  const oosBonus = 0.15 * Math.min(1.2, Math.max(0, c.oosRatio));
-  const gapPenalty = 0.15 * Math.max(0, c.trainSharpe - c.testSharpe);
-  const sampleBonus = 0.25 * Math.min(1, c.testTradesCount / 30);
-  return c.testSharpe - ddPenalty + returnBonus + oosBonus - gapPenalty + sampleBonus;
+  const returnBonus = 0.015 * Math.min(40, Math.max(-20, c.trainNetReturnPct));
+  const sampleBonus = 0.25 * Math.min(1, c.trainTradesCount / 30);
+  return c.trainSharpe + returnBonus + sampleBonus;
+}
+
+/**
+ * TRAIN-only selection contract:
+ * - primary pool: >=12 TRAIN trades and positive TRAIN net return;
+ * - fallback pool: >=5 TRAIN trades;
+ * - below 5 TRAIN trades no candidate is selected;
+ * - TEST metrics, OOS ratio and overfit diagnostics never affect selection.
+ */
+export function selectBestGridSearchCell(cells: GridSearchCell[]): GridSearchCell | null {
+  for (const cell of cells) cell.isBest = false;
+
+  const eligible = cells.filter(
+    (c) => c.trainTradesCount >= 12 && c.trainNetReturnPct > 0
+  );
+  const pool = eligible.length > 0 ? eligible : cells.filter((c) => c.trainTradesCount >= 5);
+
+  let bestCell: GridSearchCell | null = null;
+  let bestScore = -Infinity;
+  for (const cell of pool) {
+    const score = scoreGridSearchCell(cell);
+    if (!bestCell || score > bestScore) {
+      bestCell = cell;
+      bestScore = score;
+    }
+  }
+  if (bestCell) bestCell.isBest = true;
+  return bestCell;
 }
 
 /**
@@ -1483,24 +1512,8 @@ export function runGridSearchOptimization(
     }
   }
 
-  // Pick optimal cell via composite OOS robustness score (daily Sharpe, MaxDD, Net %, sample size, OOS consistency)
-  const eligible = cells.filter(
-    (c) => !c.isOverfit && c.testTradesCount >= 12 && c.testNetReturnPct > 0
-  );
-  const pool = eligible.length > 0 ? eligible : cells.filter((c) => c.testTradesCount >= 5);
-  let bestCell: GridSearchCell | null = null;
-  let bestScore = -Infinity;
-  const searchPool = pool.length > 0 ? pool : cells;
-  for (const c of searchPool) {
-    const score = scoreGridSearchCell(c);
-    if (!bestCell || score > bestScore) {
-      bestCell = c;
-      bestScore = score;
-    }
-  }
-  if (bestCell) {
-    bestCell.isBest = true;
-  }
+  // Parameters are selected on TRAIN only. TEST remains a holdout diagnostic.
+  const bestCell = selectBestGridSearchCell(cells);
 
   return {
     strategyCode: req.baseRequest.strategyCode,
