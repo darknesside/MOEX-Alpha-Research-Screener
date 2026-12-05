@@ -124,6 +124,30 @@ describe('Единая торговая бухгалтерия (tradeAccounting)
     assert.ok(Math.abs(ratio - 0.06) < 1e-12);
   });
 
+
+  it('calculates H1 execution costs from actual leg notionals and integer contract count', () => {
+    const costs = calcTradeExecutionCosts({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      deviationValue: 2,
+      contractNotionalRub: 10_000,
+      notionalRub: 101_000,
+      spotNotionalRub: 101_000,
+      futuresNotionalRub: 100_000,
+      futuresContractsCount: 10,
+      commissionBuyBps: 3,
+      commissionSellBps: 3,
+      exchangeFeeBps: 3,
+      futuresContractFeeRub: 0.6,
+      slippageBpsPerSide: 3,
+    });
+    assert.equal(costs.futuresContractsCount, 10);
+    assert.equal(costs.entryCommissionBps, 3);
+    assert.equal(costs.entryFuturesFeeBps, 0.59);
+    assert.equal(costs.entryExchangeBps, 5.97);
+    assert.equal(costs.entrySlippageBps, 5.97);
+  });
+
   it('разделяет модель комиссий H7 (2 акции без FORTS) и H1 (акция + фьючерс от реального номинала контракта)', () => {
     assert.equal(resolveTradeClass('H2', 'Long'), 'SINGLE');
     assert.equal(resolveTradeClass('H7', 'Pair / Spread'), 'H7_PAIR');
