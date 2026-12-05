@@ -135,6 +135,11 @@ describe('Разделение утверждённого статуса и ко
 
   it('не доверяет унаследованному OOS Confirmed без ссылки на доказательство', () => {
     assert.equal(resolveSignalStrategyStatus('OOS Confirmed', 'Research', null), 'Research');
+    assert.equal(resolveSignalStrategyStatus('OOS Confirmed', 'OOS Confirmed', null), 'Research');
+  });
+
+  it('не превращает Monitoring в OOS Confirmed даже при некорректной рекомендации', () => {
+    assert.equal(resolveSignalStrategyStatus('Monitoring', 'OOS Confirmed', null), 'Research');
   });
 
   it('сохраняет OOS Confirmed только при наличии ссылки на подтверждающий эксперимент', () => {
