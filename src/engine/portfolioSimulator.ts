@@ -47,6 +47,7 @@ interface OpenPosition {
   stockQuantity: number | null;
   futuresContractsCount: number | null;
   futuresNotionalRub: number | null;
+  hedgeMismatchPct: number | null;
   marginLockedRub: number;
   entryCommRub: number;
   entrySlipRub: number;
@@ -461,6 +462,10 @@ export function runPortfolioSimulation(
           pairEntryPrice: pos.pairEntryPrice !== null ? Number(pos.pairEntryPrice.toFixed(2)) : null,
           pairExitPrice: fillPairExitPrice !== null ? Number(fillPairExitPrice.toFixed(2)) : null,
           notionalRub: Math.round(pos.notionalRub),
+          stockQuantity: pos.stockQuantity,
+          futuresContractsCount: pos.futuresContractsCount,
+          futuresNotionalRub: pos.futuresNotionalRub !== null ? Math.round(pos.futuresNotionalRub) : null,
+          hedgeMismatchPct: pos.hedgeMismatchPct !== null ? Number(pos.hedgeMismatchPct.toFixed(3)) : null,
           grossPnlRub: Math.round(grossPnlRub),
           commissionRub: Math.round(totalCommTrade),
           slippageRub: Math.round(totalSlipTrade),
@@ -723,6 +728,7 @@ export function runPortfolioSimulation(
         stockQuantity: h1Execution?.stockShares ?? null,
         futuresContractsCount: h1Execution?.futuresContracts ?? null,
         futuresNotionalRub: h1Execution?.futuresNotionalRub ?? null,
+        hedgeMismatchPct: h1Execution?.hedgeMismatchPct ?? null,
         marginLockedRub: marginRequired,
         entryCommRub,
         entrySlipRub,
@@ -807,6 +813,10 @@ export function runPortfolioSimulation(
         pairEntryPrice: pos.pairEntryPrice !== null ? Number(pos.pairEntryPrice.toFixed(2)) : null,
         pairExitPrice: curPairPrice !== null ? Number(curPairPrice.toFixed(2)) : null,
         notionalRub: Math.round(pos.notionalRub),
+        stockQuantity: pos.stockQuantity,
+        futuresContractsCount: pos.futuresContractsCount,
+        futuresNotionalRub: pos.futuresNotionalRub !== null ? Math.round(pos.futuresNotionalRub) : null,
+        hedgeMismatchPct: pos.hedgeMismatchPct !== null ? Number(pos.hedgeMismatchPct.toFixed(3)) : null,
         grossPnlRub: Math.round(unrealizedPnl),
         commissionRub: Math.round(pos.entryCommRub),
         slippageRub: Math.round(pos.entrySlipRub),
