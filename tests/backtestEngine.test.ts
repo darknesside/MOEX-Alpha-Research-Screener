@@ -380,6 +380,7 @@ describe('Движок бэктестинга и оптимизатор сетк
       assert.ok(tr.exitDate < exp, `Сделка H1 ${tr.entryDate} -> ${tr.exitDate} пересекла экспирацию ${exp}`);
     }
     assert.equal(bt.statisticalTests?.multipleTestingTrials, 12);
+    assert.equal(bt.statisticalTests?.multipleTestingTrialsSource, 'explicit');
   });
 });
 
@@ -565,6 +566,8 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
       slippageModel: 'fixed',
       slippageBps: 2.0,
     });
+    assert.equal(btSummary.statisticalTests?.multipleTestingTrials, 1);
+    assert.equal(btSummary.statisticalTests?.multipleTestingTrialsSource, 'default_single_trial');
     assert.ok(typeof btSummary.statisticalTests?.effectiveSampleSize === 'number');
     assert.ok(typeof btSummary.statisticalTests?.bootstrapBlockSizeDays === 'number');
   });
