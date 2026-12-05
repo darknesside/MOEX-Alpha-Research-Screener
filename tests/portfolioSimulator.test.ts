@@ -3,11 +3,17 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getH7LegNotionalRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { getBacktestTradeLockKeys } from '../src/engine/backtestEngine.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Портфельный симулятор (portfolioSimulator)', () => {
+  it('reports carried-forward mark age without inventing a replacement price', () => {
+    assert.equal(getMarkAgeCalendarDays('2026-12-01', '2026-12-01'), 0);
+    assert.equal(getMarkAgeCalendarDays('2026-12-01', '2026-12-05'), 4);
+    assert.equal(getMarkAgeCalendarDays(null, '2026-12-05'), null);
+    assert.equal(getMarkAgeCalendarDays('2026-12-06', '2026-12-05'), null);
+  });
   it('locks each H7 leg independently to prevent overlapping trades that share a stock', () => {
     assert.deepEqual(getBacktestTradeLockKeys('H7', 'SBER', 'LKOH'), ['SBER', 'LKOH']);
     assert.deepEqual(getBacktestTradeLockKeys('H7', 'GAZP', 'SBER'), ['GAZP', 'SBER']);
