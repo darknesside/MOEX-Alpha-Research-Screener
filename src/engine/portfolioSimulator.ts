@@ -37,8 +37,10 @@ interface OpenPosition {
   exitDate: string;
   entryPrice: number;
   lastMarkPrice: number;
+  lastMarkDate: string;
   pairEntryPrice: number | null;
   lastPairMarkPrice: number | null;
+  lastPairMarkDate: string | null;
   hedgeRatio: number | null;
   atrPctAtEntry: number | null;
   stopLossPct: number | null;
@@ -66,6 +68,15 @@ function resolveThresholdPct(
   if (mode === 'pct') return value;
   const baseAtr = atrPct && atrPct > 0 ? atrPct : 2.0;
   return Number((baseAtr * value).toFixed(3));
+}
+
+/** Calendar-day age of a carried-forward mark; zero means marked on the valuation date. */
+export function getMarkAgeCalendarDays(markDate: string | null | undefined, valuationDate: string): number | null {
+  if (!markDate) return null;
+  const markMs = Date.parse(`${markDate}T00:00:00Z`);
+  const valuationMs = Date.parse(`${valuationDate}T00:00:00Z`);
+  if (!Number.isFinite(markMs) || !Number.isFinite(valuationMs) || markMs > valuationMs) return null;
+  return Math.floor((valuationMs - markMs) / 86400_000);
 }
 
 /** Require fresh, valid prices for every leg before executing a scheduled portfolio exit. */
@@ -275,8 +286,14 @@ export function runPortfolioSimulation(
       const pos = openPositions[pIdx];
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
       const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
-      if (spotBar && spotBar.adjClose > 0) pos.lastMarkPrice = spotBar.adjClose;
-      if (pairBar && pairBar.adjClose > 0) pos.lastPairMarkPrice = pairBar.adjClose;
+      if (spotBar && Number.isFinite(spotBar.adjClose) && spotBar.adjClose > 0) {
+        pos.lastMarkPrice = spotBar.adjClose;
+        pos.lastMarkDate = today;
+      }
+      if (pairBar && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0) {
+        pos.lastPairMarkPrice = pairBar.adjClose;
+        pos.lastPairMarkDate = today;
+      }
       const isExpiry = today >= pos.exitDate;
 
       let shouldExit = isExpiry && hasCompletePortfolioExitBars(dataset, pos.strategyCode, pos.secid, pos.pairSecid, today);
@@ -718,8 +735,10 @@ export function runPortfolioSimulation(
         exitDate,
         entryPrice,
         lastMarkPrice: entryPrice,
+        lastMarkDate: nextSession,
         pairEntryPrice,
         lastPairMarkPrice: pairEntryPrice,
+        lastPairMarkDate: pairEntryPrice !== null ? nextSession : null,
         hedgeRatio: sig.hedgeRatio ?? null,
         atrPctAtEntry: sig.atrPct,
         stopLossPct: resolveThresholdPct(stopLossMode, stopLossValue, sig.atrPct),
@@ -827,6 +846,8 @@ export function runPortfolioSimulation(
         signalStrength: Math.round(pos.signalStrength),
         exitReason: 'OPEN_AT_END',
         status: 'OPEN',
+        staleMarkAgeDays: getMarkAgeCalendarDays(pos.lastMarkDate, lastDate),
+        pairStaleMarkAgeDays: getMarkAgeCalendarDays(pos.lastPairMarkDate, lastDate),
       });
     }
   }
