@@ -147,6 +147,7 @@ export function expectedMaxSharpeZ(trials: number): number {
     deflatedSharpeRatio: Number(Math.max(0, Math.min(1, dsrRaw)).toFixed(3)),
     permutationPValue,
     multipleTestingTrials,
+    multipleTestingTrialsSource: hasExplicitTrialCount ? 'explicit' as const : 'default_single_trial' as const,
     effectiveSampleSize,
     bootstrapBlockSizeDays: blockSize,
     regimeFilteredCount,
