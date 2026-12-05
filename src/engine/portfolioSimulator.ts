@@ -99,6 +99,11 @@ export function hasCompletePortfolioExitBars(
  * Aggregate stock exposure by instrument, counting both legs of H7 pairs.
  * H1's pairSecid is a futures contract and is intentionally excluded.
  */
+/** Sum all reserved capital, including 100% reserves for long stock positions. */
+export function getPortfolioMarginUsedRub(positions: Array<{ marginLockedRub: number }>): number {
+  return positions.reduce((total, position) => total + Math.max(0, position.marginLockedRub), 0);
+}
+
 /** Return one H7 leg's share of total pair notional using the same hedge weights as P&L. */
 export function getH7LegNotionalRub(
   totalNotionalRub: number,
@@ -526,10 +531,9 @@ export function runPortfolioSimulation(
       const unrealizedPnl = pos.notionalRub * grossRatio;
 
       openValueRub += pos.marginLockedRub + unrealizedPnl;
-      if (pos.direction === 'Short' || pos.direction === 'Pair / Spread') {
-        marginUsedRub += pos.marginLockedRub;
-      }
     }
+
+    marginUsedRub = getPortfolioMarginUsedRub(openPositions);
 
     const totalEquity = cashRub + openValueRub;
     if (totalEquity > peakEquity) peakEquity = totalEquity;
