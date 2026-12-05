@@ -1,0 +1,42 @@
+# Quant Contract: Grid Search and Holdout Evaluation
+
+**Status:** approved implementation contract  
+**Effective from:** implementation of TRAIN-only Grid Search selection
+
+## Purpose
+
+Prevent test-set leakage during parameter optimization. A dataset partition used to select parameters cannot also serve as an independent estimate of the selected strategy's out-of-sample performance.
+
+## Data partitions
+
+- **TRAIN** ends at `baseRequest.trainEndDate` and is the only partition permitted to influence parameter selection.
+- **TEST** begins after `trainEndDate` and is a holdout partition. Its metrics are calculated and displayed for post-selection evaluation only.
+
+## Parameter selection
+
+For every grid cell, the engine may calculate both TRAIN and TEST metrics, but selection must use TRAIN fields only.
+
+1. Primary candidate pool: cells with at least **12 TRAIN trades** and positive TRAIN net return.
+2. Fallback candidate pool, used only when the primary pool is empty: cells with at least **5 TRAIN trades**.
+3. If no cell has at least 5 TRAIN trades, return `bestCell = null`. Do not fall back to TEST or select an under-sampled cell.
+4. Rank candidates using TRAIN Sharpe, TRAIN net return and TRAIN trade count only.
+5. TEST Sharpe, TEST net return, TEST drawdown, TEST trade count, OOS ratio and `isOverfit` must not affect eligibility, ranking, fallback selection or tie-breaking.
+
+## Holdout evaluation and diagnostics
+
+- TEST metrics remain available on every grid cell for inspection after the selected parameters have been determined.
+- `isOverfit` and `oosRatio` remain diagnostic fields; they are not selection filters.
+- A weak or negative TEST result must not cause the optimizer to select a different cell. It is evidence that the TRAIN-selected candidate did not generalize.
+- Grid Search selection is not itself proof of a profitable or deployable strategy. The TEST result remains a single holdout estimate and should be treated as such.
+
+## Purge / embargo
+
+TRAIN trades must not exit after `trainEndDate`. Existing Purge/Embargo behavior remains in force and is not relaxed by this contract.
+
+## Walk-forward terminology
+
+Rolling folds that evaluate fixed parameters are rolling temporal performance evaluation, not walk-forward optimization. A true walk-forward optimization must re-select parameters using only the training portion of each fold before evaluating that fold's unseen test portion.
+
+## Change control
+
+Changes to partition boundaries, eligibility thresholds, score inputs, fallback behavior, or holdout semantics are methodology changes and require an explicit Quant Contract update and user approval.
