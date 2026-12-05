@@ -35,7 +35,9 @@ interface OpenPosition {
   entryBarIdx: number;
   exitDate: string;
   entryPrice: number;
+  lastMarkPrice: number;
   pairEntryPrice: number | null;
+  lastPairMarkPrice: number | null;
   hedgeRatio: number | null;
   atrPctAtEntry: number | null;
   stopLossPct: number | null;
@@ -59,6 +61,20 @@ function resolveThresholdPct(
   if (mode === 'pct') return value;
   const baseAtr = atrPct && atrPct > 0 ? atrPct : 2.0;
   return Number((baseAtr * value).toFixed(3));
+}
+
+/** Require fresh, valid prices for every leg before executing a scheduled portfolio exit. */
+export function hasCompletePortfolioExitBars(
+  dataset: MarketDataset,
+  secid: string,
+  pairSecid: string | null,
+  date: string
+): boolean {
+  const spotBar = dataset.barBySecidDate.get(secid)?.get(date);
+  if (!spotBar || spotBar.adjClose <= 0) return false;
+  if (!pairSecid) return true;
+  const pairBar = dataset.barBySecidDate.get(pairSecid)?.get(date);
+  return Boolean(pairBar && pairBar.adjClose > 0);
 }
 
 /** Average valid turnover over the trailing execution window ending on the supplied date. */
@@ -217,20 +233,33 @@ export function runPortfolioSimulation(
     for (let pIdx = openPositions.length - 1; pIdx >= 0; pIdx--) {
       const pos = openPositions[pIdx];
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
+      const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
+      if (spotBar && spotBar.adjClose > 0) pos.lastMarkPrice = spotBar.adjClose;
+      if (pairBar && pairBar.adjClose > 0) pos.lastPairMarkPrice = pairBar.adjClose;
       const isExpiry = today >= pos.exitDate;
 
-      let shouldExit = isExpiry;
-      let fillExitPrice = spotBar ? spotBar.adjClose : pos.entryPrice;
-      let fillPairExitPrice: number | null = pos.pairEntryPrice;
+      let shouldExit = isExpiry && hasCompletePortfolioExitBars(dataset, pos.secid, pos.pairSecid, today);
+      let fillExitPrice = spotBar && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
+      let fillPairExitPrice: number | null = pairBar && pairBar.adjClose > 0
+        ? pairBar.adjClose
+        : pos.lastPairMarkPrice;
       let grossReturnRatio: number | null = null;
       let exitReason: PortfolioTradeExitReason = 'HOLDING_EXPIRY';
 
       if (pos.direction === 'Pair / Spread' && pos.pairSecid) {
-        const pairBar = dataset.barBySecidDate.get(pos.pairSecid)?.get(today);
-        const curPairPrice = pairBar ? pairBar.adjClose : pos.pairEntryPrice ?? pos.entryPrice;
+        const curPairPrice = pairBar && pairBar.adjClose > 0
+          ? pairBar.adjClose
+          : pos.lastPairMarkPrice ?? pos.pairEntryPrice ?? pos.entryPrice;
         fillPairExitPrice = curPairPrice;
 
-        if (pos.pairEntryPrice && pos.pairEntryPrice > 0) {
+        if (
+          pos.pairEntryPrice &&
+          pos.pairEntryPrice > 0 &&
+          spotBar &&
+          spotBar.adjClose > 0 &&
+          pairBar &&
+          pairBar.adjClose > 0
+        ) {
           const stepRatio = computeTradeGrossReturnRatio({
             strategyCode: pos.strategyCode,
             direction: pos.direction,
@@ -316,7 +345,7 @@ export function runPortfolioSimulation(
             exitPrice: fillExitPrice,
           });
         }
-      } else if (isExpiry) {
+      } else if (isExpiry && spotBar && spotBar.adjClose > 0) {
         grossReturnRatio = computeTradeGrossReturnRatio({
           strategyCode: pos.strategyCode,
           direction: pos.direction,
@@ -406,9 +435,11 @@ export function runPortfolioSimulation(
     let marginUsedRub = 0;
     for (const pos of openPositions) {
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
-      const curPrice = spotBar ? spotBar.adjClose : pos.entryPrice;
+      const curPrice = spotBar && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
       const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
-      const curPairPrice = pairBar ? pairBar.adjClose : pos.pairEntryPrice;
+      const curPairPrice = pairBar && pairBar.adjClose > 0
+        ? pairBar.adjClose
+        : pos.lastPairMarkPrice ?? pos.pairEntryPrice;
 
       const grossRatio = computeTradeGrossReturnRatio({
         strategyCode: pos.strategyCode,
@@ -601,7 +632,9 @@ export function runPortfolioSimulation(
         entryBarIdx: i + 1,
         exitDate,
         entryPrice: entryBar.open * entryAdj,
+        lastMarkPrice: entryBar.open * entryAdj,
         pairEntryPrice,
+        lastPairMarkPrice: pairEntryPrice,
         hedgeRatio: sig.hedgeRatio ?? null,
         atrPctAtEntry: sig.atrPct,
         stopLossPct: resolveThresholdPct(stopLossMode, stopLossValue, sig.atrPct),
@@ -627,9 +660,11 @@ export function runPortfolioSimulation(
     const lastDate = dates[lastIdx];
     for (const pos of openPositions) {
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(lastDate);
-      const curPrice = spotBar ? spotBar.adjClose : pos.entryPrice;
+      const curPrice = spotBar && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
       const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(lastDate) : undefined;
-      const curPairPrice = pairBar ? pairBar.adjClose : pos.pairEntryPrice;
+      const curPairPrice = pairBar && pairBar.adjClose > 0
+        ? pairBar.adjClose
+        : pos.lastPairMarkPrice ?? pos.pairEntryPrice;
 
       const grossRatio = computeTradeGrossReturnRatio({
         strategyCode: pos.strategyCode,
