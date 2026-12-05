@@ -21,6 +21,17 @@ import { DualEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
 
 /** Метаданные исследовательской стратегии из базы данных. */
+interface StrategyStatusHistoryRow {
+  id: number;
+  previousStatus: string;
+  newStatus: string;
+  recommendedStatus: string;
+  experimentCode: string | null;
+  note: string;
+  userUid: string;
+  createdAt: string;
+}
+
 export interface StrategyMeta {
   id: number;
   code: string;
@@ -127,6 +138,61 @@ export function BacktestLabView({
     warningType: string;
   } | null>(null);
   const [result, setResult] = useState<BacktestOutput | null>(null);
+  const [nextApprovedStatus, setNextApprovedStatus] = useState('Research');
+  const [statusNote, setStatusNote] = useState('');
+  const [statusEvidenceCode, setStatusEvidenceCode] = useState('');
+  const [statusHistory, setStatusHistory] = useState<StrategyStatusHistoryRow[]>([]);
+  const [statusSaving, setStatusSaving] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!currentStrat) {
+      setStatusHistory([]);
+      return;
+    }
+    setNextApprovedStatus(currentStrat.status);
+    setStatusNote('');
+    setStatusEvidenceCode('');
+    setStatusError(null);
+    let cancelled = false;
+    apiFetch<StrategyStatusHistoryRow[]>(`/api/strategies/${currentStrat.code}/status-history`)
+      .then((history) => {
+        if (!cancelled) setStatusHistory(history);
+      })
+      .catch((err) => {
+        if (!cancelled) setStatusError(err instanceof Error ? err.message : 'Не удалось загрузить историю статусов');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiFetch, currentStrat?.code, currentStrat?.status]);
+
+  const saveStrategyStatus = async () => {
+    if (!currentStrat) return;
+    setStatusSaving(true);
+    setStatusError(null);
+    try {
+      await apiFetch(`/api/strategies/${currentStrat.code}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: nextApprovedStatus,
+          note: statusNote,
+          experimentCode: nextApprovedStatus === 'OOS Confirmed' ? statusEvidenceCode : undefined,
+        }),
+      });
+      await onExperimentSaved();
+      const history = await apiFetch<StrategyStatusHistoryRow[]>(
+        `/api/strategies/${currentStrat.code}/status-history`
+      );
+      setStatusHistory(history);
+      setStatusNote('');
+      setStatusEvidenceCode('');
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Не удалось изменить статус стратегии');
+    } finally {
+      setStatusSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (currentStrat) {
@@ -339,6 +405,95 @@ export function BacktestLabView({
               </button>
             );
           })}
+        </div>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Утверждённый статус и история решений</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {currentStrat?.code}: статус решения не меняется при автоматическом пересчёте. Рекомендация модели: {currentStrat?.recommendedStatus ?? '—'}.
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-slate-700">
+            Сейчас: {currentStrat?.isClosed ? 'Archived' : currentStrat?.status ?? '—'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <label className="block text-xs text-slate-600">
+            Новый утверждённый статус
+            <select
+              value={nextApprovedStatus}
+              onChange={(event) => setNextApprovedStatus(event.target.value)}
+              disabled={!currentStrat || statusSaving || Boolean(currentStrat.isClosed || currentStrat.status === 'Archived')}
+              className="mt-1 w-full border border-slate-300 rounded-md px-2.5 py-2 bg-white text-slate-900"
+            >
+              {['Research', 'Data Blocked', 'Failed', 'Promising', 'OOS Confirmed', 'Monitoring', 'Archived'].map((status) => (
+                <option key={status} value={status}>{status}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-xs text-slate-600">
+            Код эксперимента — обязателен для OOS Confirmed
+            <input
+              value={statusEvidenceCode}
+              onChange={(event) => setStatusEvidenceCode(event.target.value)}
+              placeholder="EXP-H2-..."
+              disabled={statusSaving || nextApprovedStatus !== 'OOS Confirmed'}
+              className="mt-1 w-full border border-slate-300 rounded-md px-2.5 py-2 text-slate-900 disabled:bg-slate-50"
+            />
+          </label>
+        </div>
+        <label className="block text-xs text-slate-600">
+          Обоснование решения — обязательно
+          <textarea
+            value={statusNote}
+            onChange={(event) => setStatusNote(event.target.value)}
+            rows={2}
+            placeholder="Почему меняется утверждённый статус?"
+            disabled={statusSaving || Boolean(currentStrat?.isClosed || currentStrat?.status === 'Archived')}
+            className="mt-1 w-full border border-slate-300 rounded-md px-2.5 py-2 text-slate-900 disabled:bg-slate-50"
+          />
+        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={saveStrategyStatus}
+            disabled={!currentStrat || statusSaving || !statusNote.trim() ||
+              (currentStrat.isClosed || currentStrat.status === 'Archived') ||
+              (nextApprovedStatus === currentStrat.status && nextApprovedStatus !== 'OOS Confirmed') ||
+              (nextApprovedStatus === 'OOS Confirmed' && !statusEvidenceCode.trim())}
+            className="px-3 py-2 text-xs font-medium rounded-md bg-slate-900 text-white hover:bg-slate-700 disabled:opacity-40"
+          >
+            {statusSaving ? 'Сохраняем…' : 'Сохранить решение'}
+          </button>
+          {currentStrat?.status === 'Archived' || currentStrat?.isClosed ? (
+            <span className="text-xs text-slate-500">Архивная гипотеза заблокирована от повторного открытия.</span>
+          ) : null}
+        </div>
+        {statusError && <p className="text-xs text-rose-700">{statusError}</p>}
+
+        <div className="border-t border-slate-100 pt-3">
+          <h4 className="text-xs font-semibold text-slate-800 mb-2">История решений</h4>
+          {statusHistory.length === 0 ? (
+            <p className="text-xs text-slate-500">Записей пока нет. Старые статусы перенесены без выдумывания исторических подтверждений.</p>
+          ) : (
+            <div className="space-y-2 max-h-52 overflow-y-auto">
+              {statusHistory.map((entry) => (
+                <div key={entry.id} className="border-l-2 border-slate-200 pl-3 py-1">
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                    <span className="font-semibold text-slate-900">{entry.previousStatus} → {entry.newStatus}</span>
+                    <span className="text-slate-400">{new Date(entry.createdAt).toLocaleString('ru-RU')}</span>
+                    <span className="text-slate-500">Автор: {entry.userUid}</span>
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">{entry.note}</p>
+                  {entry.experimentCode && <p className="text-[11px] text-slate-500 mt-0.5">Доказательство: {entry.experimentCode}</p>}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
