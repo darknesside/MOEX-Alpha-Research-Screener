@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { getH7LegNotionalRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { getBacktestTradeLockKeys } from '../src/engine/backtestEngine.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
@@ -14,16 +14,18 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.deepEqual(getBacktestTradeLockKeys('H1', 'SBER', 'SBER-6.26'), ['SBER']);
     assert.deepEqual(getBacktestTradeLockKeys('H2', 'SBER', 'MOEXFN'), ['SBER']);
   });
-  it('counts both H7 stock legs toward the single-stock concentration limit, but not H1 futures legs', () => {
+  it('weights each H7 stock leg by hedge ratio when enforcing single-stock concentration', () => {
     const positions = [
-      { secid: 'SBER', pairSecid: 'LKOH', strategyCode: 'H7', notionalRub: 1_000_000 },
-      { secid: 'GAZP', pairSecid: 'SBER', strategyCode: 'H7', notionalRub: 500_000 },
-      { secid: 'SBER', pairSecid: 'SBER-6.26', strategyCode: 'H1', notionalRub: 700_000 },
-      { secid: 'LKOH', pairSecid: null, strategyCode: 'H2', notionalRub: 200_000 },
+      { secid: 'SBER', pairSecid: 'LKOH', strategyCode: 'H7', hedgeRatio: 1, notionalRub: 1_000_000 },
+      { secid: 'GAZP', pairSecid: 'SBER', strategyCode: 'H7', hedgeRatio: 2, notionalRub: 600_000 },
+      { secid: 'SBER', pairSecid: 'SBER-6.26', strategyCode: 'H1', hedgeRatio: null, notionalRub: 700_000 },
+      { secid: 'LKOH', pairSecid: null, strategyCode: 'H2', hedgeRatio: null, notionalRub: 200_000 },
     ];
 
-    assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER'), 2_200_000);
-    assert.equal(getPortfolioStockNotionalForSecid(positions, 'LKOH'), 1_200_000);
+    assert.equal(getH7LegNotionalRub(600_000, 2, 'primary'), 200_000);
+    assert.equal(getH7LegNotionalRub(600_000, 2, 'pair'), 400_000);
+    assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER'), 1_400_000);
+    assert.equal(getPortfolioStockNotionalForSecid(positions, 'LKOH'), 700_000);
     assert.equal(getPortfolioStockNotionalForSecid(positions, 'SBER-6.26'), 0);
   });
   it('симулирует исполнение портфеля, считает комиссии/фондирование и соблюдает лимиты риска и ликвидности', () => {
