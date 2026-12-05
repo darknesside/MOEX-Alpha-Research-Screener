@@ -162,6 +162,50 @@ export function computeTradeBorrowFraction(
   return 0;
 }
 
+/** Quantize an H1 stock/futures pair to exchange-tradable lots. */
+export interface H1DiscreteExecution {
+  futuresContracts: number;
+  stockShares: number;
+  stockNotionalRub: number;
+  futuresNotionalRub: number;
+  hedgeMismatchPct: number;
+}
+
+export function resolveH1DiscreteExecution(
+  targetNotionalRub: number,
+  stockPriceRub: number,
+  futuresContractPriceRub: number,
+  stockLotSize: number,
+  futuresUnderlyingUnits: number
+): H1DiscreteExecution | null {
+  if (
+    !Number.isFinite(targetNotionalRub) || targetNotionalRub <= 0 ||
+    !Number.isFinite(stockPriceRub) || stockPriceRub <= 0 ||
+    !Number.isFinite(futuresContractPriceRub) || futuresContractPriceRub <= 0 ||
+    !Number.isInteger(stockLotSize) || stockLotSize <= 0 ||
+    !Number.isInteger(futuresUnderlyingUnits) || futuresUnderlyingUnits <= 0
+  ) return null;
+
+  const maxContracts = Math.floor(targetNotionalRub / futuresContractPriceRub);
+  for (let futuresContracts = maxContracts; futuresContracts >= 1; futuresContracts--) {
+    const stockShares = Math.round((futuresContracts * futuresUnderlyingUnits) / stockLotSize) * stockLotSize;
+    if (stockShares <= 0) continue;
+    const stockNotionalRub = stockShares * stockPriceRub;
+    const futuresNotionalRub = futuresContracts * futuresContractPriceRub;
+    if (stockNotionalRub > targetNotionalRub + 1e-8) continue;
+    const hedgeMismatchPct = Math.abs(stockNotionalRub - futuresNotionalRub) /
+      Math.max(stockNotionalRub, futuresNotionalRub) * 100;
+    return {
+      futuresContracts,
+      stockShares,
+      stockNotionalRub,
+      futuresNotionalRub,
+      hedgeMismatchPct,
+    };
+  }
+  return null;
+}
+
 export interface ExecutionCostInput {
   strategyCode: string;
   direction: SignalDirection | string;
