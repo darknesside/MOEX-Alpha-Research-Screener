@@ -190,6 +190,7 @@ describe('SSR-рендеринг UI-компонентов на русском �
               version: 'v2.0',
               description: 'Описание',
               status: 'OOS Confirmed',
+              recommendedStatus: 'Promising',
               isClosed: false,
               closedReason: null,
               defaultParams: { lookbackDays: 40, zScoreThreshold: 1.85, holdingDays: 5, minTurnoverRub: 5e8 },
