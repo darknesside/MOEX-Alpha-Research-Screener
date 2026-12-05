@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { getBacktestTradeLockKeys } from '../src/engine/backtestEngine.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
@@ -19,6 +19,14 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.deepEqual(getBacktestTradeLockKeys('H7', 'GAZP', 'SBER'), ['GAZP', 'SBER']);
     assert.deepEqual(getBacktestTradeLockKeys('H1', 'SBER', 'SBER-6.26'), ['SBER']);
     assert.deepEqual(getBacktestTradeLockKeys('H2', 'SBER', 'MOEXFN'), ['SBER']);
+  });
+  it('counts reserved capital for long, short, and spread positions in margin usage', () => {
+    assert.equal(getPortfolioMarginUsedRub([
+      { marginLockedRub: 100_000 },
+      { marginLockedRub: 250_000 },
+      { marginLockedRub: 350_000 },
+    ]), 700_000);
+    assert.equal(getPortfolioMarginUsedRub([{ marginLockedRub: -10 }, { marginLockedRub: 0 }]), 0);
   });
   it('weights each H7 stock leg by hedge ratio when enforcing single-stock concentration', () => {
     const positions = [
