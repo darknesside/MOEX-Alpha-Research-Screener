@@ -230,7 +230,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           .where(eq(researchExperiments.id, existingSeedExp[0].id));
       }
 
-      if (strat.isClosed) continue;
+      if (strat.isClosed || strat.status === 'Archived') continue;
 
       // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening.
       // Keep the full filter funnel so "zero signals" can be explained rather than guessed.
