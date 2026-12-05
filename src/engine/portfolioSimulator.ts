@@ -83,15 +83,31 @@ export function hasCompletePortfolioExitBars(
  * Aggregate stock exposure by instrument, counting both legs of H7 pairs.
  * H1's pairSecid is a futures contract and is intentionally excluded.
  */
+/** Return one H7 leg's share of total pair notional using the same hedge weights as P&L. */
+export function getH7LegNotionalRub(
+  totalNotionalRub: number,
+  hedgeRatio: number | null | undefined,
+  leg: 'primary' | 'pair'
+): number {
+  const h = hedgeRatio && hedgeRatio > 0 ? hedgeRatio : 1;
+  const primaryWeight = 1 / (1 + h);
+  const pairWeight = h / (1 + h);
+  return totalNotionalRub * (leg === 'primary' ? primaryWeight : pairWeight);
+}
+
 export function getPortfolioStockNotionalForSecid(
-  positions: Array<Pick<OpenPosition, 'secid' | 'pairSecid' | 'strategyCode' | 'notionalRub'>>,
+  positions: Array<Pick<OpenPosition, 'secid' | 'pairSecid' | 'strategyCode' | 'notionalRub' | 'hedgeRatio'>>,
   secid: string
 ): number {
   return positions.reduce((total, position) => {
-    const primaryExposure = position.secid === secid ? position.notionalRub : 0;
+    const primaryExposure = position.secid === secid
+      ? position.strategyCode === 'H7'
+        ? getH7LegNotionalRub(position.notionalRub, position.hedgeRatio, 'primary')
+        : position.notionalRub
+      : 0;
     const pairExposure =
       position.strategyCode === 'H7' && position.pairSecid === secid && position.secid !== secid
-        ? position.notionalRub
+        ? getH7LegNotionalRub(position.notionalRub, position.hedgeRatio, 'pair')
         : 0;
     return total + primaryExposure + pairExposure;
   }, 0);
@@ -552,17 +568,21 @@ export function runPortfolioSimulation(
       }
 
       const maxStockNotional = totalEquity * (req.maxSingleStockPct / 100);
+      const candidatePrimaryStockNotional = sig.strategyCode === 'H7'
+        ? getH7LegNotionalRub(targetNotional, sig.hedgeRatio, 'primary')
+        : targetNotional;
       const currentStockNotional = getPortfolioStockNotionalForSecid(openPositions, sig.secid);
-      if (currentStockNotional + targetNotional > maxStockNotional) {
+      if (currentStockNotional + candidatePrimaryStockNotional > maxStockNotional) {
         skippedDueToRiskLimit++;
         continue;
       }
-      // H7 trades two stocks: enforce the same issuer/instrument cap on its second leg.
+      // H7 trades two stocks: apply the same per-leg hedge weights used by P&L and costs.
+      const candidatePairStockNotional = getH7LegNotionalRub(targetNotional, sig.hedgeRatio, 'pair');
       if (
         sig.strategyCode === 'H7' &&
         sig.pairSecid &&
         sig.pairSecid !== sig.secid &&
-        getPortfolioStockNotionalForSecid(openPositions, sig.pairSecid) + targetNotional > maxStockNotional
+        getPortfolioStockNotionalForSecid(openPositions, sig.pairSecid) + candidatePairStockNotional > maxStockNotional
       ) {
         skippedDueToRiskLimit++;
         continue;
