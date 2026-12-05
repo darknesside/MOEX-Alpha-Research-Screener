@@ -12,6 +12,7 @@ import {
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
   getH1LegDirections,
+  resolveH1DiscreteExecution,
   resolveTradeClass,
 } from '../src/engine/tradeAccounting.ts';
 
@@ -84,6 +85,67 @@ describe('Единая торговая бухгалтерия (tradeAccounting)
       deviationValue: -2.1,
     });
     assert.ok(Math.abs(negRet - 0.05) < 1e-9);
+  });
+
+
+  it('quantizes H1 stock and futures legs to whole exchange lots and contracts', () => {
+    const exact = resolveH1DiscreteExecution(1_000_000, 100, 10_000, 10, 100);
+    assert.deepEqual(exact, {
+      futuresContracts: 100,
+      stockShares: 10_000,
+      stockNotionalRub: 1_000_000,
+      futuresNotionalRub: 1_000_000,
+      hedgeMismatchPct: 0,
+    });
+
+    const rounded = resolveH1DiscreteExecution(105_000, 101, 10_000, 10, 100);
+    assert.ok(rounded);
+    assert.equal(rounded.futuresContracts, 10);
+    assert.equal(rounded.stockShares % 10, 0);
+    assert.ok(rounded.stockNotionalRub <= 105_000);
+    assert.ok(rounded.futuresNotionalRub <= 105_000);
+    assert.ok(rounded.hedgeMismatchPct > 0);
+    assert.equal(resolveH1DiscreteExecution(9_999, 100, 10_000, 10, 100), null);
+  });
+
+  it('calculates H1 P&L from actual stock shares and whole futures contracts', () => {
+    const ratio = computeTradeGrossReturnRatio({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 104,
+      pairEntryPrice: 10_000,
+      pairExitPrice: 9_800,
+      deviationValue: 2,
+      spotQuantity: 1_000,
+      futuresContractsCount: 10,
+      referenceNotionalRub: 100_000,
+    });
+    assert.ok(Math.abs(ratio - 0.06) < 1e-12);
+  });
+
+
+  it('calculates H1 execution costs from actual leg notionals and integer contract count', () => {
+    const costs = calcTradeExecutionCosts({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      deviationValue: 2,
+      contractNotionalRub: 10_000,
+      notionalRub: 101_000,
+      spotNotionalRub: 101_000,
+      futuresNotionalRub: 100_000,
+      futuresContractsCount: 10,
+      commissionBuyBps: 3,
+      commissionSellBps: 3,
+      exchangeFeeBps: 3,
+      futuresContractFeeRub: 0.6,
+      slippageBpsPerSide: 3,
+    });
+    assert.equal(costs.futuresContractsCount, 10);
+    assert.equal(costs.entryCommissionBps, 3);
+    assert.equal(costs.entryFuturesFeeBps, 0.59);
+    assert.equal(costs.entryExchangeBps, 3);
+    assert.equal(costs.entrySlippageBps, 5.97);
   });
 
   it('разделяет модель комиссий H7 (2 акции без FORTS) и H1 (акция + фьючерс от реального номинала контракта)', () => {

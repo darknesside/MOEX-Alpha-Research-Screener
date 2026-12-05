@@ -274,6 +274,11 @@ export interface PortfolioTradeRecord {
   pairEntryPrice: number | null;
   pairExitPrice: number | null;
   notionalRub: number;
+  /** Actual H1 execution quantities; absent for strategies without a futures leg. */
+  stockQuantity?: number | null;
+  futuresContractsCount?: number | null;
+  futuresNotionalRub?: number | null;
+  hedgeMismatchPct?: number | null;
   grossPnlRub: number;
   commissionRub: number;
   slippageRub: number;
