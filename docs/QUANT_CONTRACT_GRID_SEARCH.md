@@ -37,6 +37,16 @@ TRAIN trades must not exit after `trainEndDate`. Existing Purge/Embargo behavior
 
 Rolling folds that evaluate fixed parameters are rolling temporal performance evaluation, not walk-forward optimization. A true walk-forward optimization must re-select parameters using only the training portion of each fold before evaluating that fold's unseen test portion.
 
+## Rolling fold isolation
+
+- Every rolling fold is simulated independently over its own TRAIN+TEST date range; execution state and instrument locks are reset at the beginning of each fold.
+- TRAIN positions are subject to the existing purge rule and must exit no later than that fold's TRAIN end. No open TRAIN position is carried into TEST.
+- TEST trades are counted only when their signal date is within the fold's TEST window and their exit date is no later than the fold's TEST end. Trailing market bars may be loaded only to resolve trades; they do not extend the measured TEST period.
+- Fold metrics use fold-local date indexes and fold-local trades, not trades or state from the full-history simulation.
+- Parameters remain fixed across folds. This is rolling fixed-parameter temporal evaluation, not walk-forward parameter optimization.
+- This contract governs the evaluation logic; historical strategy results must be rerun against the relevant market dataset before relying on revised fold metrics.
+
+
 ## Change control
 
 Changes to partition boundaries, eligibility thresholds, score inputs, fallback behavior, or holdout semantics are methodology changes and require an explicit Quant Contract update and user approval.
