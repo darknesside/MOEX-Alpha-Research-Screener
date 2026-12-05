@@ -11,13 +11,63 @@ import {
   runBacktestOnDataset,
   runCanonicalBacktestTrades,
   runGridSearchOptimization,
+  selectBestGridSearchCell,
 } from '../src/engine/backtestEngine.ts';
 import { getNextQuarterlyFortsExpiry } from '../src/engine/moexCalendar.ts';
 import { runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
-import type { BacktestRequest } from '../src/types/quant.ts';
+import type { BacktestRequest, GridSearchCell } from '../src/types/quant.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Движок бэктестинга и оптимизатор сетки (backtestEngine)', () => {
+  it('выбирает Grid Search только по TRAIN и не зависит от TEST/OOS-метрик', () => {
+    const makeCell = (overrides: Partial<GridSearchCell> = {}): GridSearchCell => ({
+      xVal: 1,
+      yVal: 5,
+      trainSharpe: 1.2,
+      testSharpe: 0.1,
+      trainNetReturnPct: 4,
+      testNetReturnPct: -10,
+      trainTradesCount: 16,
+      testTradesCount: 2,
+      totalTradesCount: 18,
+      testWinRatePct: 20,
+      testMaxDrawdownPct: -30,
+      oosRatio: 0.08,
+      isOverfit: true,
+      isBest: false,
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000 },
+      ...overrides,
+    });
+
+    const lowerTrain = makeCell({ xVal: 2, trainSharpe: 0.7, trainNetReturnPct: 2, trainTradesCount: 20 });
+    const higherTrain = makeCell({ xVal: 3, trainSharpe: 1.4, trainNetReturnPct: 5, trainTradesCount: 18 });
+    const firstRun = [lowerTrain, higherTrain];
+    const selectedFirst = selectBestGridSearchCell(firstRun);
+    assert.equal(selectedFirst?.xVal, 3, 'выбор должен следовать TRAIN score');
+
+    const changedTest = [
+      makeCell({ xVal: 2, trainSharpe: 0.7, trainNetReturnPct: 2, trainTradesCount: 20, testSharpe: 9, testNetReturnPct: 90, testMaxDrawdownPct: 0, testTradesCount: 500, oosRatio: 9, isOverfit: false }),
+      makeCell({ xVal: 3, trainSharpe: 1.4, trainNetReturnPct: 5, trainTradesCount: 18, testSharpe: -9, testNetReturnPct: -90, testMaxDrawdownPct: -99, testTradesCount: 0, oosRatio: -9, isOverfit: true }),
+    ];
+    const selectedChangedTest = selectBestGridSearchCell(changedTest);
+    assert.equal(selectedChangedTest?.xVal, selectedFirst?.xVal, 'перестановка TEST/OOS-метрик не должна менять выбранные параметры');
+    assert.equal(changedTest.filter((cell) => cell.isBest).length, 1);
+  });
+
+  it('не выбирает Grid Search кандидата при менее чем пяти TRAIN-сделках', () => {
+    const sparse = [{
+      xVal: 1, yVal: 1, trainSharpe: 10, testSharpe: 100,
+      trainNetReturnPct: 100, testNetReturnPct: 100,
+      trainTradesCount: 4, testTradesCount: 100,
+      totalTradesCount: 104, testWinRatePct: 100,
+      testMaxDrawdownPct: 0, oosRatio: 10, isOverfit: false,
+      isBest: false,
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000 },
+    }] satisfies GridSearchCell[];
+    assert.equal(selectBestGridSearchCell(sparse), null);
+    assert.equal(sparse[0].isBest, false);
+  });
+
   it('рассчитывает проскальзывание, ставку фондирования (fixed vs cbr_dynamic) и детерминированный SHA-256 хэш', () => {
     assert.equal(computeSlippageBpsPerSide('fixed', 3.0, 5e8), 3.0);
     assert.equal(computeSlippageBpsPerSide('stress', 3.0, 5e8), 6.0);
