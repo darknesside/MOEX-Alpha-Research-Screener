@@ -154,6 +154,36 @@ export function calculateDeflatedSharpeRatio(
   return Math.max(0, Math.min(1, normalCdf((observedSharpe - expectedMaxSharpe) / sharpeStdError)));
 }
 
+
+/**
+ * Estimate effective daily observations with a Bartlett/Newey–West long-run
+ * variance inflation factor. Zero-return calendar sessions remain observations.
+ * Negative autocorrelation is not used to increase the effective sample size.
+ */
+export function estimateEffectiveSampleSize(dailyReturns: number[], requestedMaxLag: number): number {
+  const n = dailyReturns.length;
+  if (n === 0 || dailyReturns.some((value) => !Number.isFinite(value))) return 0;
+  if (n < 4) return n;
+  const mean = dailyReturns.reduce((sum, value) => sum + value, 0) / n;
+  const variance = dailyReturns.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (n - 1);
+  if (variance <= 1e-12) return n;
+
+  const maxLag = Math.min(Math.max(0, Math.floor(requestedMaxLag)), Math.floor(n / 4));
+  let varianceInflation = 1;
+  for (let lag = 1; lag <= maxLag; lag++) {
+    let covarianceSum = 0;
+    for (let t = lag; t < n; t++) {
+      covarianceSum += (dailyReturns[t] - mean) * (dailyReturns[t - lag] - mean);
+    }
+    const rho = covarianceSum / ((n - 1) * variance);
+    const bartlettWeight = 1 - lag / (maxLag + 1);
+    // Conservative truncation: negative serial correlation does not inflate N_eff above N.
+    varianceInflation += 2 * bartlettWeight * Math.max(0, rho);
+  }
+  const safeInflation = Math.max(1, varianceInflation);
+  return Math.max(4, Math.min(n, Math.round(n / safeInflation)));
+}
+
 /** One-sided circular block sign-flip randomization test; assumes block-level sign symmetry. */
 export function computeBlockSignFlipPValue(
   returns: number[], blockSize: number, seed: number, permutations = 999
@@ -299,6 +329,7 @@ function computeStatisticalTests(
       multipleTestingTrials,
       multipleTestingTrialsSource: hasExplicitTrialCount ? 'explicit' as const : 'default_single_trial' as const,
       effectiveSampleSize: nTrades,
+      effectiveSampleSizeMethod: 'insufficient_sample' as const,
       bootstrapBlockSizeDays: 1,
       regimeFilteredCount,
       dividendFilteredCount,
@@ -324,23 +355,8 @@ function computeStatisticalTests(
   const sdDaily = Math.sqrt(Math.max(1e-12, varDaily));
   const srDaily = meanDaily / sdDaily;
 
-  // Estimate autocorrelation-adjusted effective independent sample size (Newey-West / Bartlett kernel)
-  const maxLag = Math.min(blockSize, Math.floor(T / 4));
-  let neweyWestFactor = 1;
-  if (varDaily > 1e-12 && maxLag >= 1) {
-    for (let lag = 1; lag <= maxLag; lag++) {
-      let cov = 0;
-      for (let t = lag; t < T; t++) {
-        cov += (dailyTestNetReturns[t] - meanDaily) * (dailyTestNetReturns[t - lag] - meanDaily);
-      }
-      const rho = cov / ((T - 1) * varDaily);
-      const weight = 1 - lag / (maxLag + 1);
-      neweyWestFactor += 2 * weight * Math.max(0, rho);
-    }
-  }
-  const activeDays = dailyTestNetReturns.filter((r) => Math.abs(r) > 1e-12).length;
-  const nEffFromDaily = Math.max(4, Math.round(Math.max(activeDays, T * 0.5) / neweyWestFactor));
-  const effectiveSampleSize = Math.max(4, Math.min(T, nEffFromDaily));
+  // Calendar-session returns (including valid zero-exposure days) feed the HAC effective sample size.
+  const effectiveSampleSize = estimateEffectiveSampleSize(dailyTestNetReturns, blockSize);
 
   let m3 = 0;
   let m4 = 0;
@@ -367,6 +383,7 @@ function computeStatisticalTests(
     multipleTestingTrials,
     multipleTestingTrialsSource: hasExplicitTrialCount ? 'explicit' as const : 'default_single_trial' as const,
     effectiveSampleSize,
+    effectiveSampleSizeMethod: 'daily_hac_bartlett' as const,
     bootstrapBlockSizeDays: blockSize,
     regimeFilteredCount,
     dividendFilteredCount,

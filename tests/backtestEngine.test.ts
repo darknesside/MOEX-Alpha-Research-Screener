@@ -8,6 +8,7 @@ import {
   calculateDeflatedSharpeRatio,
   computeBlockSignFlipPValue,
   expectedMaxSharpeZ,
+  estimateEffectiveSampleSize,
   computeSlippageBpsPerSide,
   hashBacktestParams,
   resolveEffectiveFundingRatePct,
@@ -31,6 +32,25 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.ok(one > six && six > thirtySix);
     assert.ok(Math.abs(calculateDeflatedSharpeRatio(0, 0, 3, 100, 1) - 0.5) < 1e-5);
     assert.equal(calculateDeflatedSharpeRatio(1, 10, 1, 100, 6), 0);
+  });
+
+
+  it('оценивает эффективный размер выборки по календарному дневному ряду с HAC-коррекцией', () => {
+    const sparseCalendarReturns = Array.from({ length: 100 }, (_, i) => (i % 10 === 0 ? 0.01 : 0));
+    assert.equal(estimateEffectiveSampleSize(sparseCalendarReturns, 2), 100,
+      'нулевые дни без позиции остаются валидными календарными наблюдениями');
+
+    const positivelyAutocorrelated: number[] = [];
+    let previous = 0;
+    for (let i = 0; i < 100; i++) {
+      previous = 0.85 * previous + Math.sin(i * 1.7);
+      positivelyAutocorrelated.push(previous);
+    }
+    assert.ok(estimateEffectiveSampleSize(positivelyAutocorrelated, 5) < 100,
+      'положительная автокорреляция должна уменьшать эффективный размер выборки');
+    assert.equal(estimateEffectiveSampleSize([1, -1, 1, -1, 1, -1], 2), 6,
+      'отрицательная автокорреляция не должна искусственно увеличивать N_eff');
+    assert.equal(estimateEffectiveSampleSize([1, Number.NaN, 2, 3], 2), 0);
   });
 
   it('воспроизводит блочный sign-flip тест и валидирует входной ряд', () => {
