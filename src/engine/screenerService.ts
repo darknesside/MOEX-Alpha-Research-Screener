@@ -65,6 +65,16 @@ export function resolveTickerHistoricalEvidence(
  * own TEST sample is non-positive. Five trades only establish ticker-level
  * evidence availability; they do not make a negative ticker OOS result confirmed.
  */
+/** Manual Monitoring is not quantitative confirmation. Only an evidence-backed OOS approval can elevate the signal status. */
+export function resolveSignalStrategyStatus(
+  approvedStatus: string,
+  recommendedStatus: string,
+  evidenceExperimentCode: string | null | undefined
+): string {
+  if (approvedStatus === 'OOS Confirmed' && Boolean(evidenceExperimentCode)) return 'OOS Confirmed';
+  return recommendedStatus;
+}
+
 export function resolveTickerVerificationStatus(
   strategyStatus: string,
   evidence: ReturnType<typeof resolveTickerHistoricalEvidence>
@@ -140,14 +150,19 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         slippageBps: 3.0,
       });
 
-      const honestStatus = strat.isClosed ? 'Archived' : histBt.recommendedStatus;
-      if (strat.status !== honestStatus) {
+      const recommendedStatus = strat.isClosed ? 'Archived' : histBt.recommendedStatus;
+      if (strat.recommendedStatus !== recommendedStatus) {
         await db
           .update(strategies)
-          .set({ status: honestStatus, updatedAt: new Date() })
+          .set({ recommendedStatus, updatedAt: new Date() })
           .where(eq(strategies.code, strat.code));
-        strat.status = honestStatus;
+        strat.recommendedStatus = recommendedStatus;
       }
+      const signalStrategyStatus = resolveSignalStrategyStatus(
+        strat.status,
+        strat.recommendedStatus,
+        strat.statusEvidenceExperimentCode
+      );
 
       const existingSeedExp = await db
         .select({ id: researchExperiments.id })
@@ -183,7 +198,8 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
             tickerBreakdown: histBt.tickerBreakdown,
             costSensitivity: histBt.costSensitivity,
             withoutBestTrades: histBt.withoutBestTrades,
-            status: honestStatus,
+            status: recommendedStatus,
+            confirmationChecklist: histBt.confirmationChecklist,
             isNegativeResult: histBt.isNegativeResult,
             notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
             userUid: 'system-seed',
@@ -202,7 +218,8 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
             tickerBreakdown: histBt.tickerBreakdown,
             costSensitivity: histBt.costSensitivity,
             withoutBestTrades: histBt.withoutBestTrades,
-            status: honestStatus,
+            status: recommendedStatus,
+            confirmationChecklist: histBt.confirmationChecklist,
             isNegativeResult: histBt.isNegativeResult,
             notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
           })
@@ -317,7 +334,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           histMeanNetReturnPct: Number(histMeanNet.toFixed(2)),
           histWinRatePct: Number(histWinRate.toFixed(1)),
           sampleSize,
-          verificationStatus: resolveTickerVerificationStatus(strat.status, evidence),
+          verificationStatus: resolveTickerVerificationStatus(signalStrategyStatus, evidence),
           dataQualityFlag: sig.dataQualityFlag,
           reasonSummary: sig.reasonSummary,
           paramsSnapshot: {
