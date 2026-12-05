@@ -60,6 +60,22 @@ export function resolveTickerHistoricalEvidence(
   };
 }
 
+/**
+ * Prevents a strategy-level OOS label from being copied to a ticker/pair whose
+ * own TEST sample is non-positive. Five trades only establish ticker-level
+ * evidence availability; they do not make a negative ticker OOS result confirmed.
+ */
+export function resolveTickerVerificationStatus(
+  strategyStatus: string,
+  evidence: ReturnType<typeof resolveTickerHistoricalEvidence>
+): string {
+  if (!evidence.hasTickerLevelEvidence) return 'Insufficient ticker sample';
+  if (strategyStatus === 'OOS Confirmed' && evidence.meanTradeReturnPct <= 0) {
+    return 'Ticker OOS not confirmed';
+  }
+  return strategyStatus;
+}
+
 let refreshLock: Promise<{ signalDate: string; signalsGenerated: number }> | null = null;
 
 /**
@@ -301,7 +317,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           histMeanNetReturnPct: Number(histMeanNet.toFixed(2)),
           histWinRatePct: Number(histWinRate.toFixed(1)),
           sampleSize,
-          verificationStatus: evidence.hasTickerLevelEvidence ? strat.status : 'Insufficient ticker sample',
+          verificationStatus: resolveTickerVerificationStatus(strat.status, evidence),
           dataQualityFlag: sig.dataQualityFlag,
           reasonSummary: sig.reasonSummary,
           paramsSnapshot: {

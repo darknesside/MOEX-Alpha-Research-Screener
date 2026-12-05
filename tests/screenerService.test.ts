@@ -3,7 +3,11 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTelegramDigestText, resolveTickerHistoricalEvidence } from '../src/engine/screenerService.ts';
+import {
+  buildTelegramDigestText,
+  resolveTickerHistoricalEvidence,
+  resolveTickerVerificationStatus,
+} from '../src/engine/screenerService.ts';
 
 describe('Формирование Telegram-сводки (screenerService)', () => {
   const sampleSignals = [
@@ -96,5 +100,29 @@ describe('Оценка достаточности тикерной истори�
     const result = resolveTickerHistoricalEvidence(undefined, strategyMetrics);
     assert.equal(result.sampleSize, 0);
     assert.equal(result.hasTickerLevelEvidence, false);
+  });
+
+  it('не переносит OOS Confirmed стратегии на тикер с отрицательным TEST результатом', () => {
+    const negativeTicker = resolveTickerHistoricalEvidence(
+      { tradesCount: 8, meanTradeReturnPct: -0.12, winRatePct: 37.5 },
+      strategyMetrics
+    );
+    assert.equal(resolveTickerVerificationStatus('OOS Confirmed', negativeTicker), 'Ticker OOS not confirmed');
+  });
+
+  it('оставляет OOS Confirmed для тикера с достаточной и положительной TEST историей', () => {
+    const positiveTicker = resolveTickerHistoricalEvidence(
+      { tradesCount: 8, meanTradeReturnPct: 0.18, winRatePct: 62.5 },
+      strategyMetrics
+    );
+    assert.equal(resolveTickerVerificationStatus('OOS Confirmed', positiveTicker), 'OOS Confirmed');
+  });
+
+  it('не присваивает тикерный OOS статус при недостаточной выборке', () => {
+    const thinTicker = resolveTickerHistoricalEvidence(
+      { tradesCount: 4, meanTradeReturnPct: 1.2, winRatePct: 75 },
+      strategyMetrics
+    );
+    assert.equal(resolveTickerVerificationStatus('OOS Confirmed', thinTicker), 'Insufficient ticker sample');
   });
 });
