@@ -150,6 +150,19 @@ export function getMarketCacheStatus(): CacheStatusInfo {
  * Загружает рыночный датасет из PostgreSQL или возвращает тёплый кэш из памяти.
  * Дедуплицирует параллельные запросы на прогрев через `inflightLoadPromise`.
  */
+/** Keep the warm market cache aligned with an approved status change without reloading historical bars. */
+export function updateCachedStrategyLifecycle(
+  code: string,
+  patch: { status: string; recommendedStatus: string; statusEvidenceExperimentCode: string | null }
+): void {
+  if (!cachedDataset) return;
+  const strategy = cachedDataset.strategiesList.find((item) => item.code === code);
+  if (!strategy) return;
+  strategy.status = patch.status;
+  strategy.recommendedStatus = patch.recommendedStatus;
+  strategy.statusEvidenceExperimentCode = patch.statusEvidenceExperimentCode;
+}
+
 export async function loadMarketDataset(forceReload = false): Promise<MarketDataset> {
   if (!forceReload && cachedDataset) {
     return { ...cachedDataset, cacheHit: true };
