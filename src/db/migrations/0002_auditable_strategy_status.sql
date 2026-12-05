@@ -29,3 +29,15 @@ CREATE TABLE IF NOT EXISTS strategy_status_history (
 
 CREATE INDEX IF NOT EXISTS strategy_status_history_code_created_idx
   ON strategy_status_history (strategy_code, created_at);
+
+-- Record the pre-migration state without pretending that legacy OOS labels have verifiable evidence.
+INSERT INTO strategy_status_history (
+  strategy_code, previous_status, new_status, recommended_status,
+  experiment_code, note, user_uid
+)
+SELECT
+  code, status, status, recommended_status, NULL,
+  'Initial state carried forward by migration; historical approval evidence is unavailable.',
+  'system-migration'
+FROM strategies
+ON CONFLICT DO NOTHING;
