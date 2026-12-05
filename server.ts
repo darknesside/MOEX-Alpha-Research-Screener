@@ -251,6 +251,7 @@ app.patch('/api/strategies/:code/status', attachWorkspace, async (req: Workspace
     const result = await db.transaction(async (tx) => {
       const [current] = await tx.select().from(strategies).where(eq(strategies.code, code)).limit(1);
       if (!current) return { kind: 'not_found' as const };
+      if (current.isClosed && status !== 'Archived') return { kind: 'closed' as const };
 
       if (status === 'OOS Confirmed') {
         if (!experimentCode) return { kind: 'missing_evidence' as const };
@@ -310,6 +311,7 @@ app.patch('/api/strategies/:code/status', attachWorkspace, async (req: Workspace
     });
 
     if (result.kind === 'not_found') return res.status(404).json({ error: 'Стратегия не найдена.' });
+    if (result.kind === 'closed') return res.status(409).json({ error: 'Закрытую гипотезу нельзя вернуть в активный статус без отдельного процесса повторного открытия.' });
     if (result.kind === 'missing_evidence') {
       return res.status(400).json({ error: 'Для OOS Confirmed необходимо указать experimentCode сохранённого эксперимента.' });
     }
