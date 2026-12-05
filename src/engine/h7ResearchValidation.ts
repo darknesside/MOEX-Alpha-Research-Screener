@@ -6,6 +6,7 @@
  * Результаты не участвуют в генерации сигналов и не меняют торговые правила H7.
  */
 import { getKeyRateForDate, type MarketDataset, areConsecutiveMarketSessions } from './marketCache.ts';
+import { isValidPersistedOhlc } from './dataValidator.ts';
 import { H7_PAIR_DEFINITIONS, type PairDefinition } from './h7Pairs.ts';
 import { engleGrangerAdf, fitLevelHedgeRatio, mean, ols, std } from './h7Statistics.ts';
 import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
@@ -206,7 +207,12 @@ function collectAlignedPoints(dataset: MarketDataset, pair: PairDefinition, endD
   for (const a of barsA) {
     if (a.tradeDate > endDate) break;
     const b = barsB.get(a.tradeDate);
-    if (!a.isValid || a.adjClose <= 0 || !b?.isValid || b.adjClose <= 0) {
+    if (
+      !a.isValid || !isValidPersistedOhlc(a) || !Number.isFinite(a.adjClose) || a.adjClose <= 0 ||
+      !Number.isFinite(a.turnoverRub) || a.turnoverRub < 0 ||
+      !b?.isValid || !isValidPersistedOhlc(b) || !Number.isFinite(b.adjClose) || b.adjClose <= 0 ||
+      !Number.isFinite(b.turnoverRub) || b.turnoverRub < 0
+    ) {
       if (points.length > 0) temporalGapBreakCount++;
       points = [];
       continue;

@@ -108,6 +108,21 @@ describe('H7 independent research validation', () => {
     assert.equal(result.status, 'insufficient_history');
   });
 
+  it('breaks H7 history at non-finite persisted OHLC values', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 90 });
+    const barsA = ds.barsBySecid.get('SBER')!;
+    barsA[70].high = Number.NaN;
+
+    const result = validateH7PairResearch(
+      ds,
+      { legA: 'SBER', legB: 'SBERP', kind: 'ord_pref', label: 'SBER/SBERP' },
+      ds.allDates[89]
+    );
+    assert.equal(result.sampleSize, 19);
+    assert.equal(result.status, 'insufficient_history');
+    assert.equal(result.temporalGapBreakCount, 1);
+  });
+
   it('returns null when the pair is too short or misaligned', () => {
     assert.equal(runEngleGrangerTest([1, 2, 3], [1, 2, 3]), null);
     assert.equal(runEngleGrangerTest(Array(40).fill(1), Array(39).fill(1)), null);
