@@ -13,6 +13,7 @@ import {
   hashBacktestParams,
   resolveEffectiveFundingRatePct,
   runBacktestOnDataset,
+  recommendBacktestStatus,
   runCanonicalBacktestTrades,
   runGridSearchOptimization,
   selectBestGridSearchCell,
@@ -61,6 +62,24 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.equal(computeBlockSignFlipPValue(returns, 5, 12345, 999), first);
     assert.ok(first >= 0 && first <= 1);
     assert.equal(computeBlockSignFlipPValue([1, Number.NaN], 2, 1), 1);
+  });
+
+  it('не присваивает Promising без минимального размера выборки', () => {
+    const checklist = {
+      positiveNetExpectancy: true,
+      sufficientTrades: false,
+      positiveOosResult: true,
+      noSingleTickerDependency: true,
+      noSingleYearDependency: true,
+      survivesCostStress: true,
+      survivesBestTradeRemoval: true,
+      noOverfittingGap: true,
+    };
+    assert.equal(recommendBacktestStatus(false, 39, checklist), 'Research',
+      'семь остальных критериев не могут компенсировать недостаток сделок');
+    assert.equal(recommendBacktestStatus(false, 40, { ...checklist, sufficientTrades: true }), 'Promising');
+    assert.equal(recommendBacktestStatus(false, 14, { ...checklist, sufficientTrades: true }), 'Data Blocked');
+    assert.equal(recommendBacktestStatus(true, 100, { ...checklist, sufficientTrades: true }), 'Archived');
   });
 
   it('выбирает Grid Search только по TRAIN и не зависит от TEST/OOS-метрик', () => {

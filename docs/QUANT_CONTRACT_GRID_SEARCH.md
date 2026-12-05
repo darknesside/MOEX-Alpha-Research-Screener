@@ -60,3 +60,16 @@ Changes to partition boundaries, eligibility thresholds, score inputs, fallback 
 - The block statistic is a one-sided circular block sign-flip randomization test, not an unrestricted permutation test or bootstrap. It preserves within-block order and assumes block-level sign symmetry; it does not establish independence between blocks. Its p-value is exploratory evidence, not standalone proof of strategy validity.
 - Historical strategy results must be recalculated before relying on revised DSR or block-test values.
 
+## Backtest status recommendation and OOS confirmation
+
+The automatic backtest recommendation is distinct from the strategy registry lifecycle status.
+
+- `Archived` is returned for a closed strategy; `Data Blocked` is returned below 15 total trades.
+- `Promising` requires positive TRAIN and TEST net expectancy, positive TEST net return with Sharpe above 0.2, at least 40 trades overall and at least 15 TEST trades, plus at least 7 of the 8 checklist criteria. The sufficient-trades condition is a hard gate and cannot be offset by passing other checklist items.
+- If the positive expectancy / positive TEST gate fails, the recommendation is `Failed`. Otherwise, at least 5 passed checklist items yields `Research`; fewer yields `Failed`.
+- The following robustness criteria are TEST-only: instrument concentration, year stability, commission stress at 5 bps per side, and removal of the three best TEST trades. TRAIN trades must not contribute to these four checks.
+- Instrument concentration uses TEST-only instrument/pair returns. The largest positive instrument/pair contribution must be below 55% of the sum of positive TEST instrument/pair contributions, with at least three TEST instruments/pairs.
+- Year stability requires at least two calendar years represented by TEST trades; at least 60% (rounded up) of those TEST years must have positive net mark-to-market return.
+- The existing all-history commission sensitivity and best-trade-removal outputs remain diagnostic views; the checklist uses separate TEST-only calculations.
+- `Promising` is not `OOS Confirmed`. The latter remains a separate registry lifecycle status and is not assigned automatically by a single backtest. DSR and block sign-flip p-values remain statistical diagnostics, not hidden status gates.
+- A revised status evaluates the current run only. Existing saved historical experiment statuses and metrics must be rerun/recomputed against the relevant market dataset before being relied upon.
