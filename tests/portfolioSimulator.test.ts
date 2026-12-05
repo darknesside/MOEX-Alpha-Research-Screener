@@ -124,17 +124,22 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     const ds = createTestMarketDataset({ sessionsCount: 30 });
     const date = ds.allDates[20];
 
-    assert.equal(hasCompletePortfolioExitBars(ds, 'SBER', null, date), true);
-    assert.equal(hasCompletePortfolioExitBars(ds, 'SBER', 'SBERP', date), true);
+    assert.equal(hasCompletePortfolioExitBars(ds, 'H2', 'SBER', null, date), true);
+    assert.equal(hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date), true);
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H2', 'SBER', 'MOEXFN', date),
+      true,
+      'H2 benchmark metadata is not a second traded leg'
+    );
 
     ds.barBySecidDate.get('SBER')!.delete(date);
-    assert.equal(hasCompletePortfolioExitBars(ds, 'SBER', null, date), false);
-    assert.equal(hasCompletePortfolioExitBars(ds, 'SBER', 'SBERP', date), false);
+    assert.equal(hasCompletePortfolioExitBars(ds, 'H2', 'SBER', null, date), false);
+    assert.equal(hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date), false);
 
     ds.barBySecidDate.get('SBER')!.set(date, makeBar(date, 280));
     ds.barBySecidDate.get('SBERP')!.delete(date);
     assert.equal(
-      hasCompletePortfolioExitBars(ds, 'SBER', 'SBERP', date),
+      hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date),
       false,
       'A pair must not be closed using a stale price for its missing leg'
     );
