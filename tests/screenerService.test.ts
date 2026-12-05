@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildTelegramDigestText,
+  canTransitionStrategyStatus,
   resolveTickerHistoricalEvidence,
   resolveTickerVerificationStatus,
   resolveSignalStrategyStatus,
@@ -144,5 +145,23 @@ describe('Разделение утверждённого статуса и ко
 
   it('сохраняет OOS Confirmed только при наличии ссылки на подтверждающий эксперимент', () => {
     assert.equal(resolveSignalStrategyStatus('OOS Confirmed', 'Research', 'EXP-H2-ABC123-1234'), 'OOS Confirmed');
+  });
+});
+
+describe('Защита архивированных гипотез', () => {
+  it('не позволяет повторно открыть гипотезу с isClosed=true', () => {
+    assert.equal(canTransitionStrategyStatus('Promising', true, 'Monitoring'), false);
+    assert.equal(canTransitionStrategyStatus('Archived', true, 'Archived'), true);
+  });
+
+  it('не позволяет повторно открыть вручную архивированную гипотезу при isClosed=false', () => {
+    assert.equal(canTransitionStrategyStatus('Archived', false, 'OOS Confirmed'), false);
+    assert.equal(canTransitionStrategyStatus('Archived', false, 'Research'), false);
+    assert.equal(canTransitionStrategyStatus('Archived', false, 'Archived'), true);
+  });
+
+  it('не блокирует обычные переходы для активной гипотезы', () => {
+    assert.equal(canTransitionStrategyStatus('Monitoring', false, 'Promising'), true);
+    assert.equal(canTransitionStrategyStatus('Research', false, 'Archived'), true);
   });
 });
