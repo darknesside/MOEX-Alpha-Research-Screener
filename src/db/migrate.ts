@@ -71,19 +71,19 @@ export async function runDatabaseMigrations(): Promise<void> {
       `SELECT
          (
            SELECT COUNT(*)::int
-           FROM unnest(ARRAY['recommended_status', 'status_evidence_experiment_code']::text[]) AS required(column_name)
+           FROM unnest(ARRAY[
+             'strategies.recommended_status',
+             'strategies.status_evidence_experiment_code',
+             'research_experiments.confirmation_checklist'
+           ]::text[]) AS required(column_ref)
            WHERE NOT EXISTS (
-             SELECT 1 FROM information_schema.columns
-             WHERE table_schema = 'public' AND table_name = 'strategies'
-               AND information_schema.columns.column_name = required.column_name
+             SELECT 1
+             FROM information_schema.columns c
+             WHERE c.table_schema = 'public'
+               AND c.table_name = split_part(required.column_ref, '.', 1)
+               AND c.column_name = split_part(required.column_ref, '.', 2)
            )
-         ) +
-         (
-           SELECT COUNT(*)::int
-           FROM information_schema.columns
-           WHERE table_schema = 'public' AND table_name = 'research_experiments'
-             AND column_name = 'confirmation_checklist'
-         )::int = 0 AS missing_columns,
+         ) AS missing_columns,
          to_regclass('public.strategy_status_history') IS NOT NULL AS history_table_exists`,
     );
     const lifecycleReady = lifecycleState.rows[0]?.missing_columns === 0 && lifecycleState.rows[0]?.history_table_exists;
