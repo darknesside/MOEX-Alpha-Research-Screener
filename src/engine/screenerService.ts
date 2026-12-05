@@ -71,7 +71,11 @@ export function resolveSignalStrategyStatus(
   recommendedStatus: string,
   evidenceExperimentCode: string | null | undefined
 ): string {
-  if (approvedStatus === 'OOS Confirmed' && Boolean(evidenceExperimentCode)) return 'OOS Confirmed';
+  if (approvedStatus === 'OOS Confirmed') {
+    if (Boolean(evidenceExperimentCode)) return 'OOS Confirmed';
+    return recommendedStatus === 'OOS Confirmed' ? 'Research' : recommendedStatus;
+  }
+  if (approvedStatus === 'Monitoring' && recommendedStatus === 'OOS Confirmed') return 'Research';
   return recommendedStatus;
 }
 
