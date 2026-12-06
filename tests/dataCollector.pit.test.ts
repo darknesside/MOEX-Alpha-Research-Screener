@@ -175,6 +175,14 @@ describe('Парсер Point-in-Time МСФО Smart-Lab (dataCollector)', () => 
     assert.equal(parsed[0].valueNumeric, 535);
     assert.equal(parsed[0].currency, 'RUB');
 
+    // When the feed is observed on the ex-date, do not backdate availability to the prior 'Купить До' date.
+    const observedOnExDate = parseSmartLabUpcomingDividendsHtml(
+      upcomingHtml,
+      new Set(['LKOH']),
+      '2026-12-09'
+    );
+    assert.equal(observedOnExDate[0].announcementDate, '2026-12-09');
+
     // Для PHOR (Купить До: четверг 10.12.2026, реестр: воскресенье 13.12.2026) exDate = пятница 11.12.2026
     assert.equal(parsed[1].secid, 'PHOR');
     assert.equal(parsed[1].exDate, '2026-12-11');
