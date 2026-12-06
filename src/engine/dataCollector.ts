@@ -703,7 +703,8 @@ export function mergeSmartLabPitSnapshots(
 
 /**
  * Разбирает общий календарь предстоящих дивидендов Smart-Lab (`https://smart-lab.ru/dividends/`).
- * Использует `Купить До` (T-1) для вычисления `exDate = nextMoexTradingDay(lastCum)` и фиксирует `announcementDate` не позже `asOfDate`.
+ * Использует `Купить До` (T-1) для вычисления exDate. Поскольку источник не сообщает дату объявления,
+ * announcementDate консервативно фиксирует дату наблюдения календаря (asOfDate), а не дату отсечки.
  */
 export function parseSmartLabUpcomingDividendsHtml(
   html: string,
@@ -775,7 +776,8 @@ export function parseSmartLabUpcomingDividendsHtml(
     const priceAtCut = idxPrice >= 0 ? parseRuNum(cells[idxPrice] ?? '') : null;
     const adjFactor =
       priceAtCut && priceAtCut > amount ? Number(((priceAtCut - amount) / priceAtCut).toFixed(4)) : 1;
-    const announcementDate = asOfDate <= lastCum ? asOfDate : lastCum;
+    // Smart-Lab does not expose the original publication timestamp; never backdate availability to lastCum.
+    const announcementDate = asOfDate;
 
     parsed.push({
       secid,
@@ -1844,7 +1846,7 @@ export async function syncLatestFromMoexIss(): Promise<{
     ).map((s) => s.secid);
     const { events, pitRows } = await fetchSmartLabDividendsAndPit(
       allEquitySecids,
-      latestEquityTradeDate || todayIso
+      todayIso
     );
     if (pitRows.length > 0) {
       const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
@@ -1910,13 +1912,9 @@ export async function syncLatestFromMoexIss(): Promise<{
         }
 
         if (ev.eventType === 'dividend' && ev.exDate >= todayIso) {
-          const earliestAnnouncement =
-            matched.announcementDate < ev.announcementDate
-              ? matched.announcementDate
-              : ev.announcementDate;
           if (
             matched.exDate !== ev.exDate ||
-            earliestAnnouncement !== matched.announcementDate ||
+            ev.announcementDate !== matched.announcementDate ||
             matched.valueNumeric !== ev.valueNumeric
           ) {
             await db
@@ -1924,7 +1922,7 @@ export async function syncLatestFromMoexIss(): Promise<{
               .set({
                 exDate: ev.exDate,
                 recordDate: ev.recordDate,
-                announcementDate: earliestAnnouncement,
+                announcementDate: ev.announcementDate,
                 valueNumeric: ev.valueNumeric,
                 currency: ev.currency,
                 description: ev.description,
