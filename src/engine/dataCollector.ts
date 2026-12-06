@@ -1053,51 +1053,73 @@ async function fetchHourlyIntradayCandles(
 ): Promise<Array<typeof marketBars.$inferInsert>> {
   const fromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
   const out: Array<typeof marketBars.$inferInsert> = [];
+  const pageSize = 500;
+  const maxPages = 20;
 
   await runPool(secids, 6, async (secid) => {
     try {
-      const url = `https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(secid)}/candles.json?from=${fromDate}&interval=60&iss.meta=off&iss.only=candles`;
-      const json = await fetchAllowlistedJson<{
-        candles?: { columns?: string[]; data?: Array<Array<string | number | null>> };
-      }>(url, 12000);
-      const cols = json.candles?.columns ?? [];
-      const data = json.candles?.data ?? [];
-      const idxOpen = cols.indexOf('open');
-      const idxClose = cols.indexOf('close');
-      const idxHigh = cols.indexOf('high');
-      const idxLow = cols.indexOf('low');
-      const idxValue = cols.indexOf('value');
-      const idxVol = cols.indexOf('volume');
-      const idxBegin = cols.indexOf('begin');
+      const baseUrl = `https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(secid)}/candles.json`;
 
-      for (const r of data) {
-        const beginStr = String(r[idxBegin] ?? ''); // '2026-11-28 10:00:00'
-        const open = Number(r[idxOpen] ?? 0);
-        const close = Number(r[idxClose] ?? 0);
-        const high = Number(r[idxHigh] ?? 0);
-        const low = Number(r[idxLow] ?? 0);
-        const turnoverRub = Number(r[idxValue] ?? 0);
-        const volume = Number(r[idxVol] ?? 0);
-        if (!beginStr || open <= 0 || close <= 0 || high < low) continue;
+      for (let page = 0, start = 0; page < maxPages; page++) {
+        const url = new URL(baseUrl);
+        url.searchParams.set('from', fromDate);
+        url.searchParams.set('interval', '60');
+        url.searchParams.set('start', String(start));
+        url.searchParams.set('iss.meta', 'off');
+        url.searchParams.set('iss.only', 'candles');
 
-        out.push({
-          secid,
-          tradeDate: beginStr.slice(0, 16), // 'YYYY-MM-DD HH:MM'
-          timeframe: '1h',
-          open,
-          high,
-          low,
-          close,
-          adjClose: close,
-          volume,
-          turnoverRub,
-          openInterest: null,
-          isValid: true,
-          qualityFlag: 'OK',
-        });
+        const json = await fetchAllowlistedJson<{
+          candles?: { columns?: string[]; data?: Array<Array<string | number | null>> };
+        }>(url.toString(), 12000);
+
+        const cols = json.candles?.columns ?? [];
+        const data = json.candles?.data ?? [];
+        if (data.length === 0) break;
+
+        const idxOpen = cols.indexOf('open');
+        const idxClose = cols.indexOf('close');
+        const idxHigh = cols.indexOf('high');
+        const idxLow = cols.indexOf('low');
+        const idxValue = cols.indexOf('value');
+        const idxVol = cols.indexOf('volume');
+        const idxBegin = cols.indexOf('begin');
+
+        if ([idxOpen, idxClose, idxHigh, idxLow, idxValue, idxVol, idxBegin].some((i) => i < 0)) {
+          throw new Error(`Unexpected MOEX candles columns for ${secid}`);
+        }
+
+        for (const r of data) {
+          const beginStr = String(r[idxBegin] ?? '');
+          const open = Number(r[idxOpen] ?? 0);
+          const close = Number(r[idxClose] ?? 0);
+          const high = Number(r[idxHigh] ?? 0);
+          const low = Number(r[idxLow] ?? 0);
+          const turnoverRub = Number(r[idxValue] ?? 0);
+          const volume = Number(r[idxVol] ?? 0);
+          if (!beginStr || open <= 0 || close <= 0 || high < low) continue;
+
+          out.push({
+            secid,
+            tradeDate: beginStr.slice(0, 16),
+            timeframe: '1h',
+            open,
+            high,
+            low,
+            close,
+            adjClose: close,
+            volume,
+            turnoverRub,
+            openInterest: null,
+            isValid: true,
+            qualityFlag: 'OK',
+          });
+        }
+
+        start += data.length;
+        if (data.length < pageSize) break;
       }
-    } catch {
-      // ignore single ticker 1h timeout
+    } catch (error) {
+      console.warn(`[MOEX] Hourly candles failed for ${secid}:`, error);
     }
   });
 
