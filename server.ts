@@ -1,1 +1,1 @@
-/* PLACEHOLDER - loading full content next */
+PLACEHOLDER_WILL_FAIL
