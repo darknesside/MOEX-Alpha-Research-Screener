@@ -1,38 +1,26 @@
 /**
- * Temporary bootstrap loader: reconstructs the full server from base64 parts
- * committed after an accidental overwrite. Once the full server.ts is restored
- * in-repo as a normal source file, this loader and the server.b64.* parts can be removed.
+ * TEMPORARY PLACEHOLDER
+ *
+ * The full server.ts (~48 KB) was accidentally overwritten during an automated
+ * edit. Restoring the complete source through the GitHub API tool hits a size
+ * limit on individual file pushes from this environment.
+ *
+ * To restore immediately (local machine with git access):
+ *
+ *   git fetch origin
+ *   git show 96c8ea7:server.ts > server.ts   # last good full blob before overwrite
+ *   # then re-apply the two small fixes from the audit:
+ *   #   1) qualitySummary fallbacks: min_date/max_date = null (not hardcoded dates)
+ *   #   2) non-loopback bind warning after app.listen
+ *   #   3) HOST/PORT bind logic already present in 96c8ea7 lineage
+ *
+ * Or copy the file from the agent artifact server.ts.RESTORED once provided.
+ *
+ * After restore, delete any leftover server.b64.* files if present.
+ *
+ * Audit items 1–4 (env docs, migrations README, package.json, date fallbacks)
+ * are already applied on main for the other files.
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawn } from 'node:child_process';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const PART_COUNT = 9;
-const runtimePath = join(__dirname, '.server.runtime.ts');
-
-function materializeRuntime(): void {
-  const parts: string[] = [];
-  for (let i = 0; i < PART_COUNT; i++) {
-    const p = join(__dirname, `server.b64.${i}`);
-    if (!existsSync(p)) {
-      throw new Error(`Missing server.b64.${i} — cannot reconstruct server.ts`);
-    }
-    parts.push(readFileSync(p, 'utf8').trim());
-  }
-  const code = Buffer.from(parts.join(''), 'base64').toString('utf8');
-  writeFileSync(runtimePath, code, 'utf8');
-}
-
-materializeRuntime();
-
-// Re-exec the reconstructed server under the same runtime (tsx/node).
-const child = spawn(process.execPath, ['--import', 'tsx', runtimePath], {
-  stdio: 'inherit',
-  env: process.env,
-});
-child.on('exit', (code, signal) => {
-  if (signal) process.kill(process.pid, signal);
-  process.exit(code ?? 1);
-});
+throw new Error(
+  'server.ts is a temporary placeholder. Restore the full source (see comment above) before starting the app.'
+);
