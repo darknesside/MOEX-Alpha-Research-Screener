@@ -1,13 +1,27 @@
 # Database migrations
 
-Application-owned SQL migrations in this directory are applied automatically at server startup, before the HTTP listener accepts traffic.
+Application-owned SQL migrations in this directory are applied automatically at
+server startup (`runDatabaseMigrations` in `src/db/migrate.ts`), before the HTTP
+listener accepts traffic.
 
-The migration runner:
-- takes a PostgreSQL advisory transaction lock so multiple application instances do not race;
-- checks the live schema before applying a migration;
-- executes each migration inside a transaction;
-- stops application startup with a clear error if the migration cannot be applied.
+## Runner behaviour
 
-For `0001_nullable_pit_financials.sql`, the runner uses `SQL_ADMIN_USER` / `SQL_ADMIN_PASSWORD` when configured, otherwise it falls back to the application's `SQL_USER` / `SQL_PASSWORD`. The selected database role must have ALTER and UPDATE privileges on `public.pit_financials`.
+- Takes a PostgreSQL advisory transaction lock so concurrent app instances do not race.
+- Checks the live schema before applying each migration (feature detection).
+- Executes each migration inside a single transaction and rolls back on failure.
+- Stops application startup with a clear error if a migration cannot be applied.
 
-No manual SQL execution is required. If startup reports a permission error, configure the database admin credentials in the deployment's server-side secrets; do not expose them to the browser.
+Credentials: `SQL_ADMIN_USER` / `SQL_ADMIN_PASSWORD` when configured, otherwise
+the application's `SQL_USER` / `SQL_PASSWORD`. The selected role must have
+`ALTER` / `UPDATE` / `CREATE` privileges on the affected objects.
+
+No manual SQL execution is required for normal upgrades.
+
+## Migration inventory
+
+| File | Purpose |
+|---|---|
+| `0001_nullable_pit_financials.sql` | Makes optional PIT financial metric columns nullable so incomplete fundamental rows can be stored without inventing zeros. |
+| `0002_auditable_strategy_status.sql` | Adds `strategies.recommended_status`, `strategies.status_evidence_experiment_code`, `research_experiments.confirmation_checklist`, and the append-only `strategy_status_history` table; backfills a non-evidenced initial history row for existing strategies. |
+
+Detection logic lives in `migrate.ts` (column nullability for 0001; missing columns / history table / legacy backfill for 0002). Future migrations should prefer an explicit version table (see project roadmap) instead of expanding feature detection further.
