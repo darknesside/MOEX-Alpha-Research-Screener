@@ -163,9 +163,11 @@ app.get('/api/screener/signals', attachWorkspace, async (_req: WorkspaceRequest,
       };
     });
 
-    const latestDatasetDate = dataset.allDates[dataset.allDates.length - 1] ?? '2026-12-03';
+    const latestDatasetDate = dataset.allDates[dataset.allDates.length - 1] ?? null;
     const signalDate = signals[0]?.signalDate ?? latestDatasetDate;
-    const plannedEntryDate = signals[0]?.plannedEntryDate ?? nextMoexTradingDay(signalDate);
+    const plannedEntryDate =
+      signals[0]?.plannedEntryDate ??
+      (signalDate ? nextMoexTradingDay(signalDate) : null);
 
     res.json({
       signals: enriched,
@@ -690,8 +692,8 @@ app.get('/api/data/overview', attachWorkspace, async (_req: WorkspaceRequest, re
         ok_bars: 0,
         warning_bars: 0,
         excluded_bars: 0,
-        min_date: '2022-01-03',
-        max_date: '2026-12-01',
+        min_date: null,
+        max_date: null,
       },
     });
   } catch (error) {
@@ -1216,6 +1218,11 @@ async function startServer() {
 
   app.listen(port, host, () => {
     console.log(`MOEX-Alpha-Research server listening on ${host}:${port}`);
+    if (host !== '127.0.0.1' && host !== 'localhost') {
+      console.warn(
+        `[security] Bound to ${host}:${port} without authentication. Do not expose this port publicly.`
+      );
+    }
     startDailyScheduler();
     // ╨Р╤Б╨╕╨╜╤Е╤А╨╛╨╜╨╜╤Л╨╣ ╨┐╤А╨╛╨│╤А╨╡╨▓ in-memory ╨║╤Н╤И╨░ ╨┤╨░╤В╨░╤Б╨╡╤В╨░ ╨┐╨╛╤Б╨╗╨╡ ╤Б╤В╨░╤А╤В╨░ HTTP-╤Б╨╡╤А╨▓╨╡╤А╨░
     ensureMarketRepositorySeeded()
