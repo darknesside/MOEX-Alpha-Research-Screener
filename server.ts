@@ -1,26 +1,1227 @@
-/**
- * TEMPORARY PLACEHOLDER
- *
- * The full server.ts (~48 KB) was accidentally overwritten during an automated
- * edit. Restoring the complete source through the GitHub API tool hits a size
- * limit on individual file pushes from this environment.
- *
- * To restore immediately (local machine with git access):
- *
- *   git fetch origin
- *   git show 96c8ea7:server.ts > server.ts   # last good full blob before overwrite
- *   # then re-apply the two small fixes from the audit:
- *   #   1) qualitySummary fallbacks: min_date/max_date = null (not hardcoded dates)
- *   #   2) non-loopback bind warning after app.listen
- *   #   3) HOST/PORT bind logic already present in 96c8ea7 lineage
- *
- * Or copy the file from the agent artifact server.ts.RESTORED once provided.
- *
- * After restore, delete any leftover server.b64.* files if present.
- *
- * Audit items 1–4 (env docs, migrations README, package.json, date fallbacks)
- * are already applied on main for the other files.
+﻿/**
+ * @file HTTP-╤Б╨╡╤А╨▓╨╡╤А Express + Vite SSR/SPA ╨╜╨░ ╨┐╨╛╤А╤В╤Г 3000:
+ * REST API ╤Б╨║╤А╨╕╨╜╨╡╤А╨░, ╨▒╤Н╨║╤В╨╡╤Б╤В╨╛╨▓, 2D Grid-Search ╨╛╨┐╤В╨╕╨╝╨╕╨╖╨░╤В╨╛╤А╨░, ╨┐╨╛╤А╤В╤Д╨╡╨╗╤М╨╜╨╛╨│╨╛ ╤Б╨╕╨╝╤Г╨╗╤П╤В╨╛╤А╨░,
+ * ╨╢╤Г╤А╨╜╨░╨╗╨░ ╨▒╤Г╨╝╨░╨╢╨╜╤Л╤Е ╤Б╨┤╨╡╨╗╨╛╨║, ╨░╤Г╨┤╨╕╤В╨░ ╨┤╨░╨╜╨╜╤Л╤Е, ╨║╤Н╤И╨░ ╨▓ ╨┐╨░╨╝╤П╤В╨╕, ╨┐╨╗╨░╨╜╨╕╤А╨╛╨▓╤Й╨╕╨║╨░ EOD ╨╕ Telegram-╤Г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╨╣.
  */
-throw new Error(
-  'server.ts is a temporary placeholder. Restore the full source (see comment above) before starting the app.'
-);
+import 'dotenv/config';
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { and, count, desc, eq, or, sql } from 'drizzle-orm';
+import { db } from './src/db/index.ts';
+import { runDatabaseMigrations } from './src/db/migrate.ts';
+import {
+  alertSettings,
+  corporateEvents,
+  dataSources,
+  ingestionLogs,
+  instruments,
+  marketBars,
+  paperTrades,
+  pitFinancials,
+  portfolioSimulations,
+  researchExperiments,
+  screenerSignals,
+  strategies,
+  strategyStatusHistory,
+} from './src/db/schema.ts';
+import { WorkspaceRequest, attachWorkspace } from './src/middleware/workspace.ts';
+import {
+  ensureMarketRepositorySeeded,
+  runFullDataQualityAudit,
+  syncFullHistoricalDataFromMoex,
+  syncLatestFromMoexIss,
+} from './src/engine/dataCollector.ts';
+import {
+  calcTradeExecutionCosts,
+  computeTradeBorrowFraction,
+  computeTradeGrossReturnRatio,
+} from './src/engine/tradeAccounting.ts';
+import {
+  getKeyRateForDate,
+  getMarketCacheStatus,
+  loadMarketDataset,
+  updateCachedStrategyLifecycle,
+} from './src/engine/marketCache.ts';
+import {
+  hashBacktestParams,
+  runBacktestOnDataset,
+  runGridSearchOptimization,
+} from './src/engine/backtestEngine.ts';
+import { runPortfolioSimulation } from './src/engine/portfolioSimulator.ts';
+import { hasCompleteOosEvidence } from './src/engine/oosEvidence.ts';
+import {
+  buildTelegramDigestText,
+  canTransitionStrategyStatus,
+  getSignalDetailPayload,
+  refreshDailyScreener,
+} from './src/engine/screenerService.ts';
+import {
+  getSchedulerStatus,
+  runSchedulerCycleNow,
+  startDailyScheduler,
+  updateSchedulerConfig,
+} from './src/engine/schedulerService.ts';
+import { getBrokerTariff } from './src/engine/brokerTariffs.ts';
+import { nextMoexTradingDay } from './src/engine/moexCalendar.ts';
+import { fetchAllowlistedText } from './src/engine/moexClient.ts';
+import { BacktestRequest, GridSearchRequest, PortfolioSimRequest } from './src/types/quant.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '2mb' }));
+
+// ╨Я╤А╨╛╨▓╨╡╤А╨║╨░ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╨╛╤Б╤В╨╕ ╤Б╨╡╤А╨▓╨╕╤Б╨░ (health check)
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, service: 'moex-alpha-research' });
+});
+
+let bootstrapLock: Promise<void> | null = null;
+
+/** ╨Ш╨┤╨╡╨╝╨┐╨╛╤В╨╡╨╜╤В╨╜╨░╤П ╨┐╨╡╤А╨▓╨╕╤З╨╜╨░╤П ╨╕╨╜╨╕╤Ж╨╕╨░╨╗╨╕╨╖╨░╤Ж╨╕╤П ╤А╨╡╨┐╨╛╨╖╨╕╤В╨╛╤А╨╕╤П ╨┤╨░╨╜╨╜╤Л╤Е ╨╕ ╤Н╤В╨░╨╗╨╛╨╜╨╜╨╛╨│╨╛ ╤Б╨║╤А╨╕╨╜╨╡╤А╨░/╤Н╨║╤Б╨┐╨╡╤А╨╕╨╝╨╡╨╜╤В╨╛╨▓. */
+async function bootstrapIfNeeded() {
+  if (bootstrapLock) return bootstrapLock;
+  bootstrapLock = (async () => {
+    await ensureMarketRepositorySeeded();
+    const [{ value: expCount }] = await db
+      .select({ value: count() })
+      .from(researchExperiments)
+      .where(eq(researchExperiments.userUid, 'system-seed'));
+    const [latestFunnel] = await db
+      .select({ details: ingestionLogs.errorDetails })
+      .from(ingestionLogs)
+      .where(and(eq(ingestionLogs.sourceCode, 'screener'), eq(ingestionLogs.runType, 'signal-funnel')))
+      .orderBy(desc(ingestionLogs.id))
+      .limit(1);
+    const latestDetails = Array.isArray(latestFunnel?.details) ? latestFunnel.details[0] : null;
+    const hasH7ResearchValidation =
+      latestDetails !== null &&
+      typeof latestDetails === 'object' &&
+      'h7ResearchValidation' in latestDetails &&
+      'h1DividendFairBasis' in latestDetails &&
+      'h4EarningsSensitivity' in latestDetails;
+
+    // Existing installations may have older diagnostics without the H7/H1/H4 research validation payloads.
+    // Run one refresh on first workspace load after this upgrade; subsequent opens do not rerun it.
+    if (expCount < 7 || !hasH7ResearchValidation) {
+      const dataset = await loadMarketDataset();
+      await refreshDailyScreener(dataset);
+    }
+  })();
+  try {
+    await bootstrapLock;
+  } finally {
+    bootstrapLock = null;
+  }
+}
+
+// Authenticated user & workspace readiness
+app.get('/api/me', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    res.json({
+      uid: req.user?.uid,
+      email: req.user?.email,
+      name: req.user?.name ?? req.user?.email,
+    });
+  } catch (error) {
+    console.error('Error in /api/me:', error);
+    res.status(500).json({ error: '╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨╕╨╜╨╕╤Ж╨╕╨░╨╗╨╕╨╖╨╕╤А╨╛╨▓╨░╤В╤М ╤А╨░╨▒╨╛╤З╨╡╨╡ ╨┐╤А╨╛╤Б╤В╤А╨░╨╜╤Б╤В╨▓╨╛.' });
+  }
+});
+
+// Screener signals
+app.get('/api/screener/signals', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    const [signals, instRows, stratRows, dataset] = await Promise.all([
+      db
+        .select()
+        .from(screenerSignals)
+        .where(eq(screenerSignals.isActive, true))
+        .orderBy(desc(screenerSignals.signalStrength)),
+      db.select().from(instruments),
+      db.select().from(strategies),
+      loadMarketDataset(),
+    ]);
+
+    const instMap = new Map(instRows.map((i) => [i.secid, i]));
+    const stratMap = new Map(stratRows.map((s) => [s.code, s]));
+
+    const enriched = signals.map((sig) => {
+      const inst = instMap.get(sig.secid);
+      const strat = stratMap.get(sig.strategyCode);
+      return {
+        ...sig,
+        instrumentName: inst?.shortName ?? sig.secid,
+        sector: inst?.sector ?? '╨Я╤А╨╛╤З╨╡╨╡',
+        avgDailyTurnoverRub: inst?.avgDailyTurnoverRub ?? 0,
+        strategyName: strat?.name ?? sig.strategyCode,
+      };
+    });
+
+    const latestDatasetDate = dataset.allDates[dataset.allDates.length - 1] ?? '2026-12-03';
+    const signalDate = signals[0]?.signalDate ?? latestDatasetDate;
+    const plannedEntryDate = signals[0]?.plannedEntryDate ?? nextMoexTradingDay(signalDate);
+
+    res.json({
+      signals: enriched,
+      strategies: stratRows,
+      signalDate,
+      plannedEntryDate,
+    });
+  } catch (error) {
+    console.error('Failed to fetch screener signals:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╤Б╨╕╨│╨╜╨░╨╗╨╛╨▓ ╤Б╨║╤А╨╕╨╜╨╡╤А╨░.' });
+  }
+});
+
+app.get('/api/screener/diagnostics', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    const [latest] = await db
+      .select({ summary: ingestionLogs.summary, details: ingestionLogs.errorDetails, startedAt: ingestionLogs.startedAt })
+      .from(ingestionLogs)
+      .where(and(eq(ingestionLogs.sourceCode, 'screener'), eq(ingestionLogs.runType, 'signal-funnel')))
+      .orderBy(desc(ingestionLogs.id))
+      .limit(1);
+    const payload = Array.isArray(latest?.details) ? latest.details[0] : null;
+    res.json({ diagnostics: payload, summary: latest?.summary ?? null, generatedAt: latest?.startedAt ?? null });
+  } catch (error) {
+    console.error('Failed to fetch screener diagnostics:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╨┤╨╕╨░╨│╨╜╨╛╤Б╤В╨╕╨║╨╕ ╤Б╨╕╨│╨╜╨░╨╗╨╛╨▓.' });
+  }
+});
+
+app.post('/api/screener/refresh', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const result = await refreshDailyScreener(dataset);
+    res.json(result);
+  } catch (error) {
+    console.error('Failed to refresh screener:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨┐╨╡╤А╨╡╤Б╤З╤С╤В╨░ ╨╡╨╢╨╡╨┤╨╜╨╡╨▓╨╜╤Л╤Е ╤Б╨╕╨│╨╜╨░╨╗╨╛╨▓.' });
+  }
+});
+
+app.get('/api/screener/signals/:id', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╣ ╨╕╨┤╨╡╨╜╤В╨╕╤Д╨╕╨║╨░╤В╨╛╤А ╤Б╨╕╨│╨╜╨░╨╗╨░.' });
+    }
+    const dataset = await loadMarketDataset();
+    const detail = await getSignalDetailPayload(dataset, id);
+    if (!detail) {
+      return res.status(404).json({ error: '╨б╨╕╨│╨╜╨░╨╗ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜.' });
+    }
+    res.json(detail);
+  } catch (error) {
+    console.error('Failed to fetch signal detail:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╨║╨░╤А╤В╨╛╤З╨║╨╕ ╤Б╨╕╨│╨╜╨░╨╗╨░.' });
+  }
+});
+
+// Strategies
+app.get('/api/strategies', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    const rows = await db.select().from(strategies);
+    res.json(rows);
+  } catch (error) {
+    console.error('Failed to fetch strategies:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╤Б╨┐╨╕╤Б╨║╨░ ╨│╨╕╨┐╨╛╤В╨╡╨╖.' });
+  }
+});
+
+app.patch('/api/strategies/:code/status', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const code = String(req.params.code).toUpperCase();
+    const allowed = ['Research', 'Data Blocked', 'Failed', 'Promising', 'OOS Confirmed', 'Monitoring', 'Archived'];
+    const status = String(req.body?.status ?? '');
+    const note = String(req.body?.note ?? '').trim();
+    const experimentCode = String(req.body?.experimentCode ?? '').trim() || null;
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ error: '╨Э╨╡╨┤╨╛╨┐╤Г╤Б╤В╨╕╨╝╤Л╨╣ ╤Б╤В╨░╤В╤Г╤Б ╤Б╤В╤А╨░╤В╨╡╨│╨╕╨╕.' });
+    }
+    if (!note) {
+      return res.status(400).json({ error: '╨Ф╨╗╤П ╨░╤Г╨┤╨╕╤В╨░ ╤А╨╡╤И╨╡╨╜╨╕╤П ╤Г╨║╨░╨╢╨╕╤В╨╡ ╨┐╨╛╤П╤Б╨╜╨╡╨╜╨╕╨╡ (note).' });
+    }
+
+    const result = await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(strategies).where(eq(strategies.code, code)).limit(1);
+      if (!current) return { kind: 'not_found' as const };
+      if (!canTransitionStrategyStatus(current.status, current.isClosed, status)) return { kind: 'closed' as const };
+
+      if (status === 'OOS Confirmed') {
+        if (!experimentCode) return { kind: 'missing_evidence' as const };
+        const [experiment] = await tx
+          .select()
+          .from(researchExperiments)
+          .where(and(
+            eq(researchExperiments.strategyCode, code),
+            eq(researchExperiments.experimentCode, experimentCode),
+            or(
+              eq(researchExperiments.userUid, req.user!.uid),
+              eq(researchExperiments.userUid, 'default-workspace'),
+              eq(researchExperiments.userUid, 'system-seed')
+            )
+          ))
+          .limit(1);
+        if (!experiment) return { kind: 'evidence_not_found' as const };
+        const checklist = experiment.confirmationChecklist as Record<string, unknown> | null;
+        const requiredChecks = [
+          'positiveNetExpectancy',
+          'sufficientTrades',
+          'positiveOosResult',
+          'noSingleTickerDependency',
+          'noSingleYearDependency',
+          'survivesCostStress',
+          'survivesBestTradeRemoval',
+          'noOverfittingGap',
+        ];
+        if (!checklist || !requiredChecks.every((key) => checklist[key] === true)) {
+          return { kind: 'evidence_incomplete' as const };
+        }
+        const trainMetrics = experiment.trainMetrics as { meanTradeReturnPct?: number } | null;
+        const testMetrics = experiment.testMetrics as {
+          netReturnPct?: number;
+          meanTradeReturnPct?: number;
+          sharpeRatio?: number;
+          tradesCount?: number;
+        } | null;
+        if (!hasCompleteOosEvidence({
+          totalTrades: experiment.tradesCount,
+          trainMeanTradeReturnPct: trainMetrics?.meanTradeReturnPct,
+          testNetReturnPct: testMetrics?.netReturnPct,
+          testMeanTradeReturnPct: testMetrics?.meanTradeReturnPct,
+          testSharpeRatio: testMetrics?.sharpeRatio,
+          testTrades: testMetrics?.tradesCount,
+        })) {
+          return { kind: 'evidence_incomplete' as const };
+        }
+      }
+
+      const [updated] = await tx
+        .update(strategies)
+        .set({
+          status,
+          statusEvidenceExperimentCode: status === 'OOS Confirmed' ? experimentCode : null,
+          updatedAt: new Date(),
+        })
+        .where(eq(strategies.code, code))
+        .returning();
+      await tx.insert(strategyStatusHistory).values({
+        strategyCode: code,
+        previousStatus: current.status,
+        newStatus: status,
+        recommendedStatus: current.recommendedStatus,
+        experimentCode: status === 'OOS Confirmed' ? experimentCode : null,
+        note,
+        userUid: req.user!.uid,
+      });
+      return { kind: 'updated' as const, updated };
+    });
+
+    if (result.kind === 'not_found') return res.status(404).json({ error: '╨б╤В╤А╨░╤В╨╡╨│╨╕╤П ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜╨░.' });
+    if (result.kind === 'closed') return res.status(409).json({ error: '╨Ч╨░╨║╤А╤Л╤В╤Г╤О ╨│╨╕╨┐╨╛╤В╨╡╨╖╤Г ╨╜╨╡╨╗╤М╨╖╤П ╨▓╨╡╤А╨╜╤Г╤В╤М ╨▓ ╨░╨║╤В╨╕╨▓╨╜╤Л╨╣ ╤Б╤В╨░╤В╤Г╤Б ╨▒╨╡╨╖ ╨╛╤В╨┤╨╡╨╗╤М╨╜╨╛╨│╨╛ ╨┐╤А╨╛╤Ж╨╡╤Б╤Б╨░ ╨┐╨╛╨▓╤В╨╛╤А╨╜╨╛╨│╨╛ ╨╛╤В╨║╤А╤Л╤В╨╕╤П.' });
+    if (result.kind === 'missing_evidence') {
+      return res.status(400).json({ error: '╨Ф╨╗╤П OOS Confirmed ╨╜╨╡╨╛╨▒╤Е╨╛╨┤╨╕╨╝╨╛ ╤Г╨║╨░╨╖╨░╤В╤М experimentCode ╤Б╨╛╤Е╤А╨░╨╜╤С╨╜╨╜╨╛╨│╨╛ ╤Н╨║╤Б╨┐╨╡╤А╨╕╨╝╨╡╨╜╤В╨░.' });
+    }
+    if (result.kind === 'evidence_not_found') {
+      return res.status(404).json({ error: '╨н╨║╤Б╨┐╨╡╤А╨╕╨╝╨╡╨╜╤В ╨┤╨╗╤П ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╤П ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜ ╨▓ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╨╛╨╝ ╤А╨╡╨╡╤Б╤В╤А╨╡ ╤Н╤В╨╛╨╣ ╤Б╤В╤А╨░╤В╨╡╨│╨╕╨╕.' });
+    }
+    if (result.kind === 'evidence_incomplete') {
+      return res.status(422).json({ error: 'TEST-╨┤╨╛╨║╨░╨╖╨░╤В╨╡╨╗╤М╤Б╤В╨▓╨░ ╤Н╨║╤Б╨┐╨╡╤А╨╕╨╝╨╡╨╜╤В╨░ ╨╜╨╡ ╨┐╤А╨╛╤Е╨╛╨┤╤П╤В ╨┤╨╡╨╣╤Б╤В╨▓╤Г╤О╤Й╨╕╨╣ ╤З╨╡╨║-╨╗╨╕╤Б╤В ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╤П. ╨б╤В╨░╤В╤Г╤Б OOS Confirmed ╨╜╨╡ ╨╕╨╖╨╝╨╡╨╜╤С╨╜.' });
+    }
+    updateCachedStrategyLifecycle(code, {
+      status: result.updated.status,
+      recommendedStatus: result.updated.recommendedStatus,
+      statusEvidenceExperimentCode: result.updated.statusEvidenceExperimentCode,
+    });
+    res.json(result.updated);
+  } catch (error) {
+    console.error('Failed to update strategy status:', error);
+    res.status(500).json({ error: '╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨╛╨▒╨╜╨╛╨▓╨╕╤В╤М ╤Б╤В╨░╤В╤Г╤Б ╤Б╤В╤А╨░╤В╨╡╨│╨╕╨╕.' });
+  }
+});
+
+app.get('/api/strategies/:code/status-history', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const code = String(req.params.code).toUpperCase();
+    const history = await db
+      .select()
+      .from(strategyStatusHistory)
+      .where(eq(strategyStatusHistory.strategyCode, code))
+      .orderBy(desc(strategyStatusHistory.createdAt));
+    res.json(history);
+  } catch (error) {
+    console.error('Failed to fetch strategy status history:', error);
+    res.status(500).json({ error: '╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨╖╨░╨│╤А╤Г╨╖╨╕╤В╤М ╨╕╤Б╤В╨╛╤А╨╕╤О ╤Б╤В╨░╤В╤Г╤Б╨╛╨▓ ╤Б╤В╤А╨░╤В╨╡╨│╨╕╨╕.' });
+  }
+});
+
+// Backtest Engine
+app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const body = req.body as BacktestRequest;
+    if (!body?.strategyCode || !body?.params || !body?.dateFrom || !body?.dateTo || !body?.trainEndDate) {
+      return res.status(400).json({ error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╤Б╤В╤А╨░╤В╨╡╨│╨╕╤О, ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╨╕ ╨┐╨╡╤А╨╕╨╛╨┤ TRAIN/TEST.' });
+    }
+    if (body.trainEndDate <= body.dateFrom || body.trainEndDate >= body.dateTo) {
+      return res.status(400).json({ error: '╨У╤А╨░╨╜╨╕╤Ж╨░ TRAIN/TEST ╨┤╨╛╨╗╨╢╨╜╨░ ╨╜╨░╤Е╨╛╨┤╨╕╤В╤М╤Б╤П ╤Б╤В╤А╨╛╨│╨╛ ╨▓╨╜╤Г╤В╤А╨╕ ╨┐╨╡╤А╨╕╨╛╨┤╨░ ╨╕╤Б╤Б╨╗╨╡╨┤╨╛╨▓╨░╨╜╨╕╤П.' });
+    }
+    if (
+      body.multipleTestingTrials !== undefined &&
+      (!Number.isInteger(body.multipleTestingTrials) || body.multipleTestingTrials < 1 || body.multipleTestingTrials > 10000)
+    ) {
+      return res.status(400).json({ error: '╨з╨╕╤Б╨╗╨╛ ╨╕╤Б╨┐╤Л╤В╨░╨╜╨╕╨╣ ╨┤╨╛╨╗╨╢╨╜╨╛ ╨▒╤Л╤В╤М ╤Ж╨╡╨╗╤Л╨╝ ╤З╨╕╤Б╨╗╨╛╨╝ ╨╛╤В 1 ╨┤╨╛ 10000.' });
+    }
+
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const strat = dataset.strategiesList.find((s) => s.code === body.strategyCode);
+    if (!strat) {
+      return res.status(404).json({ error: '╨Т╤Л╨▒╤А╨░╨╜╨╜╨░╤П ╤Б╤В╤А╨░╤В╨╡╨│╨╕╤П ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜╨░.' });
+    }
+
+    const paramsHash = hashBacktestParams(body);
+    const prevMatches = await db
+      .select()
+      .from(researchExperiments)
+      .where(and(
+        eq(researchExperiments.paramsHash, paramsHash),
+        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
+      ))
+      .orderBy(desc(researchExperiments.createdAt))
+      .limit(1);
+
+    const existingForStrat =
+      prevMatches[0] ??
+      (strat.isClosed
+        ? (
+            await db
+              .select()
+              .from(researchExperiments)
+              .where(and(
+                eq(researchExperiments.strategyCode, body.strategyCode),
+                or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
+              ))
+              .orderBy(desc(researchExperiments.createdAt))
+              .limit(1)
+          )[0]
+        : undefined);
+
+    if ((strat.isClosed || prevMatches.length > 0) && !body.forceRerunClosed) {
+      return res.status(409).json({
+        warningType: strat.isClosed ? 'CLOSED_HYPOTHESIS' : 'DUPLICATE_EXPERIMENT',
+        message: strat.isClosed
+          ? `${strat.name} ╤П╨▓╨╗╤П╨╡╤В╤Б╤П ╨╖╨░╨║╤А╤Л╤В╨╛╨╣ ╨╕╤Б╤Б╨╗╨╡╨┤╨╛╨▓╨░╤В╨╡╨╗╤М╤Б╨║╨╛╨╣ ╨│╨╕╨┐╨╛╤В╨╡╨╖╨╛╨╣ (${strat.closedReason ?? '╨╛╤В╤А╨╕╤Ж╨░╤В╨╡╨╗╤М╨╜╤Л╨╡ ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В╤Л ╨▓ ╤А╨╡╨╡╤Б╤В╤А╨╡'}). ╨Я╨╛╨▓╤В╨╛╤А╨╜╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╤В╤А╨╡╨▒╤Г╨╡╤В ╤П╨▓╨╜╨╛╨│╨╛ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╤П.`
+          : `╨Р╨╜╨░╨╗╨╛╨│╨╕╤З╨╜╨░╤П ╨║╨╛╨╜╤Д╨╕╨│╤Г╤А╨░╤Ж╨╕╤П (${prevMatches[0].experimentCode}, ╤Б╤В╨░╤В╤Г╤Б ${prevMatches[0].status}) ╤Г╨╢╨╡ ╨╖╨░╤Д╨╕╨║╤Б╨╕╤А╨╛╨▓╨░╨╜╨░ ╨▓ ╤А╨╡╨╡╤Б╤В╤А╨╡ ╨╕╤Б╤Б╨╗╨╡╨┤╨╛╨▓╨░╨╜╨╕╨╣.`,
+        previousExperiment: existingForStrat ?? null,
+      });
+    }
+
+    const [{ value: trialsCount }] = await db
+      .select({ value: count() })
+      .from(researchExperiments)
+      .where(and(
+        eq(researchExperiments.strategyCode, body.strategyCode),
+        or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
+      ));
+
+    const result = runBacktestOnDataset(dataset, {
+      ...body,
+      // A grid-selected run contributes the actual grid size; prior saved experiments are cumulative.
+      multipleTestingTrials: Math.max(1, trialsCount + (body.multipleTestingTrials ?? 1)),
+    });
+    if (existingForStrat) {
+      result.duplicateWarning = {
+        exists: true,
+        previousCode: existingForStrat.experimentCode,
+        previousDate: existingForStrat.createdAt.toISOString().slice(0, 10),
+        previousStatus: existingForStrat.status,
+        isNegative: existingForStrat.isNegativeResult,
+      };
+    }
+
+    const tariff = body.brokerTariffId ? getBrokerTariff(body.brokerTariffId) : null;
+    const effectivePerSideBps = Number(
+      (((body.commissionBuyBps + body.commissionSellBps) / 2) + (body.exchangeFeeBps ?? 0)).toFixed(2)
+    );
+
+    await db.insert(researchExperiments).values({
+      experimentCode: result.experimentCode,
+      strategyCode: result.strategyCode,
+      strategyVersion: result.strategyVersion,
+      paramsJson: result.params,
+      paramsHash: result.paramsHash,
+      dateFrom: result.dateFrom,
+      dateTo: result.dateTo,
+      trainEndDate: result.trainEndDate,
+      instrumentsCount: result.instrumentsCount,
+      tradesCount: result.tradesCount,
+      commissionBps: effectivePerSideBps,
+      slippageModel: body.slippageModel,
+      slippageBps: body.slippageBps,
+      trainMetrics: result.trainMetrics,
+      testMetrics: result.testMetrics,
+      yearlyBreakdown: result.yearlyBreakdown,
+      tickerBreakdown: result.tickerBreakdown,
+      costSensitivity: result.costSensitivity,
+      withoutBestTrades: result.withoutBestTrades,
+      status: result.recommendedStatus,
+      confirmationChecklist: result.confirmationChecklist,
+      isNegativeResult: result.isNegativeResult,
+      notes:
+        body.notes?.trim() ||
+        `╨С╤Н╨║╤В╨╡╤Б╤В ${result.strategyCode} (${result.strategyVersion}): ${result.tradesCount} ╤Б╨┤╨╡╨╗╨╛╨║, ╤В╨░╤А╨╕╤Д ${tariff ? tariff.label : `${effectivePerSideBps} ╨▒.╨┐./╤Б╤В╨╛╤А.`}, ╨┐╤А╨╛╤Б╨║╨░╨╗╤М╨╖╤Л╨▓╨░╨╜╨╕╨╡ ${body.slippageModel} (${body.slippageBps} ╨▒.╨┐.).`,
+      userUid: req.user!.uid,
+    });
+
+    res.json(result);
+  } catch (error) {
+    console.error('Backtest error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨▓╤Л╨┐╨╛╨╗╨╜╨╡╨╜╨╕╤П ╨╕╤Б╤В╨╛╤А╨╕╤З╨╡╤Б╨║╨╛╨│╨╛ ╤В╨╡╤Б╤В╨╕╤А╨╛╨▓╨░╨╜╨╕╤П.' });
+  }
+});
+
+// 2D Grid-Search Parameter Optimizer (OOS Heatmap)
+app.post('/api/backtest/grid-search', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const body = req.body as GridSearchRequest;
+    const base = body?.baseRequest;
+    if (
+      !base?.strategyCode ||
+      !base?.params ||
+      !base?.dateFrom ||
+      !base?.dateTo ||
+      !base?.trainEndDate ||
+      !body?.xAxis?.key ||
+      !body?.yAxis?.key
+    ) {
+      return res.status(400).json({ error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╤В╤А╨░╤В╨╡╨│╨╕╨╕ ╨╕ ╨┤╨▓╨╡ ╨╛╤Б╨╕ ╨╛╨┐╤В╨╕╨╝╨╕╨╖╨░╤Ж╨╕╨╕.' });
+    }
+    if (base.trainEndDate <= base.dateFrom || base.trainEndDate >= base.dateTo) {
+      return res.status(400).json({ error: '╨У╤А╨░╨╜╨╕╤Ж╨░ TRAIN/TEST ╨┤╨╛╨╗╨╢╨╜╨░ ╨╜╨░╤Е╨╛╨┤╨╕╤В╤М╤Б╤П ╨▓╨╜╤Г╤В╤А╨╕ ╨┐╨╡╤А╨╕╨╛╨┤╨░ ╨╕╤Б╤Б╨╗╨╡╨┤╨╛╨▓╨░╨╜╨╕╤П.' });
+    }
+    if (body.xAxis.key === body.yAxis.key) {
+      return res.status(400).json({ error: '╨Т╤Л╨▒╨╡╤А╨╕╤В╨╡ ╨┤╨▓╨░ ╤А╨░╨╖╨╜╤Л╤Е ╨┐╨░╤А╨░╨╝╨╡╤В╤А╨░ ╨┤╨╗╤П ╨╛╤Б╨╡╨╣ X ╨╕ Y.' });
+    }
+
+    const xVals = Array.isArray(body.xAxis.values) ? body.xAxis.values.filter((v) => Number.isFinite(v)) : [];
+    const yVals = Array.isArray(body.yAxis.values) ? body.yAxis.values.filter((v) => Number.isFinite(v)) : [];
+    if (xVals.length < 2 || yVals.length < 2 || xVals.length > 6 || yVals.length > 6) {
+      return res.status(400).json({ error: '╨Ъ╨░╨╢╨┤╨░╤П ╨╛╤Б╤М ╤Б╨╡╤В╨║╨╕ ╨┤╨╛╨╗╨╢╨╜╨░ ╤Б╨╛╨┤╨╡╤А╨╢╨░╤В╤М ╨╛╤В 2 ╨┤╨╛ 6 ╨╖╨╜╨░╤З╨╡╨╜╨╕╨╣ (╨╝╨░╨║╤Б╨╕╨╝╤Г╨╝ 36 ╨║╨╛╨╝╨▒╨╕╨╜╨░╤Ж╨╕╨╣).' });
+    }
+
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const strat = dataset.strategiesList.find((s) => s.code === base.strategyCode);
+    if (!strat) {
+      return res.status(404).json({ error: '╨Т╤Л╨▒╤А╨░╨╜╨╜╨░╤П ╤Б╤В╤А╨░╤В╨╡╨│╨╕╤П ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜╨░.' });
+    }
+
+    const result = runGridSearchOptimization(dataset, {
+      baseRequest: base,
+      xAxis: { key: body.xAxis.key, values: xVals },
+      yAxis: { key: body.yAxis.key, values: yVals },
+    });
+    res.json(result);
+  } catch (error) {
+    console.error('Grid search error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨▓╤Л╨┐╨╛╨╗╨╜╨╡╨╜╨╕╤П 2D Grid-Search ╨╛╨┐╤В╨╕╨╝╨╕╨╖╨░╤Ж╨╕╨╕.' });
+  }
+});
+
+// Research Registry
+app.get('/api/research/experiments', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    const rows = await db
+      .select()
+      .from(researchExperiments)
+      .where(or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed')))
+      .orderBy(desc(researchExperiments.createdAt));
+    res.json(rows);
+  } catch (error) {
+    console.error('Failed to fetch experiments:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╤А╨╡╨╡╤Б╤В╤А╨░ ╨╕╤Б╤Б╨╗╨╡╨┤╨╛╨▓╨░╨╜╨╕╨╣.' });
+  }
+});
+
+// Portfolio Simulator
+app.post('/api/portfolio/simulate', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const body = req.body as PortfolioSimRequest;
+    if (
+      !body ||
+      !Number.isFinite(Number(body.initialCapitalRub)) ||
+      Number(body.initialCapitalRub) < 10_000 ||
+      !Array.isArray(body.strategyCodes) ||
+      body.strategyCodes.length === 0 ||
+      !body.dateFrom ||
+      !body.dateTo ||
+      body.dateFrom >= body.dateTo
+    ) {
+      return res.status(400).json({ error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╣ ╨║╨░╨┐╨╕╤В╨░╨╗ (тЙе 10 000 тВ╜), ╨┐╨╡╤А╨╕╨╛╨┤ ╨╕ ╤Е╨╛╤В╤П ╨▒╤Л ╨╛╨┤╨╜╤Г ╤Б╤В╤А╨░╤В╨╡╨│╨╕╤О.' });
+    }
+    const posPct = Number(body.positionSizePct);
+    const maxConc = Number(body.maxConcurrentPositions);
+    if (!Number.isFinite(posPct) || posPct <= 0 || posPct > 100 || !Number.isInteger(maxConc) || maxConc < 1 || maxConc > 50) {
+      return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╣ ╤А╨░╨╖╨╝╨╡╤А ╨┐╨╛╨╖╨╕╤Ж╨╕╨╕ ╨╕╨╗╨╕ ╨╗╨╕╨╝╨╕╤В ╨╛╨┤╨╜╨╛╨▓╤А╨╡╨╝╨╡╨╜╨╜╤Л╤Е ╨┐╨╛╨╖╨╕╤Ж╨╕╨╣.' });
+    }
+
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const simResult = runPortfolioSimulation(dataset, body);
+
+    const effectivePortfolioCommBps = Number(
+      (
+        ((body.commissionBuyBps ?? body.commissionBps) + (body.commissionSellBps ?? body.commissionBps)) /
+          2 +
+        (body.exchangeFeeBps ?? 0)
+      ).toFixed(2)
+    );
+
+    const [saved] = await db
+      .insert(portfolioSimulations)
+      .values({
+        name: String(body.name || `╨Я╨╛╤А╤В╤Д╨╡╨╗╤М ${body.strategyCodes.join('+')}`).slice(0, 120),
+        initialCapitalRub: body.initialCapitalRub,
+        positionSizePct: body.positionSizePct,
+        maxSingleStockPct: body.maxSingleStockPct,
+        maxStrategyPct: body.maxStrategyPct,
+        maxConcurrentPositions: body.maxConcurrentPositions,
+        commissionBps: effectivePortfolioCommBps,
+        slippageBps: body.slippageBps,
+        strategyCodes: body.strategyCodes,
+        dateFrom: body.dateFrom,
+        dateTo: body.dateTo,
+        summaryMetrics: simResult.summaryMetrics,
+        equityCurve: simResult.equityCurve,
+        strategyAttribution: simResult.strategyAttribution,
+        configJson: body,
+        tradesJson: simResult.trades,
+        executedTradesCount: simResult.executedTradesCount,
+        skippedDueToLiquidity: simResult.skippedDueToLiquidity,
+        skippedDueToCapital: simResult.skippedDueToCapital,
+        userUid: req.user!.uid,
+      })
+      .returning();
+
+    res.json({ ...simResult, id: saved.id });
+  } catch (error) {
+    console.error('Portfolio simulation error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╝╨╛╨┤╨╡╨╗╨╕╤А╨╛╨▓╨░╨╜╨╕╤П ╨┐╨╛╤А╤В╤Д╨╡╨╗╤П.' });
+  }
+});
+
+app.get('/api/portfolio/simulations', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const rows = await db
+      .select()
+      .from(portfolioSimulations)
+      .where(or(eq(portfolioSimulations.userUid, req.user!.uid), eq(portfolioSimulations.userUid, 'default-workspace')))
+      .orderBy(desc(portfolioSimulations.createdAt))
+      .limit(15);
+    res.json(rows);
+  } catch (error) {
+    console.error('Failed to fetch portfolio simulations:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╤Б╨╕╨╝╤Г╨╗╤П╤Ж╨╕╨╣ ╨┐╨╛╤А╤В╤Д╨╡╨╗╤П.' });
+  }
+});
+
+app.delete('/api/portfolio/simulations/:id', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const simId = Number(req.params.id);
+    if (!Number.isInteger(simId) || simId <= 0) {
+      return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╣ ╨╕╨┤╨╡╨╜╤В╨╕╤Д╨╕╨║╨░╤В╨╛╤А ╤Б╨╕╨╝╤Г╨╗╤П╤Ж╨╕╨╕.' });
+    }
+    const deleted = await db
+      .delete(portfolioSimulations)
+      .where(and(eq(portfolioSimulations.id, simId), or(eq(portfolioSimulations.userUid, req.user!.uid), eq(portfolioSimulations.userUid, 'default-workspace'))))
+      .returning();
+    if (!deleted.length) {
+      return res.status(404).json({ error: '╨б╨╕╨╝╤Г╨╗╤П╤Ж╨╕╤П ╨┐╨╛╤А╤В╤Д╨╡╨╗╤П ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜╨░.' });
+    }
+    res.json({ ok: true, id: simId });
+  } catch (error) {
+    console.error('Failed to delete portfolio simulation:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╤Г╨┤╨░╨╗╨╡╨╜╨╕╤П ╤Б╨╕╨╝╤Г╨╗╤П╤Ж╨╕╨╕ ╨┐╨╛╤А╤В╤Д╨╡╨╗╤П.' });
+  }
+});
+
+// Data Quality, Sources, Corporate Events, PIT Financials
+app.get('/api/data/overview', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await bootstrapIfNeeded();
+    const [sources, instRows, events, pitRows, logs, barStats] = await Promise.all([
+      db.select().from(dataSources),
+      db.select().from(instruments),
+      db.select().from(corporateEvents).orderBy(desc(corporateEvents.exDate)),
+      db.select().from(pitFinancials).orderBy(desc(pitFinancials.effectiveTradeDate)).limit(500),
+      db.select().from(ingestionLogs).orderBy(desc(ingestionLogs.startedAt)).limit(20),
+      db.execute(sql`
+        SELECT
+          COUNT(*) FILTER (WHERE timeframe = '1d')::int AS total_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1h')::int AS hourly_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'OK')::int AS ok_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'DATA_WARNING')::int AS warning_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'EXCLUDED')::int AS excluded_bars,
+          MIN(trade_date) FILTER (WHERE timeframe = '1d') AS min_date,
+          MAX(trade_date) FILTER (WHERE timeframe = '1d') AS max_date
+        FROM market_bars
+      `),
+    ]);
+
+    res.json({
+      sources,
+      instruments: instRows,
+      corporateEvents: events,
+      pitFinancials: pitRows,
+      ingestionLogs: logs,
+      qualitySummary: barStats.rows[0] ?? {
+        total_bars: 0,
+        hourly_bars: 0,
+        ok_bars: 0,
+        warning_bars: 0,
+        excluded_bars: 0,
+        min_date: '2022-01-03',
+        max_date: '2026-12-01',
+      },
+    });
+  } catch (error) {
+    console.error('Data overview error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╨╝╨╡╤В╨░╨┤╨░╨╜╨╜╤Л╤Е ╨╕ ╨║╨╛╨╜╤В╤А╨╛╨╗╤П ╨║╨░╤З╨╡╤Б╤В╨▓╨░.' });
+  }
+});
+
+app.post('/api/data/sync-moex', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const syncRes = await syncLatestFromMoexIss();
+    const dataset = await loadMarketDataset(true);
+    await refreshDailyScreener(dataset);
+    res.json(syncRes);
+  } catch (error) {
+    console.error('MOEX sync error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╤Б╨╕╨╜╤Е╤А╨╛╨╜╨╕╨╖╨░╤Ж╨╕╨╕ ╤Б MOEX ISS.' });
+  }
+});
+
+app.post('/api/data/sync-moex-full', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    const syncRes = await syncFullHistoricalDataFromMoex({ purgeExisting: true });
+    const dataset = await loadMarketDataset(true);
+    const screenerRes = await refreshDailyScreener(dataset);
+    res.json({ ...syncRes, ...screenerRes });
+  } catch (error) {
+    console.error('MOEX full historical sync error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨┐╨╛╨╗╨╜╨╛╨╣ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╨╕╤Б╤В╨╛╤А╨╕╤З╨╡╤Б╨║╨╕╤Е ╨┤╨░╨╜╨╜╤Л╤Е MOEX ISS.' });
+  }
+});
+
+app.post('/api/data/audit', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const report = await runFullDataQualityAudit();
+    res.json(report);
+  } catch (error) {
+    console.error('Data audit error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨▓╤Л╨┐╨╛╨╗╨╜╨╡╨╜╨╕╤П ╨░╤Г╨┤╨╕╤В╨░ ╨║╨░╤З╨╡╤Б╤В╨▓╨░ ╨┤╨░╨╜╨╜╤Л╤Е.' });
+  }
+});
+
+// In-Memory Cache & Daily Scheduler Endpoints
+app.get('/api/data/cache-status', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    res.json(getMarketCacheStatus());
+  } catch (error) {
+    console.error('Cache status error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╤З╤В╨╡╨╜╨╕╤П ╤Б╨╛╤Б╤В╨╛╤П╨╜╨╕╤П ╨║╤Н╤И╨░.' });
+  }
+});
+
+app.post('/api/data/cache-refresh', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    await loadMarketDataset(true);
+    res.json(getMarketCacheStatus());
+  } catch (error) {
+    console.error('Cache refresh error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П ╨║╤Н╤И╨░ ╨▓ ╨┐╨░╨╝╤П╤В╨╕.' });
+  }
+});
+
+app.get('/api/scheduler/status', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    const status = await getSchedulerStatus();
+    res.json(status);
+  } catch (error) {
+    console.error('Scheduler status error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╤Б╤В╨░╤В╤Г╤Б╨░ ╨┐╨╗╨░╨╜╨╕╤А╨╛╨▓╤Й╨╕╨║╨░.' });
+  }
+});
+
+app.post('/api/scheduler/config', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const enabled = Boolean(req.body?.enabled);
+    const runTimeMsk = String(req.body?.runTimeMsk ?? '19:05').trim();
+    if (!/^\d{2}:\d{2}$/.test(runTimeMsk)) {
+      return res.status(400).json({ error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╨▓╤А╨╡╨╝╤П ╨╖╨░╨┐╤Г╤Б╨║╨░ ╨▓ ╤Д╨╛╤А╨╝╨░╤В╨╡ ╨з╨з:╨Ь╨Ь (╨Ь╨б╨Ъ).' });
+    }
+    const status = await updateSchedulerConfig({ enabled, runTimeMsk });
+    res.json(status);
+  } catch (error) {
+    console.error('Scheduler config error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╤Б╨╛╤Е╤А╨░╨╜╨╡╨╜╨╕╤П ╨╜╨░╤Б╤В╤А╨╛╨╡╨║ ╨┐╨╗╨░╨╜╨╕╤А╨╛╨▓╤Й╨╕╨║╨░.' });
+  }
+});
+
+app.post('/api/scheduler/run-now', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const out = await runSchedulerCycleNow(true);
+    res.json(out);
+  } catch (error) {
+    console.error('Scheduler run-now error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨▓╤Л╨┐╨╛╨╗╨╜╨╡╨╜╨╕╤П ╤Ж╨╕╨║╨╗╨░ ╨┐╨╗╨░╨╜╨╕╤А╨╛╨▓╤Й╨╕╨║╨░.' });
+  }
+});
+
+// Paper Trading Journal CRUD
+app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const rows = await db
+      .select()
+      .from(paperTrades)
+      .where(or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))
+      .orderBy(desc(paperTrades.createdAt))
+      .limit(200);
+    res.json(rows);
+  } catch (error) {
+    console.error('Failed to fetch paper trades:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╨╢╤Г╤А╨╜╨░╨╗╨░ ╨▒╤Г╨╝╨░╨╢╨╜╤Л╤Е ╤Б╨┤╨╡╨╗╨╛╨║.' });
+  }
+});
+
+app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    const secid = String(body.secid ?? '').trim().toUpperCase();
+    const strategyCode = String(body.strategyCode ?? '').trim().toUpperCase();
+    const direction = String(body.direction ?? '');
+    const brokerTariffId = String(body.brokerTariffId ?? 'bcs_trader');
+    const signalDate = String(body.signalDate ?? '');
+    const entryDate = String(body.entryDate ?? '');
+    const plannedEntryPrice = Number(body.plannedEntryPrice);
+    const actualEntryPrice = Number(body.actualEntryPrice);
+    const notionalRub = Number(body.notionalRub);
+    const signalId = body.signalId ? Number(body.signalId) : null;
+    const pairSecid = body.pairSecid ? String(body.pairSecid).trim().slice(0, 40) : null;
+    const notes = String(body.notes ?? '').slice(0, 500);
+
+    if (
+      !/^[A-Z0-9_-]{2,20}$/.test(secid) ||
+      !/^H[1-7]$/.test(strategyCode) ||
+      !['Long', 'Short', 'Pair / Spread'].includes(direction) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(signalDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(entryDate) ||
+      !Number.isFinite(plannedEntryPrice) ||
+      plannedEntryPrice <= 0 ||
+      !Number.isFinite(actualEntryPrice) ||
+      actualEntryPrice <= 0 ||
+      !Number.isFinite(notionalRub) ||
+      notionalRub < 1000
+    ) {
+      return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╨┤╨╡╨╗╨║╨╕ ╨┤╨╗╤П ╨┤╨╜╨╡╨▓╨╜╨╕╨║╨░.' });
+    }
+
+    const tariff = getBrokerTariff(brokerTariffId);
+    const entryCosts = calcTradeExecutionCosts({
+      strategyCode,
+      direction,
+      contractNotionalRub: pairSecid && strategyCode === 'H1' ? actualEntryPrice : null,
+      commissionBuyBps: tariff.commissionBuyBps,
+      commissionSellBps: tariff.commissionSellBps,
+      exchangeFeeBps: tariff.exchangeFeeBps,
+      futuresContractFeeRub: tariff.futuresContractFeeRub,
+    });
+    const commissionRub = Number((notionalRub * (entryCosts.entryAllCommissionBps / 10000)).toFixed(2));
+
+    // Entry slippage vs planned open price (positive means worse fill)
+    const rawSlipRatio =
+      direction === 'Short'
+        ? (plannedEntryPrice - actualEntryPrice) / plannedEntryPrice
+        : (actualEntryPrice - plannedEntryPrice) / plannedEntryPrice;
+    const slippageRub = Number((notionalRub * rawSlipRatio * entryCosts.slippageLegsMultiplier).toFixed(2));
+
+    const [created] = await db
+      .insert(paperTrades)
+      .values({
+        signalId: Number.isInteger(signalId) && signalId! > 0 ? signalId : null,
+        secid,
+        pairSecid,
+        strategyCode,
+        direction,
+        brokerTariffId: tariff.id,
+        signalDate,
+        entryDate,
+        plannedEntryPrice,
+        actualEntryPrice,
+        notionalRub,
+        commissionRub,
+        fundingCostRub: 0,
+        slippageRub,
+        netPnlRub: Number((-commissionRub - slippageRub).toFixed(2)),
+        netReturnPct: Number((((-commissionRub - slippageRub) / notionalRub) * 100).toFixed(3)),
+        status: 'OPEN',
+        notes,
+        userUid: req.user?.uid ?? 'workspace',
+      })
+      .returning();
+
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Create paper trade error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨┐╨╕╤Б╨╕ ╤Б╨┤╨╡╨╗╨║╨╕ ╨▓ ╨┤╨╜╨╡╨▓╨╜╨╕╨║.' });
+  }
+});
+
+app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╣ ╨╕╨┤╨╡╨╜╤В╨╕╤Д╨╕╨║╨░╤В╨╛╤А ╤Б╨┤╨╡╨╗╨║╨╕.' });
+    }
+
+    const [existing] = await db.select().from(paperTrades).where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))).limit(1);
+    if (!existing) {
+      return res.status(404).json({ error: '╨б╨┤╨╡╨╗╨║╨░ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜╨░.' });
+    }
+
+    const actionStatus = String(req.body?.status ?? 'CLOSED');
+    if (actionStatus === 'CANCELLED') {
+      const [updated] = await db
+        .update(paperTrades)
+        .set({ status: 'CANCELLED', closedAt: new Date() })
+        .where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))))
+        .returning();
+      return res.json(updated);
+    }
+
+    const actualExitPrice = Number(req.body?.actualExitPrice);
+    const pairExitPrice = req.body?.pairExitPrice ? Number(req.body.pairExitPrice) : null;
+    const pairEntryPrice = req.body?.pairEntryPrice ? Number(req.body.pairEntryPrice) : null;
+    const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
+
+    if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) {
+      return res.status(400).json({ error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Г╤О ╤Д╨░╨║╤В╨╕╤З╨╡╤Б╨║╤Г╤О ╤Ж╨╡╨╜╤Г ╨╕ ╨┤╨░╤В╤Г ╨╖╨░╨║╤А╤Л╤В╨╕╤П.' });
+    }
+
+    const dataset = await loadMarketDataset();
+    const cbrRate = getKeyRateForDate(dataset, existing.entryDate);
+    const defaultDynamicRepo = cbrRate !== null ? Number((cbrRate + 2.5).toFixed(2)) : 18.5;
+    const fundingRateAnnualPct =
+      req.body?.fundingRateAnnualPct !== undefined
+        ? Math.max(0, Number(req.body.fundingRateAnnualPct))
+        : defaultDynamicRepo;
+
+    const tariff = getBrokerTariff(existing.brokerTariffId);
+    const isPair = existing.direction === 'Pair / Spread';
+    const exitCosts = calcTradeExecutionCosts({
+      strategyCode: existing.strategyCode,
+      direction: existing.direction,
+      contractNotionalRub: pairEntryPrice,
+      commissionBuyBps: tariff.commissionBuyBps,
+      commissionSellBps: tariff.commissionSellBps,
+      exchangeFeeBps: tariff.exchangeFeeBps,
+      futuresContractFeeRub: tariff.futuresContractFeeRub,
+    });
+    const exitCommRub = existing.notionalRub * (exitCosts.exitAllCommissionBps / 10000);
+    const totalCommissionRub = Number((existing.commissionRub + exitCommRub).toFixed(2));
+
+    const calDays = Math.max(
+      1,
+      Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${existing.entryDate}T00:00:00Z`)) / 86400_000)
+    );
+    const borrowFraction = computeTradeBorrowFraction(existing.strategyCode, existing.direction, 0);
+    const fundingCostRub =
+      borrowFraction > 0
+        ? Number((existing.notionalRub * (fundingRateAnnualPct / 100) * (calDays / 365) * borrowFraction).toFixed(2))
+        : 0;
+
+    let grossReturnRatio = 0;
+    if (isPair && (!pairEntryPrice || !pairExitPrice || pairEntryPrice <= 0 || pairExitPrice <= 0)) {
+      grossReturnRatio = actualExitPrice / existing.actualEntryPrice - 1;
+    } else {
+      grossReturnRatio = computeTradeGrossReturnRatio({
+        strategyCode: existing.strategyCode,
+        direction: existing.direction,
+        entryPrice: existing.actualEntryPrice,
+        exitPrice: actualExitPrice,
+        pairEntryPrice,
+        pairExitPrice,
+      });
+    }
+
+    const grossPnlRub = existing.notionalRub * grossReturnRatio;
+    const netPnlRub = Number((grossPnlRub - totalCommissionRub - fundingCostRub - existing.slippageRub).toFixed(2));
+    const netReturnPct = Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
+
+    const [updated] = await db
+      .update(paperTrades)
+      .set({
+        actualExitPrice,
+        plannedExitPrice: actualExitPrice,
+        exitDate,
+        commissionRub: totalCommissionRub,
+        fundingCostRub,
+        netPnlRub,
+        netReturnPct,
+        status: 'CLOSED',
+        notes,
+        closedAt: new Date(),
+      })
+      .where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))))
+      .returning();
+
+    res.json(updated);
+  } catch (error) {
+    console.error('Close paper trade error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨║╤А╤Л╤В╨╕╤П ╨▒╤Г╨╝╨░╨╢╨╜╨╛╨╣ ╤Б╨┤╨╡╨╗╨║╨╕.' });
+  }
+});
+
+app.delete('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╣ ╨╕╨┤╨╡╨╜╤В╨╕╤Д╨╕╨║╨░╤В╨╛╤А ╤Б╨┤╨╡╨╗╨║╨╕.' });
+    }
+    const deleted = await db.delete(paperTrades).where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))).returning({ id: paperTrades.id });
+    if (deleted.length === 0) {
+      return res.status(404).json({ error: '╨б╨┤╨╡╨╗╨║╨░ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜╨░.' });
+    }
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Delete paper trade error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╤Г╨┤╨░╨╗╨╡╨╜╨╕╤П ╤Б╨┤╨╡╨╗╨║╨╕ ╨╕╨╖ ╨┤╨╜╨╡╨▓╨╜╨╕╨║╨░.' });
+  }
+});
+
+// Telegram Daily Digest Alert Settings & Sending
+app.get('/api/alerts/config', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    const [existing] = await db
+      .select()
+      .from(alertSettings)
+      .where(eq(alertSettings.channelType, 'telegram'))
+      .limit(1);
+
+    const botTokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+    if (!existing) {
+      return res.json({
+        channelType: 'telegram',
+        chatId: '',
+        enabled: false,
+        minSignalStrength: 60,
+        onlyOosConfirmed: false,
+        sendTimeMsk: '19:15',
+        botTokenConfigured,
+        lastSentAt: null,
+        lastStatus: botTokenConfigured
+          ? '╨г╨║╨░╨╢╨╕╤В╨╡ Chat ID ╨╕ ╨▓╨║╨╗╤О╤З╨╕╤В╨╡ ╤Г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╤П'
+          : '╨Ф╨╛╨▒╨░╨▓╤М╤В╨╡ ╤Б╨╡╨║╤А╨╡╤В TELEGRAM_BOT_TOKEN ╨▓ ╨┐╨╡╤А╨╡╨╝╨╡╨╜╨╜╤Л╨╡ ╨╛╨║╤А╤Г╨╢╨╡╨╜╨╕╤П ╤Б╨╡╤А╨▓╨╡╤А╨░',
+      });
+    }
+
+    res.json({
+      channelType: existing.channelType,
+      chatId: existing.chatId,
+      enabled: existing.enabled,
+      minSignalStrength: existing.minSignalStrength,
+      onlyOosConfirmed: existing.onlyOosConfirmed,
+      sendTimeMsk: existing.sendTimeMsk,
+      botTokenConfigured,
+      lastSentAt: existing.lastSentAt ? existing.lastSentAt.toISOString() : null,
+      lastStatus: existing.lastStatus,
+    });
+  } catch (error) {
+    console.error('Get alert config error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╨╜╨░╤Б╤В╤А╨╛╨╡╨║ ╤Г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╨╣.' });
+  }
+});
+
+app.post('/api/alerts/config', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const chatId = String(req.body?.chatId ?? '').trim();
+    const enabled = Boolean(req.body?.enabled);
+    const minSignalStrength = Math.max(0, Math.min(100, Number(req.body?.minSignalStrength ?? 60)));
+    const onlyOosConfirmed = Boolean(req.body?.onlyOosConfirmed);
+    const sendTimeMsk = String(req.body?.sendTimeMsk ?? '19:15').trim();
+
+    if (chatId && !/^(-?\d{4,20}|@[a-zA-Z0-9_]{4,32})$/.test(chatId)) {
+      return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╣ Telegram Chat ID (╤Г╨║╨░╨╢╨╕╤В╨╡ ╤З╨╕╤Б╨╗╨╛╨▓╨╛╨╣ ID ╨╕╨╗╨╕ @username ╨║╨░╨╜╨░╨╗╨░).' });
+    }
+    if (!/^\d{2}:\d{2}$/.test(sendTimeMsk)) {
+      return res.status(400).json({ error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╨▓╤А╨╡╨╝╤П ╨╛╤В╨┐╤А╨░╨▓╨║╨╕ ╨▓ ╤Д╨╛╤А╨╝╨░╤В╨╡ ╨з╨з:╨Ь╨Ь (╨Ь╨б╨Ъ).' });
+    }
+
+    const botTokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+    const [saved] = await db
+      .insert(alertSettings)
+      .values({
+        channelType: 'telegram',
+        chatId,
+        enabled,
+        minSignalStrength,
+        onlyOosConfirmed,
+        sendTimeMsk,
+        lastStatus: enabled ? '╨Р╨║╤В╨╕╨▓╨╜╨╛' : '╨Ю╤В╨║╨╗╤О╤З╨╡╨╜╨╛',
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: alertSettings.channelType,
+        set: {
+          chatId,
+          enabled,
+          minSignalStrength,
+          onlyOosConfirmed,
+          sendTimeMsk,
+          lastStatus: enabled ? '╨Э╨░╤Б╤В╤А╨╛╨╣╨║╨╕ ╤Б╨╛╤Е╤А╨░╨╜╨╡╨╜╤Л' : '╨Ю╤В╨║╨╗╤О╤З╨╡╨╜╨╛',
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+
+    res.json({
+      channelType: saved.channelType,
+      chatId: saved.chatId,
+      enabled: saved.enabled,
+      minSignalStrength: saved.minSignalStrength,
+      onlyOosConfirmed: saved.onlyOosConfirmed,
+      sendTimeMsk: saved.sendTimeMsk,
+      botTokenConfigured,
+      lastSentAt: saved.lastSentAt ? saved.lastSentAt.toISOString() : null,
+      lastStatus: saved.lastStatus,
+    });
+  } catch (error) {
+    console.error('Save alert config error:', error);
+    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╤Б╨╛╤Е╤А╨░╨╜╨╡╨╜╨╕╤П ╨╜╨░╤Б╤В╤А╨╛╨╡╨║ Telegram.' });
+  }
+});
+
+app.post('/api/alerts/send-test', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    const [cfg] = await db
+      .select()
+      .from(alertSettings)
+      .where(eq(alertSettings.channelType, 'telegram'))
+      .limit(1);
+
+    const activeSignals = await db
+      .select()
+      .from(screenerSignals)
+      .where(eq(screenerSignals.isActive, true))
+      .orderBy(desc(screenerSignals.signalStrength));
+
+    const dataset = await loadMarketDataset();
+    const latestKeyRatePct =
+      dataset.keyRateSeries.length > 0
+        ? dataset.keyRateSeries[dataset.keyRateSeries.length - 1].ratePct
+        : null;
+
+    const digestText = buildTelegramDigestText(
+      activeSignals,
+      cfg?.minSignalStrength ?? 60,
+      cfg?.onlyOosConfirmed ?? false,
+      latestKeyRatePct
+    );
+
+    if (!botToken) {
+      return res.status(400).json({
+        error: '╨б╨╡╤А╨▓╨╡╤А╨╜╨░╤П ╨┐╨╡╤А╨╡╨╝╨╡╨╜╨╜╨░╤П TELEGRAM_BOT_TOKEN ╨╜╨╡ ╨╖╨░╨┤╨░╨╜╨░. ╨Ф╨╛╨▒╨░╨▓╤М╤В╨╡ ╤В╨╛╨║╨╡╨╜ ╨▒╨╛╤В╨░ ╨▓ Secrets ╨┐╨░╨╜╨╡╨╗╨╕ ╨┐╤А╨╕╨╗╨╛╨╢╨╡╨╜╨╕╤П.',
+        previewText: digestText,
+      });
+    }
+    if (!cfg?.chatId) {
+      return res.status(400).json({
+        error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╨╕ ╤Б╨╛╤Е╤А╨░╨╜╨╕╤В╨╡ Telegram Chat ID ╨┐╨╡╤А╨╡╨┤ ╨╛╤В╨┐╤А╨░╨▓╨║╨╛╨╣.',
+        previewText: digestText,
+      });
+    }
+
+    const tgUrl = `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`;
+    await fetchAllowlistedText(tgUrl, {
+      method: 'POST',
+      timeoutMs: 10000,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: cfg.chatId,
+        text: digestText,
+      }),
+    });
+
+    await db
+      .update(alertSettings)
+      .set({
+        lastSentAt: new Date(),
+        lastStatus: `╨Ю╤В╨┐╤А╨░╨▓╨╗╨╡╨╜╨╛ (${activeSignals.length} ╤Б╨╕╨│╨╜╨░╨╗╨╛╨▓ ╨▓ ╤Б╨▓╨╛╨┤╨║╨╡)`,
+        updatedAt: new Date(),
+      })
+      .where(eq(alertSettings.channelType, 'telegram'));
+
+    res.json({ ok: true, previewText: digestText });
+  } catch (error) {
+    console.error('Telegram send error:', error);
+    res.status(502).json({
+      error: error instanceof Error ? `╨Ю╤И╨╕╨▒╨║╨░ ╨╛╤В╨┐╤А╨░╨▓╨║╨╕ ╨▓ Telegram API: ${error.message}` : '╨Ю╤И╨╕╨▒╨║╨░ ╨╛╤В╨┐╤А╨░╨▓╨║╨╕ ╨▓ Telegram API',
+    });
+  }
+});
+
+/** ╨Ш╨╜╨╕╤Ж╨╕╨░╨╗╨╕╨╖╨╕╤А╤Г╨╡╤В Vite dev middleware ╨╕╨╗╨╕ ╤Б╤В╨░╤В╨╕╤З╨╡╤Б╨║╤Г╤О ╤Б╨▒╨╛╤А╨║╤Г `dist/` ╨╕ ╨╖╨░╨┐╤Г╤Б╨║╨░╨╡╤В ╤Б╨╡╤А╨▓╨╡╤А + ╨┐╨╗╨░╨╜╨╕╤А╨╛╨▓╤Й╨╕╨║ EOD. */
+async function startServer() {
+  // Apply required PostgreSQL schema changes before accepting traffic.
+  await runDatabaseMigrations();
+
+  const port = Number(process.env.PORT ?? 3000);
+  // Hosted preview environments provide PORT and need access through their reverse proxy.
+  // Local runs without PORT remain loopback-only.
+  const host = process.env.HOST ?? (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      // Express owns the HTTP server. Disable the dev-only HMR websocket:
+      // hosted preview proxies do not reliably forward this separate socket.
+      server: { middlewareMode: true, hmr: false, watch: null },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(port, host, () => {
+    console.log(`MOEX-Alpha-Research server listening on ${host}:${port}`);
+    startDailyScheduler();
+    // ╨Р╤Б╨╕╨╜╤Е╤А╨╛╨╜╨╜╤Л╨╣ ╨┐╤А╨╛╨│╤А╨╡╨▓ in-memory ╨║╤Н╤И╨░ ╨┤╨░╤В╨░╤Б╨╡╤В╨░ ╨┐╨╛╤Б╨╗╨╡ ╤Б╤В╨░╤А╤В╨░ HTTP-╤Б╨╡╤А╨▓╨╡╤А╨░
+    ensureMarketRepositorySeeded()
+      .then(() => loadMarketDataset())
+      .catch((err) => console.error('Initial background cache warm-up warning:', err));
+  });
+}
+
+startServer();
