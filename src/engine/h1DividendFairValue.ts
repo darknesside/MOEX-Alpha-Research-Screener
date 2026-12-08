@@ -185,7 +185,7 @@ export function validateH1DividendFairBasis(dataset: MarketDataset, asOfDate: st
   });
   return {
     methodology: 'PIT_forward_dividend_events_discounted_at_CBR_rate_then_carried_to_expiry',
-    dividendAvailabilityDateProxy: 'Smart-Lab last cum (T-1 / buy-until date) is not the actual announcement date; current ticker-page feed contains paid history only',
+    dividendAvailabilityDateProxy: 'Smart-Lab upcoming-dividend calendar: original announcement timestamp unavailable; PIT availability uses the date the calendar was observed (conservative proxy), not the last-cum date',
     asOfDate,
     rateFallbackUsed: rate === null,
     fallbackAnnualRatePct: rate === null ? 16 : null,

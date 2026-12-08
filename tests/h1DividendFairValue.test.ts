@@ -91,7 +91,7 @@ describe('H1 dividend-adjusted fair basis', () => {
     assert.equal(contract.fairValue?.pvDividendsPerShare, Number(expectedPv.toFixed(4)));
     assert.equal(
       result.dividendAvailabilityDateProxy,
-      'Smart-Lab last cum (T-1 / buy-until date) is not the actual announcement date; current ticker-page feed contains paid history only'
+      'Smart-Lab upcoming-dividend calendar: original announcement timestamp unavailable; PIT availability uses the date the calendar was observed (conservative proxy), not the last-cum date'
     );
   });
 
