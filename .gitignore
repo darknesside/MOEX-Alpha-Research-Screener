@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Local recovery artifacts (never commit these)
+server.b64.*
+server.ts.bak
+server.ts.RESTORED
