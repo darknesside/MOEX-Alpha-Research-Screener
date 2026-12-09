@@ -93,6 +93,38 @@ export function resolveTradePnlQuality(params: {
 }
 
 /**
+ * H1 journal sanity check: both spot and FORTS legs should not move by more than
+ * 50% between recorded fills without explicit manual review (e.g. split/scale typo).
+ * This is a data-quality guard, not a market-return cap; flagged trades remain editable
+ * but their realized PnL must not enter performance statistics until verified.
+ */
+export function validateH1PairPriceMovement(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  entryPrice: number;
+  exitPrice: number | null;
+  pairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+}): string | null {
+  if (params.strategyCode !== 'H1' || params.direction !== 'Pair / Spread') return null;
+  const legs = [
+    { name: 'акции', entry: params.entryPrice, exit: params.exitPrice },
+    { name: 'фьючерса', entry: params.pairEntryPrice, exit: params.pairExitPrice },
+  ];
+  for (const leg of legs) {
+    if (leg.exit === null || leg.exit === undefined || leg.entry === null || leg.entry === undefined) continue;
+    if (!Number.isFinite(leg.entry) || leg.entry <= 0 || !Number.isFinite(leg.exit) || leg.exit <= 0) {
+      return `Некорректная цена ${leg.name}: PnL H1 требует положительные фактические цены обеих ног.`;
+    }
+    const move = leg.exit / leg.entry - 1;
+    if (Math.abs(move) > 0.5) {
+      return `Подозрительное движение ${leg.name} более 50% между входом и выходом. Проверьте масштаб/точность фактической цены; PnL оставлен INCOMPLETE.`;
+    }
+  }
+  return null;
+}
+
+/**
  * Единая формула валовой доходности позиции (в долях от начального номинала, 0.05 = +5%):
  * - Long: (exit - entry) / entry
  * - Short: (entry - exit) / entry (линейный P&L от начального номинала, без 1/x искажения)
