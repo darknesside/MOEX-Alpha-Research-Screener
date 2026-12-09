@@ -815,7 +815,7 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
     const openRows = rows.filter((trade) => trade.status === 'OPEN');
     if (!openRows.length) return res.json(rows.map((trade) => ({
       ...trade, unrealizedPnlRub: null,
-      totalPnlRub: trade.status === 'CLOSED' ? trade.netPnlRub : null,
+      totalPnlRub: trade.status === 'CLOSED' && trade.pnlQuality !== 'INCOMPLETE' ? trade.netPnlRub : null,
       markStatus: trade.status === 'CLOSED' ? 'CLOSED' : 'UNPRICED',
     })));
 
@@ -856,7 +856,7 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
     const valued = rows.map((trade) => {
       if (trade.status !== 'OPEN') return {
         ...trade, unrealizedPnlRub: null,
-        totalPnlRub: trade.status === 'CLOSED' ? trade.netPnlRub : null,
+        totalPnlRub: trade.status === 'CLOSED' && trade.pnlQuality !== 'INCOMPLETE' ? trade.netPnlRub : null,
         markStatus: trade.status === 'CLOSED' ? 'CLOSED' : 'UNPRICED',
       };
       const primary = marks.get(trade.secid);
@@ -893,7 +893,7 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
         hedgeRatio: resolvedHedgeRatio,
         hedgeRatioSource: trade.hedgeRatio != null ? 'TRADE' : resolvedHedgeRatio !== null ? 'SOURCE_SIGNAL' : null,
         estimatedPairEntryPrice,
-        pairEntryPriceSource: trade.pairEntryPrice != null ? 'ACTUAL' : estimatedPairEntryPrice !== null ? 'DAILY_OPEN_ESTIMATE' : null,
+        pairEntryPriceSource: trade.pairEntryPrice != null ? (trade.pairEntryPriceSource ?? 'ACTUAL') : estimatedPairEntryPrice !== null ? 'DAILY_OPEN_ESTIMATE' : null,
         markPrice: primary?.close ?? null, pairMarkPrice: paired?.close ?? null,
         markDate: primary?.tradeDate ?? null, pairMarkDate: paired?.tradeDate ?? null,
         markAgeDays: ageDays, pairMarkAgeDays: pairAgeDays,
@@ -1047,6 +1047,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
         plannedEntryPrice,
         actualEntryPrice,
         pairEntryPrice,
+        pairEntryPriceSource: pairEntryPrice !== null ? 'ACTUAL_CAPTURED' : null,
         deviationValue: resolvedDeviationValue,
         hedgeRatio: resolvedHedgeRatio,
         notionalRub,
@@ -1072,28 +1073,82 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╣ ╨╕╨┤╨╡╨╜╤В╨╕╤Д╨╕╨║╨░╤В╨╛╤А ╤Б╨┤╨╡╨╗╨║╨╕.' });
+      return res.status(400).json({ error: 'Некорректный идентификатор сделки.' });
     }
 
-    const [existing] = await db.select().from(paperTrades).where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')))).limit(1);
-    if (!existing) {
-      return res.status(404).json({ error: '╨б╨┤╨╡╨╗╨║╨░ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜╨░.' });
-    }
+    const [existing] = await db.select().from(paperTrades).where(and(
+      eq(paperTrades.id, id),
+      or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))
+    )).limit(1);
+    if (!existing) return res.status(404).json({ error: 'Сделка не найдена.' });
 
     const actionStatus = String(req.body?.status ?? 'CLOSED');
     if (actionStatus === 'CANCELLED') {
-      const [updated] = await db
-        .update(paperTrades)
+      const [updated] = await db.update(paperTrades)
         .set({ status: 'CANCELLED', closedAt: new Date() })
         .where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))))
         .returning();
       return res.json(updated);
     }
 
-    const actualExitPrice = Number(req.body?.actualExitPrice);
     const isPair = existing.direction === 'Pair / Spread';
-    const pairExitPrice = req.body?.pairExitPrice ? Number(req.body.pairExitPrice) : null;
     const requestedPairEntryPrice = req.body?.pairEntryPrice != null ? Number(req.body.pairEntryPrice) : null;
+
+    // Legacy closed pairs can be fully accounted later when the user recovers the actual
+    // historical fill of the missing leg. Never use a daily-open estimate as a real fill.
+    if (existing.status === 'CLOSED') {
+      if (!isPair || existing.pnlQuality !== 'INCOMPLETE' || requestedPairEntryPrice === null) {
+        return res.status(409).json({ error: 'Закрытая сделка не требует изменения. Для восстановления PnL укажите фактическую цену входа второй ноги.' });
+      }
+      if (!Number.isFinite(requestedPairEntryPrice) || requestedPairEntryPrice <= 0) {
+        return res.status(400).json({ error: 'Укажите фактическую цену входа второй ноги > 0.' });
+      }
+      const [sourceSignal] = existing.signalId !== null
+        ? await db.select().from(screenerSignals).where(eq(screenerSignals.id, existing.signalId)).limit(1)
+        : [];
+      const signalMatchesTrade = sourceSignal &&
+        sourceSignal.secid === existing.secid &&
+        sourceSignal.strategyCode === existing.strategyCode &&
+        sourceSignal.direction === existing.direction &&
+        (sourceSignal.pairSecid ?? null) === existing.pairSecid;
+      const signalParams = signalMatchesTrade && sourceSignal.paramsSnapshot && typeof sourceSignal.paramsSnapshot === 'object'
+        ? sourceSignal.paramsSnapshot as Record<string, unknown>
+        : {};
+      const resolvedDeviationValue = existing.deviationValue ?? (signalMatchesTrade ? sourceSignal.deviationValue : null);
+      const resolvedHedgeRatio = existing.hedgeRatio ??
+        (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
+      if (existing.actualExitPrice === null || existing.pairExitPrice === null || resolvedDeviationValue === null ||
+        (existing.strategyCode === 'H7' && (!resolvedHedgeRatio || resolvedHedgeRatio <= 0))) {
+        return res.status(422).json({ error: 'Для восстановления PnL не хватает фактических цен обеих ног, исходного отклонения или hedge ratio. Запись не изменена.' });
+      }
+      const grossReturnRatio = computeTradeGrossReturnRatio({
+        strategyCode: existing.strategyCode,
+        direction: existing.direction,
+        entryPrice: existing.actualEntryPrice,
+        exitPrice: existing.actualExitPrice,
+        pairEntryPrice: requestedPairEntryPrice,
+        pairExitPrice: existing.pairExitPrice,
+        deviationValue: resolvedDeviationValue,
+        hedgeRatio: resolvedHedgeRatio,
+      });
+      const netPnlRub = Number((
+        existing.notionalRub * grossReturnRatio -
+        existing.commissionRub - existing.fundingCostRub - existing.slippageRub
+      ).toFixed(2));
+      const [updated] = await db.update(paperTrades).set({
+        pairEntryPrice: requestedPairEntryPrice,
+        pairEntryPriceSource: 'MANUAL_BACKFILL',
+        deviationValue: existing.deviationValue ?? resolvedDeviationValue,
+        hedgeRatio: existing.hedgeRatio ?? resolvedHedgeRatio,
+        pnlQuality: 'EXACT',
+        netPnlRub,
+        netReturnPct: Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3)),
+      }).where(eq(paperTrades.id, id)).returning();
+      return res.json(updated);
+    }
+
+    const actualExitPrice = Number(req.body?.actualExitPrice);
+    const pairExitPrice = req.body?.pairExitPrice != null ? Number(req.body.pairExitPrice) : null;
     const pairEntryPrice = requestedPairEntryPrice ?? existing.pairEntryPrice ?? null;
     const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
@@ -1101,31 +1156,50 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) {
       return res.status(400).json({ error: 'Укажите корректную фактическую цену выхода и дату закрытия.' });
     }
-    if (isPair && (!pairEntryPrice || pairEntryPrice <= 0 || !pairExitPrice || pairExitPrice <= 0)) {
-      return res.status(400).json({ error: 'Для парной сделки обязательны цены входа и выхода второй ноги. Одноногий fallback запрещён.' });
+    if (isPair && (!Number.isFinite(pairExitPrice) || (pairExitPrice ?? 0) <= 0)) {
+      return res.status(400).json({ error: 'Для закрытия парной сделки обязательна фактическая цена выхода второй ноги.' });
     }
-    if (isPair && (existing.deviationValue === null || existing.deviationValue === undefined)) {
-      return res.status(400).json({ error: 'У старой парной сделки не сохранено исходное отклонение. Нельзя достоверно определить направления ног; сделка не закрыта.' });
+    if (pairEntryPrice !== null && (!Number.isFinite(pairEntryPrice) || pairEntryPrice <= 0)) {
+      return res.status(400).json({ error: 'Фактическая цена входа второй ноги должна быть положительной.' });
     }
-    if (isPair && existing.strategyCode === 'H7' && (!existing.hedgeRatio || existing.hedgeRatio <= 0)) {
-      return res.status(400).json({ error: 'Для H7 не сохранён коэффициент хеджирования. Нельзя корректно рассчитать PnL.' });
-    }
+
+    const [sourceSignal] = isPair && existing.signalId !== null
+      ? await db.select().from(screenerSignals).where(eq(screenerSignals.id, existing.signalId)).limit(1)
+      : [];
+    const signalMatchesTrade = sourceSignal &&
+      sourceSignal.secid === existing.secid &&
+      sourceSignal.strategyCode === existing.strategyCode &&
+      sourceSignal.direction === existing.direction &&
+      (sourceSignal.pairSecid ?? null) === existing.pairSecid;
+    const signalParams = signalMatchesTrade && sourceSignal.paramsSnapshot && typeof sourceSignal.paramsSnapshot === 'object'
+      ? sourceSignal.paramsSnapshot as Record<string, unknown>
+      : {};
+    const resolvedDeviationValue = existing.deviationValue ?? (signalMatchesTrade ? sourceSignal.deviationValue : null);
+    const resolvedHedgeRatio = existing.hedgeRatio ??
+      (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
+
+    const hasCompletePairInputs = !isPair || (
+      pairEntryPrice !== null &&
+      pairExitPrice !== null &&
+      resolvedDeviationValue !== null &&
+      (existing.strategyCode !== 'H7' || (resolvedHedgeRatio !== null && resolvedHedgeRatio > 0))
+    );
 
     const dataset = await loadMarketDataset();
     const cbrRate = getKeyRateForDate(dataset, existing.entryDate);
     const defaultDynamicRepo = cbrRate !== null ? Number((cbrRate + 2.5).toFixed(2)) : 18.5;
-    const fundingRateAnnualPct =
-      req.body?.fundingRateAnnualPct !== undefined
-        ? Math.max(0, Number(req.body.fundingRateAnnualPct))
-        : defaultDynamicRepo;
+    const fundingRateAnnualPct = req.body?.fundingRateAnnualPct !== undefined
+      ? Math.max(0, Number(req.body.fundingRateAnnualPct))
+      : defaultDynamicRepo;
 
     const tariff = getBrokerTariff(existing.brokerTariffId);
     const exitCosts = calcTradeExecutionCosts({
       strategyCode: existing.strategyCode,
       direction: existing.direction,
-      deviationValue: existing.deviationValue ?? 0,
-      hedgeRatio: existing.hedgeRatio,
-      contractNotionalRub: pairEntryPrice,
+      deviationValue: resolvedDeviationValue ?? 0,
+      hedgeRatio: resolvedHedgeRatio,
+      // H1 FORTS exit fee is based on the actual exit contract notional.
+      contractNotionalRub: existing.strategyCode === 'H1' ? pairExitPrice : pairEntryPrice,
       commissionBuyBps: tariff.commissionBuyBps,
       commissionSellBps: tariff.commissionSellBps,
       exchangeFeeBps: tariff.exchangeFeeBps,
@@ -1137,54 +1211,61 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     const exitSlippageRub = existing.notionalRub * (exitCosts.exitSlippageBps / 10000);
     const totalSlippageRub = Number((existing.slippageRub + exitSlippageRub).toFixed(2));
 
-    const calDays = Math.max(
-      1,
-      Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${existing.entryDate}T00:00:00Z`)) / 86400_000)
-    );
-    const borrowFraction = computeTradeBorrowFraction(existing.strategyCode, existing.direction, existing.deviationValue ?? 0, existing.hedgeRatio);
-    const fundingCostRub =
-      borrowFraction > 0
-        ? Number((existing.notionalRub * (fundingRateAnnualPct / 100) * (calDays / 365) * borrowFraction).toFixed(2))
-        : 0;
+    const calDays = Math.max(1, Math.round(
+      (Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${existing.entryDate}T00:00:00Z`)) / 86400_000
+    ));
+    const borrowFraction = isPair && resolvedDeviationValue === null
+      ? 0
+      : computeTradeBorrowFraction(existing.strategyCode, existing.direction, resolvedDeviationValue ?? 0, resolvedHedgeRatio);
+    const fundingCostRub = borrowFraction > 0
+      ? Number((existing.notionalRub * (fundingRateAnnualPct / 100) * (calDays / 365) * borrowFraction).toFixed(2))
+      : 0;
 
-    const grossReturnRatio = computeTradeGrossReturnRatio({
+    const grossReturnRatio = hasCompletePairInputs ? computeTradeGrossReturnRatio({
       strategyCode: existing.strategyCode,
       direction: existing.direction,
       entryPrice: existing.actualEntryPrice,
       exitPrice: actualExitPrice,
       pairEntryPrice,
       pairExitPrice,
-      deviationValue: existing.deviationValue ?? 0,
-      hedgeRatio: existing.hedgeRatio,
-    });
+      deviationValue: resolvedDeviationValue ?? 0,
+      hedgeRatio: resolvedHedgeRatio,
+    }) : null;
 
-    const grossPnlRub = existing.notionalRub * grossReturnRatio;
-    const netPnlRub = Number((grossPnlRub - totalCommissionRub - fundingCostRub - totalSlippageRub).toFixed(2));
-    const netReturnPct = Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
+    const netPnlRub = grossReturnRatio === null ? 0 : Number((
+      existing.notionalRub * grossReturnRatio - totalCommissionRub - fundingCostRub - totalSlippageRub
+    ).toFixed(2));
+    const netReturnPct = grossReturnRatio === null ? 0 : Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
 
-    const [updated] = await db
-      .update(paperTrades)
-      .set({
-        actualExitPrice,
-        pairEntryPrice: isPair ? pairEntryPrice : existing.pairEntryPrice,
-        plannedExitPrice: actualExitPrice,
-        exitDate,
-        commissionRub: totalCommissionRub,
-        fundingCostRub,
-        slippageRub: totalSlippageRub,
-        netPnlRub,
-        netReturnPct,
-        status: 'CLOSED',
-        notes,
-        closedAt: new Date(),
-      })
-      .where(and(eq(paperTrades.id, id), or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))))
-      .returning();
+    const [updated] = await db.update(paperTrades).set({
+      actualExitPrice,
+      pairEntryPrice: isPair ? pairEntryPrice : existing.pairEntryPrice,
+      pairExitPrice: isPair ? pairExitPrice : existing.pairExitPrice,
+      pairEntryPriceSource: isPair && pairEntryPrice !== null
+        ? (existing.pairEntryPriceSource ?? (requestedPairEntryPrice !== null ? 'MANUAL_BACKFILL' : 'ACTUAL_CAPTURED'))
+        : existing.pairEntryPriceSource,
+      deviationValue: existing.deviationValue ?? (resolvedDeviationValue !== null ? resolvedDeviationValue : null),
+      hedgeRatio: existing.hedgeRatio ?? (resolvedHedgeRatio !== null ? resolvedHedgeRatio : null),
+      plannedExitPrice: actualExitPrice,
+      exitDate,
+      commissionRub: totalCommissionRub,
+      fundingCostRub,
+      slippageRub: totalSlippageRub,
+      netPnlRub,
+      netReturnPct,
+      pnlQuality: hasCompletePairInputs ? 'EXACT' : 'INCOMPLETE',
+      status: 'CLOSED',
+      notes,
+      closedAt: new Date(),
+    }).where(and(
+      eq(paperTrades.id, id),
+      or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))
+    )).returning();
 
     res.json(updated);
   } catch (error) {
     console.error('Close paper trade error:', error);
-    res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨║╤А╤Л╤В╨╕╤П ╨▒╤Г╨╝╨░╨╢╨╜╨╛╨╣ ╤Б╨┤╨╡╨╗╨║╨╕.' });
+    res.status(500).json({ error: 'Ошибка закрытия бумажной сделки.' });
   }
 });
 
