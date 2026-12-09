@@ -1247,17 +1247,21 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       const resolvedDeviationValue = existing.deviationValue ?? (signalMatchesTrade ? sourceSignal.deviationValue : null);
       const resolvedHedgeRatio = existing.hedgeRatio ??
         (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
+      const h1PriceValidationError = validateH1PairPriceMovement({
+        strategyCode: existing.strategyCode,
+        direction: existing.direction,
+        entryPrice: existing.actualEntryPrice,
+        exitPrice: existing.actualExitPrice,
+        pairEntryPrice,
+        pairExitPrice,
+      });
       if (existing.actualExitPrice === null || resolvedDeviationValue === null ||
         (existing.strategyCode === 'H7' && (!resolvedHedgeRatio || resolvedHedgeRatio <= 0)) ||
-        validateH1PairPriceMovement({
-          strategyCode: existing.strategyCode,
-          direction: existing.direction,
-          entryPrice: existing.actualEntryPrice,
-          exitPrice: existing.actualExitPrice,
-          pairEntryPrice,
-          pairExitPrice,
-        })) {
-        return res.status(422).json({ error: 'Для восстановления PnL не хватает фактических цен обеих ног, исходного отклонения или hedge ratio. Запись не изменена.' });
+        h1PriceValidationError) {
+        return res.status(422).json({
+          error: h1PriceValidationError ??
+            'Для восстановления PnL не хватает фактических цен обеих ног, исходного отклонения или hedge ratio. Запись не изменена.',
+        });
       }
       const grossReturnRatio = computeTradeGrossReturnRatio({
         strategyCode: existing.strategyCode,
