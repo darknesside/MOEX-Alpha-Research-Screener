@@ -303,7 +303,10 @@ export function evaluateSignalsWithStats(
           params.benchmarkMode === 'cap_weight_basket'
             ? 'equal_weight_basket'
             : (params.benchmarkMode ?? 'equal_weight_basket');
-        const peerMetas = equityMetas.filter((p) => p.sector === inst.sector && p.secid !== inst.secid);
+        const hasClassifiedSector = inst.sector !== 'Не классифицирован';
+        const peerMetas = hasClassifiedSector
+          ? equityMetas.filter((p) => p.sector === inst.sector && p.sector !== 'Не классифицирован' && p.secid !== inst.secid)
+          : [];
         const sectorIdxSecid = SECTOR_INDEX_MAP[inst.sector] ?? 'IMOEX';
 
         let stockRets: number[] = [];
