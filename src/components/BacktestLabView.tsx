@@ -19,6 +19,7 @@ import {
 } from '../types/quant.ts';
 import { DualEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
+import { getInefficiencyMechanism, getStrategyInefficiencyProfile } from '../engine/inefficiencyTaxonomy.ts';
 
 /** Метаданные исследовательской стратегии из базы данных. */
 interface StrategyStatusHistoryRow {
@@ -355,6 +356,32 @@ export function BacktestLabView({
     await executeBacktest(true, cell.params, gridSearchTrials);
   };
 
+  const inefficiencyProfile = currentStrat
+    ? getStrategyInefficiencyProfile(currentStrat.code)
+    : undefined;
+  const primaryMechanism = inefficiencyProfile
+    ? getInefficiencyMechanism(inefficiencyProfile.primaryMechanismId)
+    : undefined;
+  const alternativeMechanisms = inefficiencyProfile?.alternativeMechanismIds
+    .map((id) => getInefficiencyMechanism(id))
+    .filter((mechanism) => mechanism !== undefined) ?? [];
+  const inefficiencyTypeLabels: Record<string, string> = {
+    STRUCTURAL: 'Структурная',
+    BEHAVIORAL: 'Поведенческая',
+    TECHNOLOGICAL: 'Технологическая',
+    INFORMATIONAL: 'Информационная',
+  };
+  const payerLabels: Record<string, string> = {
+    RULE_BOUND_FUND: 'Фонд с обязательными правилами',
+    RISK_CONSTRAINED_MANAGER: 'Управляющий с ограничениями риска',
+    RETAIL_STOP_FLOW: 'Розничный поток стоп-приказов',
+    EMOTIONAL_DISCRETIONARY: 'Эмоциональный дискреционный участник',
+    SLOW_EXECUTOR: 'Медленный исполнитель',
+    WEAK_DATA_PROCESSOR: 'Участник с более слабой обработкой данных',
+    HEDGER_OR_BASIS_TRADER: 'Хеджер / участник торговли базисом',
+    OTHER_OR_UNKNOWN: 'Другой / пока неизвестно',
+  };
+
   return (
     <div className="space-y-6">
       {/* Hypothesis Selector Bar */}
@@ -416,6 +443,60 @@ export function BacktestLabView({
           })}
         </div>
       </div>
+
+      {currentStrat && inefficiencyProfile && primaryMechanism && (
+        <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Паспорт источника неэффективности · {currentStrat.code}</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Исследовательская причинная гипотеза, а не установленный факт о контрагентах.</p>
+            </div>
+            <span className="text-[11px] font-medium px-2 py-1 rounded bg-amber-50 text-amber-800">Доказанность: гипотеза</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded border border-slate-200 p-3 space-y-1">
+              <div className="text-[11px] uppercase tracking-wide text-slate-500">Основной тип</div>
+              <div className="text-sm font-semibold text-slate-900">{inefficiencyTypeLabels[primaryMechanism.type] ?? primaryMechanism.type}</div>
+              <div className="text-sm font-medium text-slate-800">{primaryMechanism.label}</div>
+              <p className="text-xs text-slate-600">{primaryMechanism.mechanism}</p>
+            </div>
+            <div className="rounded border border-slate-200 p-3 space-y-1">
+              <div className="text-[11px] uppercase tracking-wide text-slate-500">Кто может быть контрагентом / плательщиком</div>
+              <ul className="list-disc pl-4 text-xs text-slate-700">
+                {primaryMechanism.payer.map((payer) => <li key={payer}>{payerLabels[payer] ?? payer}</li>)}
+              </ul>
+              <p className="text-[11px] text-slate-500">По одним OHLCV нельзя достоверно определить личность или тип фактического контрагента.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded border border-slate-200 p-3">
+              <div className="text-xs font-semibold text-slate-800 mb-2">Что должно подтвердить гипотезу</div>
+              <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600">
+                {primaryMechanism.confirmingEvidence.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </div>
+            <div className="rounded border border-slate-200 p-3">
+              <div className="text-xs font-semibold text-slate-800 mb-2">Что её опровергнет</div>
+              <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600">
+                {primaryMechanism.falsification.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </div>
+          </div>
+          {alternativeMechanisms.length > 0 && (
+            <div>
+              <div className="text-xs font-semibold text-slate-800 mb-2">Альтернативные объяснения</div>
+              <div className="flex flex-wrap gap-2">
+                {alternativeMechanisms.map((mechanism) => (
+                  <span key={mechanism.id} className="text-[11px] border border-slate-200 rounded px-2 py-1 text-slate-700">
+                    {inefficiencyTypeLabels[mechanism.type]} · {mechanism.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          <p className="text-xs text-slate-600">{inefficiencyProfile.note}</p>
+        </div>
+      )}
 
       <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
