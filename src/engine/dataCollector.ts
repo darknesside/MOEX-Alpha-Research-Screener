@@ -1898,18 +1898,35 @@ export async function syncLatestFromMoexIss(): Promise<{
   const errorDetails: string[] = [];
 
   const fromDate = new Date(Date.now() - 25 * 86400_000).toISOString().slice(0, 10);
+  const existingEquityCoverage = await db
+    .select({
+      secid: marketBars.secid,
+      firstDate: sql<string>`MIN(${marketBars.tradeDate})`,
+    })
+    .from(marketBars)
+    .where(and(
+      eq(marketBars.timeframe, '1d'),
+      inArray(marketBars.secid, equitySpecs.map((spec) => spec.secid))
+    ))
+    .groupBy(marketBars.secid);
+  const firstDateBySecid = new Map(existingEquityCoverage.map((row) => [row.secid, row.firstDate]));
   let latestEquityTradeDate = '';
   const spotCloseByDate = new Map<string, Map<string, number>>();
 
   await runPool([...equitySpecs, ...indexSpecs], 6, async (spec) => {
     if (!VALID_SECID.test(spec.secid)) return;
     try {
+      // Newly discovered securities must receive full history before they can contribute
+      // to multi-year backtests; existing instruments only need the rolling incremental window.
+      const firstStoredDate = firstDateBySecid.get(spec.secid);
+      const specFromDate =
+        firstStoredDate && firstStoredDate <= spec.listingStartDate ? fromDate : spec.listingStartDate;
       const rows = await fetchMoexHistoryPaginated(
         spec.moexEngine!,
         spec.moexMarket!,
         spec.moexBoard!,
         spec.secid,
-        fromDate
+        specFromDate
       );
       sourceReached = true;
       const closeMap = new Map<string, number>();
@@ -2002,7 +2019,10 @@ export async function syncLatestFromMoexIss(): Promise<{
 
   // Also refresh recent hourly candles + CBR USD/RUB + commodities
   try {
-    const activeEquities = equitySpecs.map((s) => s.secid);
+    // Keep hourly ingestion on the curated liquid list; the expanded TQBR universe is daily-first.
+    const activeEquities = UNIVERSE_SPECS.filter(
+      (s) => (s.assetType === 'stock' || s.assetType === 'pref') && s.isActive
+    ).map((s) => s.secid);
     const hourly = await fetchHourlyIntradayCandles(activeEquities);
     const hourlyFutures = await fetchHourlyFuturesCandles(futSpecs);
     fetched += hourly.length + hourlyFutures.length;
