@@ -8,6 +8,14 @@ import { useApi } from '../context/ApiContext.tsx';
 import { AlertConfigRow, PaperTradeRow } from '../types/quant.ts';
 import { getBrokerTariff } from '../engine/brokerTariffs.ts';
 
+const toMoscowDateTimeInput = (value: string | null | undefined) => value
+  ? new Date(new Date(value).getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 16)
+  : '';
+const fromMoscowDateTimeInput = (value: string) => value ? `${value}:00+03:00` : null;
+const formatMoscowExecutionTime = (value: string | null | undefined) => value
+  ? new Date(value).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' МСК'
+  : 'время не записано';
+
 /** Компонент журнала бумажных сделок и управления ежедневными уведомлениями в Telegram. */
 export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string }) {
   const { apiFetch } = useApi();
@@ -137,6 +145,12 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
       plannedExitPrice: numberOrNull('plannedExitPrice'),
       actualExitPrice: numberOrNull('actualExitPrice'),
       pairExitPrice: numberOrNull('pairExitPrice'),
+      primaryEntryAt: fromMoscowDateTimeInput(editDraft.primaryEntryAt ?? ''),
+      pairEntryAt: fromMoscowDateTimeInput(editDraft.pairEntryAt ?? ''),
+      primaryExitAt: fromMoscowDateTimeInput(editDraft.primaryExitAt ?? ''),
+      pairExitAt: fromMoscowDateTimeInput(editDraft.pairExitAt ?? ''),
+      primaryQuantity: numberOrNull('primaryQuantity'),
+      pairQuantity: numberOrNull('pairQuantity'),
       notionalRub: requiredNumber('notionalRub'),
       commissionRub: requiredNumber('commissionRub'),
       fundingCostRub: requiredNumber('fundingCostRub'),
@@ -365,6 +379,16 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                         <div className="font-semibold text-slate-900">
                           {tr.secid} {tr.pairSecid ? `/ ${tr.pairSecid}` : ''}
                         </div>
+                        {tr.direction === 'Pair / Spread' && tr.pairSecid && (() => {
+                          const primaryLong = tr.strategyCode === 'H1' ? (tr.deviationValue ?? 0) > 0 : (tr.deviationValue ?? 0) <= 0;
+                          const primarySide = primaryLong ? 'LONG' : 'SHORT';
+                          const pairSide = primaryLong ? 'SHORT' : 'LONG';
+                          return <div className="mt-1 space-y-1 text-[10px] font-sans text-slate-600">
+                            <div><b className={primaryLong ? 'text-emerald-700' : 'text-rose-700'}>{primarySide}</b> {tr.secid}: {tr.actualEntryPrice} → {tr.actualExitPrice ?? '—'} · {tr.primaryQuantity ?? 'кол-во не записано'}</div>
+                            <div><b className={primaryLong ? 'text-rose-700' : 'text-emerald-700'}>{pairSide}</b> {tr.pairSecid}: {tr.pairEntryPrice ?? '—'} → {tr.pairExitPrice ?? '—'} · {tr.pairQuantity ?? 'кол-во не записано'}</div>
+                            <div className="text-slate-400">Вход: {formatMoscowExecutionTime(tr.primaryEntryAt)} / {formatMoscowExecutionTime(tr.pairEntryAt)} · Выход: {formatMoscowExecutionTime(tr.primaryExitAt)} / {formatMoscowExecutionTime(tr.pairExitAt)}</div>
+                          </div>;
+                        })()}
                         <div className="text-[11px] text-slate-500 font-sans">
                           {tr.strategyCode} · {getBrokerTariff(tr.brokerTariffId).broker}
                         </div>
@@ -432,6 +456,12 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                 plannedExitPrice: tr.plannedExitPrice == null ? '' : String(tr.plannedExitPrice),
                                 actualExitPrice: tr.actualExitPrice == null ? '' : String(tr.actualExitPrice),
                                 pairExitPrice: tr.pairExitPrice == null ? '' : String(tr.pairExitPrice),
+                                primaryEntryAt: toMoscowDateTimeInput(tr.primaryEntryAt),
+                                pairEntryAt: toMoscowDateTimeInput(tr.pairEntryAt),
+                                primaryExitAt: toMoscowDateTimeInput(tr.primaryExitAt),
+                                pairExitAt: toMoscowDateTimeInput(tr.pairExitAt),
+                                primaryQuantity: tr.primaryQuantity == null ? '' : String(tr.primaryQuantity),
+                                pairQuantity: tr.pairQuantity == null ? '' : String(tr.pairQuantity),
                                 notionalRub: String(tr.notionalRub),
                                 commissionRub: String(tr.commissionRub),
                                 fundingCostRub: String(tr.fundingCostRub),
@@ -503,6 +533,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               ['plannedExitPrice', 'План выхода', 'number'],
                               ['actualExitPrice', 'Факт выхода', 'number'],
                               ['pairExitPrice', `Выход ${tr.pairSecid ?? '2-й ноги'}`, 'number'],
+                              ['primaryQuantity', `Количество ${tr.secid} (акции)`, 'number'],
+                              ['pairQuantity', `Количество ${tr.pairSecid ?? '2-й ноги'} (шт./контракты)`, 'number'],
                               ['notionalRub', 'Номинал ₽', 'number'],
                               ['commissionRub', 'Комиссия ₽', 'number'],
                               ['fundingCostRub', 'РЕПО / заём ₽', 'number'],
@@ -517,6 +549,18 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                   onChange={(e) => setEditDraft((draft) => ({ ...draft, [key]: e.target.value }))}
                                   className="min-w-0 border border-slate-300 rounded px-2 py-1.5 font-mono bg-white text-slate-900"
                                 />
+                              </label>
+                            ))}
+                            {([
+                              ['primaryEntryAt', `Время входа ${tr.secid} (МСК)`],
+                              ['pairEntryAt', `Время входа ${tr.pairSecid ?? '2-й ноги'} (МСК)`],
+                              ['primaryExitAt', `Время выхода ${tr.secid} (МСК)`],
+                              ['pairExitAt', `Время выхода ${tr.pairSecid ?? '2-й ноги'} (МСК)`],
+                            ] as const).map(([key, label]) => (
+                              <label key={key} className="flex flex-col gap-1 text-slate-600">{label}
+                                <input type="datetime-local" value={editDraft[key] ?? ''}
+                                  onChange={(e) => setEditDraft((draft) => ({ ...draft, [key]: e.target.value }))}
+                                  className="min-w-0 border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-900" />
                               </label>
                             ))}
                             <label className="flex flex-col gap-1 text-slate-600">
