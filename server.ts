@@ -1074,9 +1074,12 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       commissionSellBps: tariff.commissionSellBps,
       exchangeFeeBps: tariff.exchangeFeeBps,
       futuresContractFeeRub: tariff.futuresContractFeeRub,
+      slippageBpsPerSide: 3,
     });
     const exitCommRub = existing.notionalRub * (exitCosts.exitAllCommissionBps / 10000);
     const totalCommissionRub = Number((existing.commissionRub + exitCommRub).toFixed(2));
+    const exitSlippageRub = existing.notionalRub * (exitCosts.exitSlippageBps / 10000);
+    const totalSlippageRub = Number((existing.slippageRub + exitSlippageRub).toFixed(2));
 
     const calDays = Math.max(
       1,
@@ -1100,7 +1103,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     });
 
     const grossPnlRub = existing.notionalRub * grossReturnRatio;
-    const netPnlRub = Number((grossPnlRub - totalCommissionRub - fundingCostRub - existing.slippageRub).toFixed(2));
+    const netPnlRub = Number((grossPnlRub - totalCommissionRub - fundingCostRub - totalSlippageRub).toFixed(2));
     const netReturnPct = Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
 
     const [updated] = await db
@@ -1112,6 +1115,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         exitDate,
         commissionRub: totalCommissionRub,
         fundingCostRub,
+        slippageRub: totalSlippageRub,
         netPnlRub,
         netReturnPct,
         status: 'CLOSED',
