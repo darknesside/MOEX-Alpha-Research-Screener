@@ -427,6 +427,12 @@ export interface PaperTradeRow {
   actualEntryPrice: number;
   pairEntryPrice: number | null;
   pairExitPrice: number | null;
+  primaryEntryAt: string | null;
+  pairEntryAt: string | null;
+  primaryExitAt: string | null;
+  pairExitAt: string | null;
+  primaryQuantity: number | null;
+  pairQuantity: number | null;
   pnlQuality: 'EXACT' | 'INCOMPLETE';
   deviationValue: number | null;
   hedgeRatio: number | null;
