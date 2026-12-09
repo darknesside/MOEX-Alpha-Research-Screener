@@ -1340,32 +1340,63 @@ export function runBacktestOnDataset(
     };
   });
 
-  const buildCapacityScenarios = (sample: InternalTrade[]) => {
+  const buildCapacityScenarios = (sample: InternalTrade[], windowStartIdx: number, windowEndIdx: number) => {
     const coefficient = Math.max(0, Math.min(100, req.marketImpactCoefficientBps ?? 10));
     return [1, 3, 5, 10].map((participationPct) => {
-      const capitalLimits = sample
-        .filter((trade) => trade.avgDailyTurnoverRub > 0 && trade.slotWeight > 0)
+      const eligibleTrades = sample.filter((trade) => trade.avgDailyTurnoverRub > 0 && trade.slotWeight > 0);
+      const capitalLimits = eligibleTrades
         .map((trade) => trade.avgDailyTurnoverRub * participationPct / 100 / trade.slotWeight)
         .filter((value) => Number.isFinite(value) && value > 0)
         .sort((a, b) => a - b);
       if (capitalLimits.length === 0) {
-        return { participationPct, estimatedCapitalRub: null, minimumCapitalRub: null, medianCapitalRub: null, estimatedImpactBps: null, sampleTrades: 0 };
+        return {
+          participationPct,
+          estimatedCapitalRub: null,
+          minimumCapitalRub: null,
+          medianCapitalRub: null,
+          estimatedImpactBps: null,
+          capacityAdjustedNetReturnPct: null,
+          capacityAdjustedSharpeRatio: null,
+          sampleTrades: 0,
+        };
       }
       const p10 = capitalLimits[Math.floor((capitalLimits.length - 1) * 0.1)];
       const median = capitalLimits[Math.floor((capitalLimits.length - 1) * 0.5)];
+      const impactByTrade = eligibleTrades.map((trade) => {
+        const actualParticipationPct = p10 * trade.slotWeight / trade.avgDailyTurnoverRub * 100;
+        return coefficient * Math.sqrt(Math.max(0, actualParticipationPct));
+      });
+      const averageImpactBps = impactByTrade.reduce((sum, value) => sum + value, 0) / impactByTrade.length;
+      const impactAdjustedTrades = eligibleTrades.map((trade, index) => {
+        const impactBps = impactByTrade[index];
+        return {
+          ...trade,
+          entrySlippageBps: trade.entrySlippageBps + impactBps,
+          exitSlippageBps: trade.exitSlippageBps + impactBps,
+          slippageBpsTotal: trade.slippageBpsTotal + impactBps * 2,
+          netReturnPct: trade.netReturnPct - impactBps * 2 / 100,
+        };
+      });
+      const impactAdjustedMetrics = calcMetrics(
+        impactAdjustedTrades,
+        totalDates,
+        windowStartIdx,
+        windowEndIdx
+      );
       return {
         participationPct,
         estimatedCapitalRub: Number(p10.toFixed(0)),
         minimumCapitalRub: Number(capitalLimits[0].toFixed(0)),
         medianCapitalRub: Number(median.toFixed(0)),
-        // Square-root impact assumption: coefficient is the one-side impact at 1% ADV.
-        estimatedImpactBps: Number((coefficient * Math.sqrt(participationPct)).toFixed(2)),
+        estimatedImpactBps: Number(averageImpactBps.toFixed(2)),
+        capacityAdjustedNetReturnPct: impactAdjustedMetrics.netReturnPct,
+        capacityAdjustedSharpeRatio: impactAdjustedMetrics.sharpeRatio,
         sampleTrades: capitalLimits.length,
       };
     });
   };
-  const capacityScenarios = buildCapacityScenarios(trades);
-  const testCapacityScenarios = buildCapacityScenarios(testTrades);
+  const capacityScenarios = buildCapacityScenarios(trades, 0, lastDateIdx);
+  const testCapacityScenarios = buildCapacityScenarios(testTrades, testStartIdx, lastDateIdx);
   const breakEvenCommissionBps = (() => {
     for (let i = 1; i < testCostSensitivity.length; i++) {
       const previous = testCostSensitivity[i - 1];
