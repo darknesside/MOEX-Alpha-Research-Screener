@@ -1724,6 +1724,20 @@ export function BacktestLabView({
             </div>
           </div>
 
+          <div className="bg-white border border-slate-200 rounded-md p-4">
+            <h4 className="text-sm font-semibold text-slate-900 mb-3">Годовые результаты TEST/OOS</h4>
+            <p className="text-[11px] text-slate-500 mb-2">Только holdout-период после границы TRAIN. MTM учитывает все позиции TEST, которые были открыты в соответствующем календарном году.</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs font-mono tabular-nums">
+                <thead><tr className="border-b border-slate-200 text-slate-500 font-sans"><th className="text-left py-1.5">Год</th><th className="text-right">Сигналов</th><th className="text-right">Сделок</th><th className="text-right">Netto</th><th className="text-right">P&amp;L ₽*</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">{(result.testYearlyBreakdown ?? []).map((year) => (
+                  <tr key={year.year}><td className="py-1.5">{year.year}</td><td className="text-right">{year.signalsCount}</td><td className="text-right">{year.tradesCount}</td><td className={`text-right font-semibold ${year.netReturnPct > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{year.netReturnPct.toFixed(2)}%</td><td className="text-right">{year.estimatedProfitRub == null ? '—' : Math.round(year.estimatedProfitRub).toLocaleString('ru-RU') + ' ₽'}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <p className="text-[10px] text-slate-500 mt-2">* На том же фиксированном капитале, который выбран в настройках. Годовой P&amp;L не реинвестируется.</p>
+          </div>
+
           {/* Per-Trade Cost Breakdown Ledger (Section 6.3) */}
           {result.sampleTrades && result.sampleTrades.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-md p-4">
