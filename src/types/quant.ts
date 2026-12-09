@@ -511,6 +511,8 @@ export interface CacheStatusInfo {
   instrumentsCount: number;
   dailyBarsCount: number;
   hourlyBarsCount: number;
+  hourlyH1PairsCount: number;
+  hourlyH1MatchedBarsCount: number;
   latestHourlyBarAt: string | null;
   keyRatePointsCount: number;
   latestKeyRatePct: number | null;
