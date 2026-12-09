@@ -177,6 +177,25 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0005_paper_trade_incomplete_close_accounting.sql');
     }
 
+    const nullablePnlColumns = await client.query<{ nullable_count: number }>(
+      `SELECT COUNT(*) FILTER (WHERE is_nullable = 'YES')::int AS nullable_count
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'paper_trades'
+         AND column_name = ANY($1::text[])`,
+      [['net_pnl_rub', 'net_return_pct']],
+    );
+    if ((nullablePnlColumns.rows[0]?.nullable_count ?? 0) !== 2) {
+      const nullablePnlSql = await readFile(
+        new URL('./migrations/0006_nullable_incomplete_trade_pnl.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(nullablePnlSql);
+      console.info('Applied database migration: 0006_nullable_incomplete_trade_pnl.sql');
+    } else {
+      console.info('Database migration already applied: 0006_nullable_incomplete_trade_pnl.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
