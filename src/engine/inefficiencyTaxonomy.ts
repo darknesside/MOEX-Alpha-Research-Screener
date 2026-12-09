@@ -61,6 +61,26 @@ export const INEFFICIENCY_MECHANISMS: readonly InefficiencyMechanism[] = [
     evidence: 'HYPOTHESIS',
   },
   {
+    id: 'basis-carry-convergence',
+    type: 'STRUCTURAL',
+    label: 'Схождение базиса и стоимость переноса',
+    mechanism: 'Базис фьючерса относительно спота может сходиться к справедливой стоимости по мере приближения экспирации; отклонения связаны со ставкой фондирования, дивидендами, стоимостью займа, маржой и спросом на хеджирование.',
+    payer: ['HEDGER_OR_BASIS_TRADER', 'RISK_CONSTRAINED_MANAGER'],
+    confirmingEvidence: ['Синхронизированные цены спота и фьючерса', 'Сопоставление базиса с carry-моделью с учётом ставки, дивидендов и срока до экспирации', 'Сходимость базиса к экспирации после комиссий, спреда и фондирования'],
+    falsification: ['Базис не сходится после учёта стоимости переноса', 'Отклонение объясняется ограничениями поставки, ликвидностью или ошибкой спецификации контракта', 'Результат исчезает при реальном роллировании фьючерсов'],
+    evidence: 'HYPOTHESIS',
+  },
+  {
+    id: 'relative-value-flow-dislocation',
+    type: 'STRUCTURAL',
+    label: 'Временный дисбаланс потоков в связанных активах',
+    mechanism: 'Вынужденный или несинхронный поток заявок в одной бумаге может временно раздвигать относительную цену экономически связанных активов, после чего спред частично нормализуется.',
+    payer: ['RISK_CONSTRAINED_MANAGER', 'HEDGER_OR_BASIS_TRADER', 'OTHER_OR_UNKNOWN'],
+    confirmingEvidence: ['Синхронные котировки и данные потока заявок по обеим ногам', 'Дисбаланс глубины/агрессивных сделок преимущественно в одной ноге', 'Стабильная нормализация спреда вне обучающей выборки'],
+    falsification: ['Спред отражает устойчивое изменение фундаментальной стоимости', 'Нет независимых данных о потоке или ликвидности', 'Сходимость исчезает после bid-ask, задержки и short constraints'],
+    evidence: 'HYPOTHESIS',
+  },
+  {
     id: 'risk-limit-liquidation',
     type: 'STRUCTURAL',
     label: 'Вынужденное сокращение риска',
@@ -129,9 +149,9 @@ export const INEFFICIENCY_MECHANISMS: readonly InefficiencyMechanism[] = [
 export const STRATEGY_INEFFICIENCY_PROFILES: readonly StrategyInefficiencyProfile[] = [
   {
     strategyCode: 'H1',
-    primaryMechanismId: 'index-rebalance-flow',
+    primaryMechanismId: 'basis-carry-convergence',
     alternativeMechanismIds: ['risk-limit-liquidation', 'execution-latency'],
-    note: 'Basis convergence is primarily a relative-pricing/hedging hypothesis; do not assume index funds are the actual counterparty without flow evidence.',
+    note: 'H1 is a basis/carry and hedging hypothesis. Index-fund flows are not assumed to be the counterparty; test actual basis and hedging evidence.',
   },
   {
     strategyCode: 'H2',
@@ -165,9 +185,9 @@ export const STRATEGY_INEFFICIENCY_PROFILES: readonly StrategyInefficiencyProfil
   },
   {
     strategyCode: 'H7',
-    primaryMechanismId: 'cross-market-information-diffusion',
+    primaryMechanismId: 'relative-value-flow-dislocation',
     alternativeMechanismIds: ['attention-herding', 'risk-limit-liquidation'],
-    note: 'Pair spread convergence may reflect common-factor or temporary flow effects; cointegration alone does not identify the payer.',
+    note: 'Pair spread convergence may reflect temporary relative-value flow dislocations; cointegration alone does not identify the payer.',
   },
 ] as const;
 
