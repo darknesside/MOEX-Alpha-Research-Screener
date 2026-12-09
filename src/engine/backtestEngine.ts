@@ -623,7 +623,7 @@ function executeTradeCore(
     missingEntryBars: number;
     missingPairEntryBars: number;
   };
-}
+} {
   const holdingDays = Math.max(1, req.params.holdingDays);
   const fixedRateAnnualPct = Math.max(0, req.fundingRateAnnualPct ?? 18.0);
   const fundingMode = req.fundingMode ?? 'cbr_dynamic';
