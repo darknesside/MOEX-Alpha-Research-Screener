@@ -366,6 +366,11 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                         <div className="text-[11px] text-slate-500 font-sans">
                           {tr.strategyCode} · {getBrokerTariff(tr.brokerTariffId).broker}
                         </div>
+                        {tr.status === 'CLOSED' && tr.pnlQuality === 'INCOMPLETE' && (
+                          <div className="text-[10px] text-amber-700 font-sans">
+                            PnL исключён из статистики — проверьте фактические цены
+                          </div>
+                        )}
                         {tr.status === 'OPEN' && (
                           <div className="text-[10px] text-slate-400 font-sans">
                             {tr.markStatus === 'CURRENT' ? `Котировка: ${tr.markDate ?? '—'}` : tr.markStatus === 'ESTIMATED_ENTRY' ? `Оценка: ${tr.markDate ?? '—'} · вход второй ноги восстановлен по open дневной свечи (${tr.estimatedPairEntryPrice?.toFixed(2) ?? '—'})` : tr.markStatus === 'STALE' ? `Устарела: ${tr.markDate ?? '—'}` : 'Нет надёжной оценки'}
