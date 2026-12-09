@@ -6,7 +6,10 @@
  * in the hourly dataset. It measures synchronized basis dislocations and
  * applies a conservative indicative two-leg cost hurdle only.
  */
+import { getKeyRateForDate } from './marketCache.ts';
 import type { MarketDataset, BarPoint } from './marketCache.ts';
+import { calculateH1DividendAdjustedFairBasis, getKnownForwardDividends } from './h1DividendFairValue.ts';
+import { calcDaysToQuarterlyFortsExpiry, getNextQuarterlyFortsExpiry } from './moexCalendar.ts';
 
 export interface HourlyH1Options {
   lookbackBars?: number;
@@ -24,7 +27,11 @@ export interface HourlyH1PairDiagnostic {
   spotPrice: number;
   futurePricePerShare: number;
   basisPct: number;
-  rollingMeanBasisPct: number;
+  fairBasisPct: number;
+  excessBasisPct: number;
+  rollingMeanExcessBasisPct: number;
+  knownDividendCount: number;
+  rateFallbackUsed: boolean;
   basisDeviationBps: number;
   zScore: number;
   averageSpotTurnoverRub: number;
@@ -80,7 +87,7 @@ export function evaluateHourlyH1Diagnostics(
   const instruments = dataset.instrumentsBySecid;
   const limitations = [
     'Исследовательская диагностика, не торговый сигнал и не команда на исполнение.',
-    'Внутридневная fair value пока не корректирует базис на PIT-дивиденды.',
+    'PIT-дивиденды учитываются по announcementDate источника; исходная временная метка объявления может быть недоступна.',
     'Издержки ориентировочные: комиссия, проскальзывание и сбор за фьючерс; стакан и market impact не моделируются.',
     'В часовой склейке пока нет идентификатора конкретного квартального контракта для точного моделирования ролловера.',
   ];
@@ -119,10 +126,13 @@ export function evaluateHourlyH1Diagnostics(
       }
 
       const historyTimes = timestamps.slice(-(lookbackBars + 1));
-      const basisHistory: number[] = [];
+      const excessBasisHistory: number[] = [];
       const spotHistory: BarPoint[] = [];
       const futureHistory: BarPoint[] = [];
       let invalid = false;
+      let currentFairBasisPct = 0;
+      let currentKnownDividendCount = 0;
+      let currentRateFallbackUsed = false;
       for (const timestamp of historyTimes) {
         const spotBar = spotMap.get(timestamp)!;
         const futureBar = futureMap.get(timestamp)!;
@@ -131,24 +141,60 @@ export function evaluateHourlyH1Diagnostics(
           invalid = true;
           break;
         }
-        basisHistory.push((futureBar.close / future.lotSize / spotBar.close - 1) * 100);
+        const valuationDate = timestamp.slice(0, 10);
+        const annualRatePct = getKeyRateForDate(dataset, valuationDate);
+        const rateFallbackUsed = annualRatePct === null;
+        const effectiveRatePct = annualRatePct ?? 16;
+        const expiryDate = getNextQuarterlyFortsExpiry(valuationDate);
+        const daysToExpiry = calcDaysToQuarterlyFortsExpiry(valuationDate);
+        const dividendData = getKnownForwardDividends(
+          dataset,
+          spot.secid,
+          valuationDate,
+          expiryDate,
+          spot.currency
+        );
+        if (dividendData.conflictingDividendDates > 0) {
+          invalid = true;
+          break;
+        }
+        const fairValue = calculateH1DividendAdjustedFairBasis({
+          spotPrice: spotBar.close,
+          annualRatePct: effectiveRatePct,
+          daysToExpiry,
+          dividends: dividendData.knownDividends.map((event) => ({
+            amountPerShare: event.valueNumeric,
+            daysToExDate: Math.max(0, Math.round(
+              (Date.parse(`${event.exDate}T00:00:00Z`) - Date.parse(`${valuationDate}T00:00:00Z`)) / 86_400_000
+            )),
+          })),
+        });
+        if (!fairValue) {
+          invalid = true;
+          break;
+        }
+        const rawBasisPct = (futureBar.close / future.lotSize / spotBar.close - 1) * 100;
+        excessBasisHistory.push(rawBasisPct - fairValue.dividendAdjustedFairBasisPct);
         spotHistory.push(spotBar);
         futureHistory.push(futureBar);
+        currentFairBasisPct = fairValue.dividendAdjustedFairBasisPct;
+        currentKnownDividendCount = dividendData.knownDividends.length;
+        currentRateFallbackUsed = rateFallbackUsed;
       }
-      if (invalid || basisHistory.length !== lookbackBars + 1) {
+      if (invalid || excessBasisHistory.length !== lookbackBars + 1) {
         insufficientHistoryPairs++;
         continue;
       }
 
-      const currentBasis = basisHistory[basisHistory.length - 1];
-      const reference = basisHistory.slice(0, -1);
+      const currentExcessBasis = excessBasisHistory[excessBasisHistory.length - 1];
+      const reference = excessBasisHistory.slice(0, -1);
       const rollingMean = mean(reference);
       const sd = standardDeviation(reference, rollingMean);
       if (sd <= 1e-8) {
         insufficientHistoryPairs++;
         continue;
       }
-      const deviationPct = currentBasis - rollingMean;
+      const deviationPct = currentExcessBasis - rollingMean;
       const zScore = deviationPct / sd;
       if (Math.abs(zScore) < zThreshold) continue;
       zScoreThresholdPassed++;
@@ -185,8 +231,12 @@ export function evaluateHourlyH1Diagnostics(
         timestamp: historyTimes[historyTimes.length - 1],
         spotPrice: Number(spotPrice.toFixed(4)),
         futurePricePerShare: Number(futurePricePerShare.toFixed(4)),
-        basisPct: Number(currentBasis.toFixed(4)),
-        rollingMeanBasisPct: Number(rollingMean.toFixed(4)),
+        basisPct: Number(((futureHistory[futureHistory.length - 1].close / future.lotSize / spotPrice - 1) * 100).toFixed(4)),
+        fairBasisPct: Number(currentFairBasisPct.toFixed(4)),
+        excessBasisPct: Number(currentExcessBasis.toFixed(4)),
+        rollingMeanExcessBasisPct: Number(rollingMean.toFixed(4)),
+        knownDividendCount: currentKnownDividendCount,
+        rateFallbackUsed: currentRateFallbackUsed,
         basisDeviationBps: Number(basisDeviationBps.toFixed(2)),
         zScore: Number(zScore.toFixed(2)),
         averageSpotTurnoverRub: Math.round(recentSpotTurn),
