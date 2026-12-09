@@ -384,7 +384,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               }}
                               className="text-amber-700 hover:text-amber-900 font-medium"
                             >
-                              Внести цену входа
+                              Восстановить цены
                             </button>
                           )}
                           <button
