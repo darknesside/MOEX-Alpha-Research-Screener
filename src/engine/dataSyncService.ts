@@ -33,13 +33,13 @@ let state: AutoDataSyncStatus = {
 };
 
 async function findLastSuccessfulSync(): Promise<Date | null> {
-  const rows = await db
+  const [latest] = await db
     .select({ status: ingestionLogs.status, finishedAt: ingestionLogs.finishedAt })
     .from(ingestionLogs)
     .where(inArray(ingestionLogs.runType, ['MANUAL_SYNC', 'INCREMENTAL_SYNC']))
     .orderBy(desc(ingestionLogs.id))
-    .limit(50);
-  return rows.find((row) => row.status === 'SUCCESS')?.finishedAt ?? null;
+    .limit(1);
+  return latest?.status === 'SUCCESS' ? latest.finishedAt : null;
 }
 
 export function getAutoDataSyncStatus(): AutoDataSyncStatus {
@@ -71,8 +71,10 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
       if (!result.sourceReached || result.errors > 0) {
         throw new Error(result.summary || 'Источник данных недоступен или синхронизация завершилась с ошибками');
       }
-      const dataset = await loadMarketDataset(true);
-      await refreshDailyScreener(dataset);
+      if (result.inserted > 0) {
+        const dataset = await loadMarketDataset(true);
+        await refreshDailyScreener(dataset);
+      }
       const completedAt = new Date();
       state = {
         state: 'CURRENT',
