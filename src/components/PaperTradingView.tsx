@@ -343,8 +343,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right font-semibold ${
-                          (tr.status === 'OPEN' ? tr.unrealizedPnlRub : tr.netPnlRub) != null &&
-                          (tr.status === 'OPEN' ? tr.unrealizedPnlRub! : tr.netPnlRub) >= 0
+                          (tr.status === 'OPEN' ? (tr.unrealizedPnlRub ?? 0) : (tr.netPnlRub ?? 0)) >= 0
                             ? 'text-emerald-700' : 'text-rose-700'
                         }`}
                       >
