@@ -72,6 +72,7 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
         throw new Error(result.summary || 'Источник данных недоступен или синхронизация завершилась с ошибками');
       }
       if (result.inserted > 0) {
+        state = { ...state, message: `Получено ${result.fetched} баров, добавлено ${result.inserted}. Обновляем кэш и сигналы скринера` };
         const dataset = await loadMarketDataset(true);
         await refreshDailyScreener(dataset);
       }
