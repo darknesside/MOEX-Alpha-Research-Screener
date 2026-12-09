@@ -28,6 +28,7 @@ import {
 import { pitPeriodRank } from './moexCalendar.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
+import { discoverMoexTqbrEquities } from './moexUniverse.ts';
 
 const VALID_SECID = /^[A-Z0-9._-]{1,20}$/;
 const HISTORY_START_DATE = '2022-01-03';
@@ -1259,7 +1260,28 @@ async function fetchHourlyFuturesCandles(
   }));
 }
 
+
+/**
+ * Combines the curated research universe (futures, indices, macro assets and known sector labels)
+ * with the current TQBR equity list. Unknown sector labels are explicit: H2 must not build
+ * peer baskets from unrelated securities merely because their sector metadata is unavailable.
+ */
+async function getResearchUniverseSpecs(): Promise<InstrumentUniverseSpec[]> {
+  try {
+    const discovered = await discoverMoexTqbrEquities();
+    const configured = new Map(UNIVERSE_SPECS.map((spec) => [spec.secid, spec]));
+    for (const spec of discovered) {
+      if (!configured.has(spec.secid)) configured.set(spec.secid, spec);
+    }
+    return Array.from(configured.values());
+  } catch (error) {
+    console.warn('MOEX TQBR universe discovery failed; using curated fallback universe:', error);
+    return UNIVERSE_SPECS;
+  }
+}
+
 async function seedStaticMetadata() {
+  const universeSpecs = await getResearchUniverseSpecs();
   const sourcesSeed = [
     {
       code: 'MOEX_ISS_TQBR',
@@ -1542,7 +1564,7 @@ async function seedStaticMetadata() {
       });
   }
 
-  for (const spec of UNIVERSE_SPECS) {
+  for (const spec of universeSpecs) {
     await db
       .insert(instruments)
       .values({
@@ -1591,6 +1613,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
 }> {
   const startedAt = new Date();
   await seedStaticMetadata();
+  const universeSpecs = await getResearchUniverseSpecs();
 
   if (options?.purgeExisting) {
     // Purge all legacy bars/events/PIT/experiments and stale instruments outside UNIVERSE_SPECS
@@ -1599,7 +1622,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
     await db.delete(pitFinancials);
     await db.delete(rawMarketData);
     await db.delete(researchExperiments);
-    await db.delete(instruments).where(notInArray(instruments.secid, UNIVERSE_SPECS.map((u) => u.secid)));
+    await db.delete(instruments).where(notInArray(instruments.secid, universeSpecs.map((u) => u.secid)));
   }
 
   let fetched = 0;
@@ -1610,7 +1633,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   const spotCloseByDate = new Map<string, Map<string, number>>();
 
   // 1. Equities & Indices & CNYRUB from MOEX ISS
-  const moexSpecs = UNIVERSE_SPECS.filter((s) => s.moexEngine && s.moexMarket && s.moexBoard);
+  const moexSpecs = universeSpecs.filter((s) => s.moexEngine && s.moexMarket && s.moexBoard);
   await runPool(moexSpecs, 6, async (spec) => {
     try {
       const rawRows = await fetchMoexHistoryPaginated(
@@ -1688,7 +1711,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   }
 
   // 3. Global Commodities (Brent, Gold, Silver, Copper, Palladium, Aluminum, NatGas)
-  const commSpecs = UNIVERSE_SPECS.filter((s) => s.yahooSymbol);
+  const commSpecs = universeSpecs.filter((s) => s.yahooSymbol);
   await runPool(commSpecs, 4, async (comm) => {
     try {
       const bars = await fetchYahooCommodity(comm.secid, comm.yahooSymbol!, HISTORY_START_DATE);
@@ -1701,7 +1724,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   });
 
   // 4. Single-Stock Futures (stitched real MOEX RFUD contracts, pooled across 4 concurrent underlyings)
-  const futSpecs = UNIVERSE_SPECS.filter((s) => s.assetType === 'future' && s.futPrefix);
+  const futSpecs = universeSpecs.filter((s) => s.assetType === 'future' && s.futPrefix);
   await runPool(futSpecs, 4, async (fut) => {
     try {
       const spotMap = spotCloseByDate.get(fut.underlyingSecid ?? 'SBER') ?? new Map<string, number>();
@@ -1860,7 +1883,9 @@ export async function syncLatestFromMoexIss(): Promise<{
   summary: string;
 }> {
   const startedAt = new Date();
-  const equitySpecs = UNIVERSE_SPECS.filter(
+  await seedStaticMetadata();
+  const universeSpecs = await getResearchUniverseSpecs();
+  const equitySpecs = universeSpecs.filter(
     (s) => (s.assetType === 'stock' || s.assetType === 'pref') && s.isActive
   );
   const indexSpecs = UNIVERSE_SPECS.filter((s) => s.assetType === 'index');
