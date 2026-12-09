@@ -152,6 +152,7 @@ export function SignalCardModal({
   const [paperOpen, setPaperOpen] = useState(false);
   const [paperNotional, setPaperNotional] = useState(500000);
   const [paperPrice, setPaperPrice] = useState<number>(0);
+  const [paperPairPrice, setPaperPairPrice] = useState<string>('');
   const [paperNotes, setPaperNotes] = useState('');
   const [paperSaving, setPaperSaving] = useState(false);
   const [paperFeedback, setPaperFeedback] = useState<string | null>(null);
@@ -171,6 +172,7 @@ export function SignalCardModal({
         if (!cancelled) {
           setData(res);
           setPaperPrice(res.signal.plannedEntryPrice || res.signal.closePrice);
+          setPaperPairPrice('');
         }
       })
       .catch((err) => {
@@ -186,6 +188,17 @@ export function SignalCardModal({
 
   const handleBookPaperTrade = async () => {
     if (!data) return;
+    const pairEntryPrice = data.signal.pairSecid ? Number(paperPairPrice) : null;
+    const rawHedgeRatio = data.signal.paramsSnapshot.hedgeRatio;
+    const hedgeRatio = typeof rawHedgeRatio === 'number' ? rawHedgeRatio : null;
+    if (data.signal.pairSecid && (!Number.isFinite(pairEntryPrice) || pairEntryPrice! <= 0)) {
+      setPaperFeedback(`Укажите фактическую цену входа второй ноги ${data.signal.pairSecid}.`);
+      return;
+    }
+    if (data.signal.strategyCode === 'H7' && (!hedgeRatio || hedgeRatio <= 0)) {
+      setPaperFeedback('В данных сигнала H7 отсутствует коэффициент хеджирования. Сначала обновите сигналы после новой версии.');
+      return;
+    }
     setPaperSaving(true);
     setPaperFeedback(null);
     try {
@@ -202,6 +215,9 @@ export function SignalCardModal({
           entryDate: data.signal.plannedEntryDate,
           plannedEntryPrice: data.signal.plannedEntryPrice || data.signal.closePrice,
           actualEntryPrice: paperPrice,
+          ...(pairEntryPrice !== null ? { pairEntryPrice } : {}),
+          ...(data.signal.pairSecid ? { deviationValue: data.signal.deviationValue } : {}),
+          ...(hedgeRatio !== null ? { hedgeRatio } : {}),
           notionalRub: paperNotional,
           notes: paperNotes,
         }),
@@ -398,6 +414,21 @@ export function SignalCardModal({
                         className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono"
                       />
                     </label>
+                    {data.signal.pairSecid && (
+                      <label>
+                        <span className="text-slate-600 block mb-1">Факт. цена входа {data.signal.pairSecid} (₽)</span>
+                        <input
+                          type="number"
+                          min="0.000001"
+                          step="0.01"
+                          value={paperPairPrice}
+                          onChange={(e) => setPaperPairPrice(e.target.value)}
+                          placeholder="Обязательно для пары"
+                          className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono"
+                          required
+                        />
+                      </label>
+                    )}
                     <label>
                       <span className="text-slate-600 block mb-1">Заметка</span>
                       <input
