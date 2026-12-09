@@ -426,6 +426,8 @@ export interface PaperTradeRow {
   plannedEntryPrice: number;
   actualEntryPrice: number;
   pairEntryPrice: number | null;
+  pairExitPrice: number | null;
+  pnlQuality: 'EXACT' | 'INCOMPLETE';
   deviationValue: number | null;
   hedgeRatio: number | null;
   exitDate: string | null;
@@ -449,7 +451,7 @@ export interface PaperTradeRow {
   markAgeDays?: number | null;
   pairMarkAgeDays?: number | null;
   estimatedPairEntryPrice?: number | null;
-  pairEntryPriceSource?: 'ACTUAL' | 'DAILY_OPEN_ESTIMATE' | null;
+  pairEntryPriceSource?: 'ACTUAL' | 'ACTUAL_CAPTURED' | 'MANUAL_BACKFILL' | 'DAILY_OPEN_ESTIMATE' | null;
   unrealizedPnlRub?: number | null;
   totalPnlRub?: number | null;
   markStatus?: 'CURRENT' | 'ESTIMATED_ENTRY' | 'STALE' | 'UNPRICED' | 'CLOSED';
