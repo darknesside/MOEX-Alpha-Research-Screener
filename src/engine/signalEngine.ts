@@ -308,6 +308,10 @@ export function evaluateSignalsWithStats(
           ? equityMetas.filter((p) => p.sector === inst.sector && p.sector !== 'Не классифицирован' && p.secid !== inst.secid)
           : [];
         const sectorIdxSecid = SECTOR_INDEX_MAP[inst.sector] ?? 'IMOEX';
+        const usesIndexFallback = mode === 'sector_index' || peerMetas.length === 0;
+        const benchmarkLabel = usesIndexFallback
+          ? sectorIdxSecid
+          : `Корзина(${inst.sector})`;
 
         let stockRets: number[] = [];
         let benchRets: number[] = [];
@@ -394,7 +398,7 @@ export function evaluateSignalsWithStats(
           const strength = Math.min(99, Math.round(52 + (Math.abs(zScore) - zThresh) * 26));
           signals.push({
             secid: inst.secid,
-            pairSecid: mode === 'sector_index' ? sectorIdxSecid : `Корзина(${inst.sector})`,
+            pairSecid: benchmarkLabel,
             strategyCode: 'H2',
             direction,
             signalDate: dateStr,
@@ -411,9 +415,9 @@ export function evaluateSignalsWithStats(
             riskNotes: [
               `Остаточная дисперсия сектора (корр. ${corr.toFixed(2)})`,
               'Классификация сектора не Point-in-Time: исторические даты используют текущую метку сектора, возможен bias при переклассификации эмитента',
-              mode === 'sector_index'
-                ? 'Бенчмарк — текущий отраслевой индекс; историческая PIT-методика состава индекса отдельно не подтверждена'
-                : 'Бенчмарк — равновзвешенная корзина доступных на дату бумаг; исторические веса по капитализации отсутствуют',
+              usesIndexFallback
+                ? `Бенчмарк — индекс ${sectorIdxSecid}; историческая PIT-методика состава индекса отдельно не подтверждена`
+                : 'Бенчмарк — корзина доступных на дату бумаг; исторические веса по капитализации отсутствуют',
               direction === 'Short' ? 'Ограничения маржинального шорта и ставка РЕПО ЦБ РФ' : 'Риск корпоративных новостей по эмитенту',
               `Средний дневной оборот ${(avgTurn20 / 1e9).toFixed(2)} млрд ₽${atrPct ? ` · ATR(14): ${atrPct.toFixed(2)}%` : ''}`,
             ],
