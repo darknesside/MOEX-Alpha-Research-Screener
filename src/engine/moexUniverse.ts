@@ -58,11 +58,14 @@ export function parseMoexTqbrEquities(payload: MoexSecuritiesResponse): MoexTqbr
     if (!Number.isInteger(lotSize) || lotSize <= 0) continue;
 
     const currencyId = value(row, 'CURRENCYID').toUpperCase();
+    const secName = value(row, 'SECNAME') || value(row, 'SHORTNAME') || secid;
+    const shortName = value(row, 'SHORTNAME') || secid;
+    const isPreferred = secid.endsWith('P') || /(?:\\sап\\b|\\-п\\b)/i.test(secName) || /(?:\\sап\\b|\\-п\\b)/i.test(shortName);
     const spec: MoexTqbrEquitySpec = {
       secid,
-      name: value(row, 'SECNAME') || value(row, 'SHORTNAME') || secid,
-      shortName: value(row, 'SHORTNAME') || secid,
-      assetType: secid.endsWith('P') ? 'pref' : 'stock',
+      name: secName,
+      shortName,
+      assetType: isPreferred ? 'pref' : 'stock',
       sector: 'Не классифицирован',
       currency: currencyId === 'SUR' || currencyId === 'RUB' || !currencyId ? 'RUB' : currencyId,
       lotSize,
