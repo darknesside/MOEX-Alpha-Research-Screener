@@ -1302,13 +1302,17 @@ export function runBacktestOnDataset(
   // Cost sensitivity stress scenarios (using leg-aware cost model)
   const stressMax = Math.max(0, Math.min(100, req.commissionStressMaxBps ?? 15));
   const stressStep = Math.max(0.25, Math.min(25, req.commissionStressStepBps ?? 2.5));
-  const stressScenarios = Array.from(
-    { length: Math.floor(stressMax / stressStep) + 1 },
-    (_, index) => {
-      const bps = Number((index * stressStep).toFixed(2));
-      return { bps, label: `${bps.toFixed(2)} б.п./сторону` };
-    }
-  );
+  const stressBpsValues: number[] = [];
+  for (let bps = 0; bps <= stressMax + 1e-8; bps += stressStep) {
+    stressBpsValues.push(Number(bps.toFixed(2)));
+  }
+  if (stressBpsValues.length === 0 || stressBpsValues[stressBpsValues.length - 1] < stressMax - 1e-8) {
+    stressBpsValues.push(Number(stressMax.toFixed(2)));
+  }
+  const stressScenarios = stressBpsValues.map((bps) => ({
+    bps,
+    label: `${bps.toFixed(2)} б.п./сторону`,
+  }));
   const costSensitivity: CostStressPoint[] = stressScenarios.map((sc) => {
     const adjusted = trades.map((t) =>
       recomputeTradeWithAdjustedCosts(t, sc.bps, sc.bps, req.exchangeFeeBps, req.futuresContractFeeRub)
