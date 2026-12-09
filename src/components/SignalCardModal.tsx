@@ -153,6 +153,10 @@ export function SignalCardModal({
   const [paperNotional, setPaperNotional] = useState(500000);
   const [paperPrice, setPaperPrice] = useState<number>(0);
   const [paperPairPrice, setPaperPairPrice] = useState<string>('');
+  const [paperPrimaryEntryAt, setPaperPrimaryEntryAt] = useState('');
+  const [paperPairEntryAt, setPaperPairEntryAt] = useState('');
+  const [paperPrimaryQuantity, setPaperPrimaryQuantity] = useState('');
+  const [paperPairQuantity, setPaperPairQuantity] = useState('');
   const [paperNotes, setPaperNotes] = useState('');
   const [paperSaving, setPaperSaving] = useState(false);
   const [paperFeedback, setPaperFeedback] = useState<string | null>(null);
@@ -216,6 +220,10 @@ export function SignalCardModal({
           plannedEntryPrice: data.signal.plannedEntryPrice || data.signal.closePrice,
           actualEntryPrice: paperPrice,
           ...(pairEntryPrice !== null ? { pairEntryPrice } : {}),
+          ...(paperPrimaryEntryAt ? { primaryEntryAt: `${paperPrimaryEntryAt}:00+03:00` } : {}),
+          ...(paperPairEntryAt ? { pairEntryAt: `${paperPairEntryAt}:00+03:00` } : {}),
+          ...(paperPrimaryQuantity ? { primaryQuantity: Number(paperPrimaryQuantity) } : {}),
+          ...(paperPairQuantity ? { pairQuantity: Number(paperPairQuantity) } : {}),
           ...(data.signal.pairSecid ? { deviationValue: data.signal.deviationValue } : {}),
           ...(hedgeRatio !== null ? { hedgeRatio } : {}),
           notionalRub: paperNotional,
@@ -429,6 +437,24 @@ export function SignalCardModal({
                         />
                       </label>
                     )}
+                    <label>
+                      <span className="text-slate-600 block mb-1">Время входа ${data.signal.secid} (МСК, необязательно)</span>
+                      <input type="datetime-local" value={paperPrimaryEntryAt} onChange={(e) => setPaperPrimaryEntryAt(e.target.value)} className="w-full border border-slate-300 rounded px-2 py-1.5" />
+                    </label>
+                    {data.signal.pairSecid && <>
+                      <label>
+                        <span className="text-slate-600 block mb-1">Время входа {data.signal.pairSecid} (МСК)</span>
+                        <input type="datetime-local" value={paperPairEntryAt} onChange={(e) => setPaperPairEntryAt(e.target.value)} className="w-full border border-slate-300 rounded px-2 py-1.5" />
+                      </label>
+                      <label>
+                        <span className="text-slate-600 block mb-1">Количество {data.signal.secid} (акции)</span>
+                        <input type="number" min="0.000001" step="any" value={paperPrimaryQuantity} onChange={(e) => setPaperPrimaryQuantity(e.target.value)} className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+                      </label>
+                      <label>
+                        <span className="text-slate-600 block mb-1">Количество {data.signal.pairSecid} (контракты / шт.)</span>
+                        <input type="number" min="0.000001" step="any" value={paperPairQuantity} onChange={(e) => setPaperPairQuantity(e.target.value)} className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+                      </label>
+                    </>}
                     <label>
                       <span className="text-slate-600 block mb-1">Заметка</span>
                       <input
