@@ -429,6 +429,7 @@ export function evaluateSignalsWithStats(
               corr: Number(corr.toFixed(3)),
               residual3dPct: Number((latestCumRes * 100).toFixed(2)),
               benchmarkMode: mode,
+              actualBenchmark: benchmarkLabel,
               sectorClassificationPIT: false,
               historicalMarketCapWeightsAvailable: false,
               ...(atrPct !== null ? { atrPct } : {}),
