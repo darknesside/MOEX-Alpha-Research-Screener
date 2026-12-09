@@ -186,6 +186,7 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const unclassifiedSber = unclassifiedSignals.find((s) => s.secid === 'SBER');
     assert.ok(unclassifiedSber);
     assert.equal(unclassifiedSber.pairSecid, 'IMOEX');
+    assert.equal(unclassifiedSber.paramsSnapshot.actualBenchmark, 'IMOEX');
     assert.ok(unclassifiedSber.reasonSummary.includes('IMOEX'));
   });
 
