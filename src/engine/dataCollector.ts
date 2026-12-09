@@ -1270,7 +1270,7 @@ async function seedStaticMetadata() {
       category: 'Срочный рынок',
       dataComposition: '24 склеенных одноименных фьючерса (SR, SP, VB, ME, TB, GZ, LK, RN, TT, NV, SN, GK, AL, NM, MG, RL, MN, ON, MT, YD, VK, IR, AF, PH), открытый интерес',
       historicalDepth: '2022-01-03 — текущая дата (реальные квартальные серии H/M/U/Z)',
-      updateFrequency: 'Ежедневно после вечернего клиринга 23:55 МСК',
+      updateFrequency: 'Дневные непрерывные ряды + часовые свечи в течение последних 40 дней; автообновление раз в час',
       qualityRating: 'Высокое (реальные биржевые цены RFUD)',
       termsOfUse: 'Публичный API iss.moex.com/iss/engines/futures',
       knownLimitations: 'Склейка самого ликвидного контракта; нормализация лотности GMKN и VTBR после сплитов',
