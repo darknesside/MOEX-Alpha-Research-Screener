@@ -1695,9 +1695,7 @@ export function runBacktestOnDataset(
     tradedInstrumentSet.add(trade.secid);
     if (trade.pairSecid && (req.strategyCode === 'H1' || req.strategyCode === 'H7')) {
       tradedInstrumentSet.add(trade.pairSecid);
-      tradedPairSet.add(
-        req.strategyCode === 'H7' ? [trade.secid, trade.pairSecid].sort().join('/') : trade.pairSecid
-      );
+      tradedPairSet.add([trade.secid, trade.pairSecid].sort().join('/'));
     }
   }
   const researchDiagnostics = {
