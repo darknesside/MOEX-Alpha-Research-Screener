@@ -301,6 +301,12 @@ export const paperTrades = pgTable('paper_trades', {
   entryDate: text('entry_date').notNull(),
   plannedEntryPrice: doublePrecision('planned_entry_price').notNull(),
   actualEntryPrice: doublePrecision('actual_entry_price').notNull(),
+  /** Actual entry price of the second leg for H1/H7 pair positions. */
+  pairEntryPrice: doublePrecision('pair_entry_price'),
+  /** Signal deviation determines the direction of H1/H7 legs and borrow side. */
+  deviationValue: doublePrecision('deviation_value'),
+  /** H7 hedge ratio used for leg weights; null for legacy rows without this data. */
+  hedgeRatio: doublePrecision('hedge_ratio'),
   exitDate: text('exit_date'),
   plannedExitPrice: doublePrecision('planned_exit_price'),
   actualExitPrice: doublePrecision('actual_exit_price'),
