@@ -124,24 +124,34 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
 
   const loadData = async () => {
     setLoading(true);
-    try {
-      const [res, cStat, sStat, aStat] = await Promise.all([
-        apiFetch<DataOverviewResponse>('/api/data/overview'),
-        apiFetch<CacheStatusInfo>('/api/data/cache-status'),
-        apiFetch<SchedulerStatusRow>('/api/scheduler/status'),
-        apiFetch<AutoSyncStatus>('/api/data/auto-sync-status'),
-      ]);
-      setData(res);
-      setCacheStatus(cStat);
-      setSchedulerStatus(sStat);
-      setAutoSyncStatus(aStat);
-      setSchedEnabled(sStat.enabled);
-      setSchedTimeMsk(sStat.runTimeMsk);
-    } catch (err) {
-      setSyncMsg(err instanceof Error ? err.message : 'Ошибка загрузки данных качества и статуса');
-    } finally {
-      setLoading(false);
+    setSyncMsg(null);
+    const [overviewResult, cacheResult, schedulerResult, autoSyncResult] = await Promise.allSettled([
+      apiFetch<DataOverviewResponse>('/api/data/overview'),
+      apiFetch<CacheStatusInfo>('/api/data/cache-status'),
+      apiFetch<SchedulerStatusRow>('/api/scheduler/status'),
+      apiFetch<AutoSyncStatus>('/api/data/auto-sync-status'),
+    ]);
+
+    if (overviewResult.status === 'fulfilled') {
+      setData(overviewResult.value);
+    } else {
+      setSyncMsg(overviewResult.reason instanceof Error
+        ? `Не удалось загрузить обзор данных: ${overviewResult.reason.message}`
+        : 'Не удалось загрузить обзор данных PostgreSQL');
     }
+    if (cacheResult.status === 'fulfilled') setCacheStatus(cacheResult.value);
+    if (schedulerResult.status === 'fulfilled') {
+      setSchedulerStatus(schedulerResult.value);
+      setSchedEnabled(schedulerResult.value.enabled);
+      setSchedTimeMsk(schedulerResult.value.runTimeMsk);
+    }
+    if (autoSyncResult.status === 'fulfilled') setAutoSyncStatus(autoSyncResult.value);
+    else if (!syncMsg) {
+      setSyncMsg(autoSyncResult.reason instanceof Error
+        ? `Не удалось получить статус автообновления: ${autoSyncResult.reason.message}`
+        : 'Не удалось получить статус автообновления');
+    }
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -256,6 +266,27 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
 
   if (loading && !data) {
     return <div className="h-64 bg-white border border-slate-200 rounded-md animate-pulse" />;
+  }
+
+  if (!data) {
+    return (
+      <div className="space-y-4">
+        <div className="bg-white border border-slate-200 rounded-md p-4">
+          <h2 className="text-base font-semibold text-slate-900">Данные и аудит качества</h2>
+          <p className="mt-2 text-sm text-rose-700">{syncMsg ?? 'Обзор данных пока недоступен.'}</p>
+          <button type="button" onClick={loadData} disabled={loading}
+            className="mt-3 px-3 py-2 text-xs font-medium border border-slate-300 rounded-md disabled:opacity-50">
+            {loading ? 'Повторная загрузка...' : 'Повторить загрузку'}
+          </button>
+        </div>
+        <div className="p-3 border rounded-md text-xs bg-slate-50 border-slate-200 text-slate-800">
+          <div className="font-semibold">Автоматическое обновление MOEX ISS</div>
+          <div className="mt-1">{autoSyncStatus?.message ?? 'Статус сервиса пока не получен'}</div>
+          <div className="mt-1">Состояние: {autoSyncStatus?.state ?? 'неизвестно'} · Интервал: 60 минут</div>
+          {autoSyncStatus?.lastError && <div className="mt-1 text-rose-700">Ошибка: {autoSyncStatus.lastError}</div>}
+        </div>
+      </div>
+    );
   }
 
   return (
