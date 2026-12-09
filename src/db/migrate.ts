@@ -139,6 +139,25 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0003_backtest_capacity_diagnostics.sql');
     }
 
+    const paperTradeColumns = await client.query<{ column_count: number }>(
+      `SELECT COUNT(*)::int AS column_count
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'paper_trades'
+         AND column_name = ANY($1::text[])`,
+      [['pair_entry_price', 'deviation_value', 'hedge_ratio']],
+    );
+    if ((paperTradeColumns.rows[0]?.column_count ?? 0) !== 3) {
+      const paperTradeSql = await readFile(
+        new URL('./migrations/0004_paper_trade_pair_accounting.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(paperTradeSql);
+      console.info('Applied database migration: 0004_paper_trade_pair_accounting.sql');
+    } else {
+      console.info('Database migration already applied: 0004_paper_trade_pair_accounting.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
