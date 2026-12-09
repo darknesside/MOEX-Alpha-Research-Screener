@@ -14,6 +14,7 @@ import {
   getH1LegDirections,
   resolveH1DiscreteExecution,
   resolveTradeClass,
+  resolveTradePnlQuality,
   validatePairTradeEntry,
 } from '../src/engine/tradeAccounting.ts';
 
@@ -45,6 +46,30 @@ describe('Валидация входа парной сделки', () => {
     assert.equal(validatePairTradeEntry({
       strategyCode: 'H2', direction: 'Long', pairSecid: null,
     }), null);
+  });
+});
+
+describe('Качество PnL парных сделок', () => {
+  it('marks a legacy pair without actual second-leg entry as incomplete, and only restores exact quality with all required inputs', () => {
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      pairEntryPrice: null, pairExitPrice: 3316, deviationValue: 3.1,
+    }), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      pairEntryPrice: 3335, pairExitPrice: 3316, deviationValue: 3.1,
+    }), 'EXACT');
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H7', direction: 'Pair / Spread',
+      pairEntryPrice: 250, pairExitPrice: 245, deviationValue: 2, hedgeRatio: null,
+    }), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H7', direction: 'Pair / Spread',
+      pairEntryPrice: 250, pairExitPrice: 245, deviationValue: 2, hedgeRatio: 1.2,
+    }), 'EXACT');
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H2', direction: 'Long',
+    }), 'EXACT');
   });
 });
 
