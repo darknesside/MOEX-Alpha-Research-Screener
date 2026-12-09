@@ -18,6 +18,23 @@ export const H7_PAIR_DEFINITIONS: PairDefinition[] = [
   { legA: 'TATN', legB: 'ROSN', kind: 'sector_peers', label: 'Татнефть / Роснефть' },
   { legA: 'PLZL', legB: 'SELG', kind: 'sector_peers', label: 'Полюс / Селигдар' },
   { legA: 'OZON', legB: 'YDEX', kind: 'sector_peers', label: 'Ozon / Яндекс' },
+  { legA: 'GAZP', legB: 'NVTK', kind: 'sector_peers', label: 'Газпром / НОВАТЭК' },
+  { legA: 'SNGS', legB: 'ROSN', kind: 'sector_peers', label: 'Сургутнефтегаз / Роснефть' },
+  { legA: 'TATN', legB: 'BANE', kind: 'sector_peers', label: 'Татнефть / Башнефть' },
+  { legA: 'GMKN', legB: 'RUAL', kind: 'sector_peers', label: 'Норникель / РУСАЛ' },
+  { legA: 'ALRS', legB: 'PLZL', kind: 'sector_peers', label: 'АЛРОСА / Полюс' },
+  { legA: 'MTLR', legB: 'MAGN', kind: 'sector_peers', label: 'Мечел / ММК' },
+  { legA: 'MAGN', legB: 'CHMF', kind: 'sector_peers', label: 'ММК / Северсталь' },
+  { legA: 'MGNT', legB: 'LENT', kind: 'sector_peers', label: 'Магнит / Лента' },
+  { legA: 'LENT', legB: 'X5', kind: 'sector_peers', label: 'Лента / ИКС 5' },
+  { legA: 'OZON', legB: 'X5', kind: 'sector_peers', label: 'Ozon / ИКС 5' },
+  { legA: 'YDEX', legB: 'VKCO', kind: 'sector_peers', label: 'Яндекс / ВК' },
+  { legA: 'POSI', legB: 'ASTR', kind: 'sector_peers', label: 'Позитив / Астра' },
+  { legA: 'MTSS', legB: 'RTKM', kind: 'sector_peers', label: 'МТС / Ростелеком' },
+  { legA: 'IRAO', legB: 'HYDR', kind: 'sector_peers', label: 'Интер РАО / РусГидро' },
+  { legA: 'UPRO', legB: 'MSNG', kind: 'sector_peers', label: 'Юнипро / Мосэнерго' },
+  { legA: 'FLOT', legB: 'AFLT', kind: 'sector_peers', label: 'Совкомфлот / Аэрофлот' },
+  { legA: 'PHOR', legB: 'AKRN', kind: 'sector_peers', label: 'ФосАгро / Акрон' },
 ];
 
 /**
