@@ -154,16 +154,19 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [res, cStat, sStat, h1Diag] = await Promise.all([
+      const [res, cStat, sStat] = await Promise.all([
         apiFetch<DataOverviewResponse>('/api/data/overview'),
         apiFetch<CacheStatusInfo>('/api/data/cache-status'),
         apiFetch<SchedulerStatusRow>('/api/scheduler/status'),
-        apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics'),
       ]);
       setData(res);
       setCacheStatus(cStat);
       setSchedulerStatus(sStat);
-      setHourlyH1Diagnostics(h1Diag);
+      try {
+        setHourlyH1Diagnostics(await apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics'));
+      } catch {
+        // Daily data, cache and scheduler status remain available if hourly diagnostics fail.
+      }
       setSchedEnabled(sStat.enabled);
       setSchedTimeMsk(sStat.runTimeMsk);
       try {
@@ -184,13 +187,21 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
       try {
         const status = await apiFetch<AutoSyncStatus>('/api/data/auto-sync-status');
         setAutoSyncStatus(status);
-        const h1Diag = await apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics');
-        setHourlyH1Diagnostics(h1Diag);
       } catch {
         // Keep the last known state visible and retry on the next poll.
       }
     }, 15000);
-    return () => window.clearInterval(poll);
+    const hourlyPoll = window.setInterval(async () => {
+      try {
+        setHourlyH1Diagnostics(await apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics'));
+      } catch {
+        // Keep the last known hourly diagnostics and retry on the next poll.
+      }
+    }, 60000);
+    return () => {
+      window.clearInterval(poll);
+      window.clearInterval(hourlyPoll);
+    };
   }, []);
 
   const handleAutoSyncCheck = async () => {
