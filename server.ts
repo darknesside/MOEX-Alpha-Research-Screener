@@ -886,7 +886,13 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
         (trade.strategyCode !== 'H7' || (resolvedHedgeRatio !== null && resolvedHedgeRatio > 0))
       );
       const base = {
-        ...trade, estimatedPairEntryPrice,
+        ...trade,
+        // Resolved legacy values are exposed for display without mutating persisted trade columns.
+        deviationValue: resolvedDeviationValue,
+        deviationValueSource: trade.deviationValue != null ? 'TRADE' : resolvedDeviationValue !== null ? 'SOURCE_SIGNAL' : null,
+        hedgeRatio: resolvedHedgeRatio,
+        hedgeRatioSource: trade.hedgeRatio != null ? 'TRADE' : resolvedHedgeRatio !== null ? 'SOURCE_SIGNAL' : null,
+        estimatedPairEntryPrice,
         pairEntryPriceSource: trade.pairEntryPrice != null ? 'ACTUAL' : estimatedPairEntryPrice !== null ? 'DAILY_OPEN_ESTIMATE' : null,
         markPrice: primary?.close ?? null, pairMarkPrice: paired?.close ?? null,
         markDate: primary?.tradeDate ?? null, pairMarkDate: paired?.tradeDate ?? null,
@@ -917,7 +923,9 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
       const exitCommissionRub = trade.notionalRub * exitCosts.exitAllCommissionBps / 10000;
       const exitSlippageRub = trade.notionalRub * exitCosts.exitSlippageBps / 10000;
       const holdingDays = Math.max(0, Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${trade.entryDate}T00:00:00Z`)) / 86400000));
-      const borrowFraction = computeTradeBorrowFraction(trade.strategyCode, trade.direction, trade.deviationValue ?? 0, trade.hedgeRatio);
+      const borrowFraction = computeTradeBorrowFraction(
+        trade.strategyCode, trade.direction, resolvedDeviationValue ?? 0, resolvedHedgeRatio
+      );
       const estimatedFundingRub = trade.notionalRub * (fundingRateAnnualPct / 100) * (holdingDays / 365) * borrowFraction;
       const unrealizedPnlRub = Number((
         trade.notionalRub * grossReturnRatio - trade.commissionRub - exitCommissionRub -
