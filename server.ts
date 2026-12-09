@@ -1094,15 +1094,20 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
 
     const isPair = existing.direction === 'Pair / Spread';
     const requestedPairEntryPrice = req.body?.pairEntryPrice != null ? Number(req.body.pairEntryPrice) : null;
+    const requestedPairExitPrice = req.body?.pairExitPrice != null ? Number(req.body.pairExitPrice) : null;
 
     // Legacy closed pairs can be fully accounted later when the user recovers the actual
     // historical fill of the missing leg. Never use a daily-open estimate as a real fill.
     if (existing.status === 'CLOSED') {
-      if (!isPair || existing.pnlQuality !== 'INCOMPLETE' || requestedPairEntryPrice === null) {
-        return res.status(409).json({ error: 'Закрытая сделка не требует изменения. Для восстановления PnL укажите фактическую цену входа второй ноги.' });
+      if (!isPair || existing.pnlQuality !== 'INCOMPLETE' ||
+        (requestedPairEntryPrice === null && requestedPairExitPrice === null)) {
+        return res.status(409).json({ error: 'Для восстановления PnL укажите недостающую фактическую цену одной или обеих ног.' });
       }
-      if (!Number.isFinite(requestedPairEntryPrice) || requestedPairEntryPrice <= 0) {
-        return res.status(400).json({ error: 'Укажите фактическую цену входа второй ноги > 0.' });
+      const pairEntryPrice = requestedPairEntryPrice ?? existing.pairEntryPrice ?? null;
+      const pairExitPrice = requestedPairExitPrice ?? existing.pairExitPrice ?? null;
+      if (!Number.isFinite(pairEntryPrice) || (pairEntryPrice ?? 0) <= 0 ||
+        !Number.isFinite(pairExitPrice) || (pairExitPrice ?? 0) <= 0) {
+        return res.status(400).json({ error: 'Для полного PnL нужны положительные фактические цены входа и выхода второй ноги.' });
       }
       const [sourceSignal] = existing.signalId !== null
         ? await db.select().from(screenerSignals).where(eq(screenerSignals.id, existing.signalId)).limit(1)
@@ -1118,7 +1123,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       const resolvedDeviationValue = existing.deviationValue ?? (signalMatchesTrade ? sourceSignal.deviationValue : null);
       const resolvedHedgeRatio = existing.hedgeRatio ??
         (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
-      if (existing.actualExitPrice === null || existing.pairExitPrice === null || resolvedDeviationValue === null ||
+      if (existing.actualExitPrice === null || resolvedDeviationValue === null ||
         (existing.strategyCode === 'H7' && (!resolvedHedgeRatio || resolvedHedgeRatio <= 0))) {
         return res.status(422).json({ error: 'Для восстановления PnL не хватает фактических цен обеих ног, исходного отклонения или hedge ratio. Запись не изменена.' });
       }
@@ -1127,8 +1132,8 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         direction: existing.direction,
         entryPrice: existing.actualEntryPrice,
         exitPrice: existing.actualExitPrice,
-        pairEntryPrice: requestedPairEntryPrice,
-        pairExitPrice: existing.pairExitPrice,
+        pairEntryPrice,
+        pairExitPrice,
         deviationValue: resolvedDeviationValue,
         hedgeRatio: resolvedHedgeRatio,
       });
@@ -1137,8 +1142,9 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         existing.commissionRub - existing.fundingCostRub - existing.slippageRub
       ).toFixed(2));
       const [updated] = await db.update(paperTrades).set({
-        pairEntryPrice: requestedPairEntryPrice,
-        pairEntryPriceSource: 'MANUAL_BACKFILL',
+        pairEntryPrice,
+        pairExitPrice,
+        pairEntryPriceSource: requestedPairEntryPrice !== null ? 'MANUAL_BACKFILL' : existing.pairEntryPriceSource,
         pnlQuality: 'EXACT',
         netPnlRub,
         netReturnPct: Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3)),
