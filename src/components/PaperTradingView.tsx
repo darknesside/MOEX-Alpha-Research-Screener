@@ -28,6 +28,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
   const [pairEntryInput, setPairEntryInput] = useState<string>('');
   const [pairExitInput, setPairExitInput] = useState<string>('');
   const [exitDateInput, setExitDateInput] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [primaryExitAtInput, setPrimaryExitAtInput] = useState('');
+  const [pairExitAtInput, setPairExitAtInput] = useState('');
   const [tradeMsg, setTradeMsg] = useState<string | null>(null);
 
   const [alertCfg, setAlertCfg] = useState<AlertConfigRow | null>(null);
@@ -89,6 +91,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
           ...(pEntry && pEntry > 0 ? { pairEntryPrice: pEntry } : {}),
           ...(pExit && pExit > 0 ? { pairExitPrice: pExit } : {}),
           exitDate: exitDateInput,
+          ...(primaryExitAtInput ? { primaryExitAt: `${primaryExitAtInput}:00+03:00` } : {}),
+          ...(pairExitAtInput ? { pairExitAt: `${pairExitAtInput}:00+03:00` } : {}),
         }),
       });
       setClosingId(null);
@@ -480,6 +484,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               onClick={() => {
                                 setClosingId(closingId === tr.id ? null : tr.id);
                                 setExitPriceInput('');
+                                setPrimaryExitAtInput('');
+                                setPairExitAtInput('');
                                 setPairEntryInput(tr.pairEntryPrice != null ? String(tr.pairEntryPrice) : '');
                                 setPairExitInput('');
                               }}
@@ -644,6 +650,14 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                 className="border border-slate-300 rounded px-2 py-1 font-mono bg-white"
                               />
                             </label>
+                            <label className="inline-flex items-center gap-1.5">
+                              <span>Время выхода {tr.secid} (МСК):</span>
+                              <input type="datetime-local" value={primaryExitAtInput} onChange={(e) => setPrimaryExitAtInput(e.target.value)} className="border border-slate-300 rounded px-2 py-1 bg-white" />
+                            </label>
+                            {tr.pairSecid && <label className="inline-flex items-center gap-1.5">
+                              <span>Время выхода {tr.pairSecid} (МСК):</span>
+                              <input type="datetime-local" value={pairExitAtInput} onChange={(e) => setPairExitAtInput(e.target.value)} className="border border-slate-300 rounded px-2 py-1 bg-white" />
+                            </label>}
                             <span className="text-[11px] text-slate-500">
                               РЕПО по ставке ЦБ РФ + 2.5%
                             </span>
