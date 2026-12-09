@@ -683,7 +683,8 @@ app.delete('/api/portfolio/simulations/:id', attachWorkspace, async (req: Worksp
 // Data Quality, Sources, Corporate Events, PIT Financials
 app.get('/api/data/overview', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
-    await bootstrapIfNeeded();
+    // This is a read-only dashboard endpoint. Do not block it on research bootstrap
+    // or a potentially long historical backfill; startup handles repository seeding.
     const [sources, instRows, events, pitRows, logs, barStats] = await Promise.all([
       db.select().from(dataSources),
       db.select().from(instruments),
@@ -1766,8 +1767,11 @@ async function startServer() {
     // ╨Р╤Б╨╕╨╜╤Е╤А╨╛╨╜╨╜╤Л╨╣ ╨┐╤А╨╛╨│╤А╨╡╨▓ in-memory ╨║╤Н╤И╨░ ╨┤╨░╤В╨░╤Б╨╡╤В╨░ ╨┐╨╛╤Б╨╗╨╡ ╤Б╤В╨░╤А╤В╨░ HTTP-╤Б╨╡╤А╨▓╨╡╤А╨░
     ensureMarketRepositorySeeded()
       .then(() => loadMarketDataset())
-      .then(() => startAutoDataSync())
-      .catch((err) => console.error('Initial background cache warm-up warning:', err));
+      .catch((err) => console.error('Initial background cache warm-up warning:', err))
+      .finally(() => {
+        // Start the hourly checker even if the optional cache warm-up fails.
+        startAutoDataSync();
+      });
   });
 }
 
