@@ -106,8 +106,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
         method: 'PATCH',
         body: JSON.stringify({
           status: 'CLOSED',
-          ...(entryPx !== undefined ? { pairEntryPrice: entryPx } : {}),
-          ...(exitPx !== undefined ? { pairExitPrice: exitPx } : {}),
+          ...(trade?.pairEntryPrice == null && entryPx !== undefined ? { pairEntryPrice: entryPx } : {}),
+          ...(trade?.pairExitPrice == null && exitPx !== undefined ? { pairExitPrice: exitPx } : {}),
         }),
       });
       setClosingId(null);
@@ -380,6 +380,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               onClick={() => {
                                 setClosingId(closingId === tr.id ? null : tr.id);
                                 setPairEntryInput('');
+                                setPairExitInput('');
                               }}
                               className="text-amber-700 hover:text-amber-900 font-medium"
                             >
