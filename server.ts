@@ -766,8 +766,8 @@ app.get('/api/data/auto-sync-status', attachWorkspace, (_req: WorkspaceRequest, 
   res.json(getAutoDataSyncStatus());
 });
 
-app.post('/api/data/auto-sync-run', attachWorkspace, async (_req: WorkspaceRequest, res) => {
-  await runAutoDataSyncCheck(true);
+app.post('/api/data/auto-sync-run', attachWorkspace, (_req: WorkspaceRequest, res) => {
+  void runAutoDataSyncCheck(true);
   res.json(getAutoDataSyncStatus());
 });
 
