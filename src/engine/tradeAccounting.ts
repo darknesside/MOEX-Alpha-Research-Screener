@@ -46,6 +46,13 @@ export function getH1LegDirections(deviationValue: number): {
 }
 
 
+/** Returns the direction of the primary (first) leg for H1/H7 pair trades. */
+export function getPairPrimaryLegDirection(strategyCode: string, deviationValue: number): 'Long' | 'Short' {
+  if (strategyCode === 'H1') return getH1LegDirections(deviationValue).spotDirection;
+  // H7: positive deviation means short the primary leg and long the hedge leg.
+  return deviationValue > 0 ? 'Short' : 'Long';
+}
+
 /** Server-side invariant for creating a new pair trade; legacy rows are handled separately. */
 export function validatePairTradeEntry(params: {
   strategyCode: string;
