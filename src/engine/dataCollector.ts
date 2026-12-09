@@ -28,6 +28,7 @@ import {
 import { pitPeriodRank } from './moexCalendar.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
+import { discoverMoexTqbrEquities } from './moexUniverse.ts';
 
 const VALID_SECID = /^[A-Z0-9._-]{1,20}$/;
 const HISTORY_START_DATE = '2022-01-03';
@@ -1126,18 +1127,182 @@ async function fetchHourlyIntradayCandles(
   return out;
 }
 
+
+/**
+ * Fetches recent hourly candles for the actual quarterly RFUD contracts and stitches
+ * them into the same continuous aliases used by daily H1 research. For each timestamp,
+ * the most actively traded available quarterly contract wins; no synthetic bars are made.
+ */
+async function fetchHourlyFuturesCandles(
+  futSpecs: InstrumentUniverseSpec[]
+): Promise<Array<typeof marketBars.$inferInsert>> {
+  const fromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
+  const tillDate = new Date().toISOString().slice(0, 10);
+  const quarters = [
+    { m: 'H', month: 3 },
+    { m: 'M', month: 6 },
+    { m: 'U', month: 9 },
+    { m: 'Z', month: 12 },
+  ];
+  const currentYear = new Date().getUTCFullYear();
+  const jobs: Array<{ spec: InstrumentUniverseSpec; code: string }> = [];
+
+  for (const spec of futSpecs) {
+    if (!spec.futPrefix) continue;
+    for (let year = currentYear - 1; year <= currentYear + 1; year++) {
+      for (const quarter of quarters) {
+        const expiry = new Date(Date.UTC(year, quarter.month - 1, 20));
+        const contractStart = new Date(expiry.getTime() - 100 * 86400_000);
+        const expiryDate = expiry.toISOString().slice(0, 10);
+        const startDate = contractStart.toISOString().slice(0, 10);
+        if (expiryDate < fromDate || startDate > tillDate) continue;
+        jobs.push({ spec, code: `${spec.futPrefix}${quarter.m}${String(year).slice(-1)}` });
+      }
+    }
+  }
+
+  const bestByTimestamp = new Map<string, {
+    secid: string;
+    tradeDate: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+    turnoverRub: number;
+    score: number;
+  }>();
+
+  await runPool(jobs, 8, async ({ spec, code }) => {
+    try {
+      const baseUrl = `https://iss.moex.com/iss/engines/futures/markets/forts/boards/RFUD/securities/${encodeURIComponent(code)}/candles.json`;
+      const pageSize = 500;
+      for (let page = 0, start = 0; page < 20; page++) {
+        const url = new URL(baseUrl);
+        url.searchParams.set('from', fromDate);
+        url.searchParams.set('till', tillDate);
+        url.searchParams.set('interval', '60');
+        url.searchParams.set('start', String(start));
+        url.searchParams.set('iss.meta', 'off');
+        url.searchParams.set('iss.only', 'candles');
+
+        const json = await fetchAllowlistedJson<{
+          candles?: { columns?: string[]; data?: Array<Array<string | number | null>> };
+        }>(url.toString(), 12000);
+        const cols = json.candles?.columns ?? [];
+        const data = json.candles?.data ?? [];
+        if (!data.length) break;
+
+        const idx = {
+          open: cols.indexOf('open'),
+          high: cols.indexOf('high'),
+          low: cols.indexOf('low'),
+          close: cols.indexOf('close'),
+          value: cols.indexOf('value'),
+          volume: cols.indexOf('volume'),
+          begin: cols.indexOf('begin'),
+        };
+        if (Object.values(idx).some((value) => value < 0)) {
+          throw new Error(`Unexpected MOEX futures candles columns for ${code}`);
+        }
+
+        for (const row of data) {
+          const begin = String(row[idx.begin] ?? '');
+          let open = Number(row[idx.open] ?? 0);
+          let high = Number(row[idx.high] ?? 0);
+          let low = Number(row[idx.low] ?? 0);
+          let close = Number(row[idx.close] ?? 0);
+          const volume = Math.max(0, Number(row[idx.volume] ?? 0));
+          const turnoverRub = Math.max(0, Number(row[idx.value] ?? 0));
+          if (!begin || open <= 0 || close <= 0 || high < low) continue;
+
+          // Match the historical continuous-series normalization used by daily RFUD bars.
+          if (spec.secid === 'GMKN-FUT' && begin.slice(0, 10) < '2024-04-04') {
+            open *= 0.1; high *= 0.1; low *= 0.1; close *= 0.1;
+          } else if (spec.secid === 'VTBR-FUT' && begin.slice(0, 10) < '2024-07-15') {
+            open *= 5; high *= 5; low *= 5; close *= 5;
+          }
+
+          const tradeDate = begin.slice(0, 16);
+          const key = `${spec.secid}|${tradeDate}`;
+          const score = turnoverRub > 0 ? turnoverRub : volume * close;
+          const previous = bestByTimestamp.get(key);
+          if (!previous || score > previous.score) {
+            bestByTimestamp.set(key, {
+              secid: spec.secid, tradeDate, open, high, low, close,
+              volume, turnoverRub, score,
+            });
+          }
+        }
+
+        start += data.length;
+        if (data.length < pageSize) break;
+      }
+    } catch (error) {
+      console.warn(`[MOEX] Hourly futures candles failed for ${code} (${spec.secid}):`, error);
+    }
+  });
+
+  return Array.from(bestByTimestamp.values()).map((bar) => ({
+    secid: bar.secid,
+    tradeDate: bar.tradeDate,
+    timeframe: '1h',
+    open: Number(bar.open.toFixed(4)),
+    high: Number(bar.high.toFixed(4)),
+    low: Number(bar.low.toFixed(4)),
+    close: Number(bar.close.toFixed(4)),
+    adjClose: Number(bar.close.toFixed(4)),
+    volume: bar.volume,
+    turnoverRub: bar.turnoverRub,
+    openInterest: null,
+    isValid: true,
+    qualityFlag: bar.turnoverRub > 0 ? 'OK' : 'DATA_WARNING',
+  }));
+}
+
+
+/**
+ * Combines the curated research universe (futures, indices, macro assets and known sector labels)
+ * with the current TQBR equity list. Unknown sector labels are explicit: H2 must not build
+ * peer baskets from unrelated securities merely because their sector metadata is unavailable.
+ */
+async function getResearchUniverseSpecs(): Promise<InstrumentUniverseSpec[]> {
+  try {
+    const discovered = await discoverMoexTqbrEquities();
+    const storedMetadata = await db
+      .select({ secid: instruments.secid, listingStartDate: instruments.listingStartDate })
+      .from(instruments)
+      .where(inArray(instruments.secid, discovered.map((spec) => spec.secid)));
+    const storedStartBySecid = new Map(storedMetadata.map((row) => [row.secid, row.listingStartDate]));
+    const configured = new Map(UNIVERSE_SPECS.map((spec) => [spec.secid, spec]));
+    for (const spec of discovered) {
+      if (!configured.has(spec.secid)) {
+        configured.set(spec.secid, {
+          ...spec,
+          listingStartDate: storedStartBySecid.get(spec.secid) ?? spec.listingStartDate,
+        });
+      }
+    }
+    return Array.from(configured.values());
+  } catch (error) {
+    console.warn('MOEX TQBR universe discovery failed; using curated fallback universe:', error);
+    return UNIVERSE_SPECS;
+  }
+}
+
 async function seedStaticMetadata() {
+  const universeSpecs = await getResearchUniverseSpecs();
   const sourcesSeed = [
     {
       code: 'MOEX_ISS_TQBR',
       name: 'MOEX ISS — Основной рынок акций (TQBR)',
       category: 'Биржевые котировки',
-      dataComposition: 'Дневные (1d) и часовые (1h) свечи OHLCV, оборот в рублях, статус бумаги, лотность',
+      dataComposition: 'Дневные (1d) и часовые (1h) свечи OHLCV по акциям и фьючерсам, оборот в рублях, статус бумаги, лотность',
       historicalDepth: '2022-01-03 — текущая дата (100% реальная история iss.moex.com)',
       updateFrequency: 'Ежедневно после 19:05 МСК и часовые свечи в течение сессии',
       qualityRating: 'Эталонное (официальный биржевой фид MOEX ISS)',
       termsOfUse: 'Публичный API iss.moex.com (TLS Russian Trusted Root CA)',
-      knownLimitations: 'Приостановка торгов 25.02–23.03.2022; учтены архивные тикеры POLY, YNDX, FIVE, TCSG, HHRU и сплиты GMKN, TRNFP, VTBR, BELU, PLZL, T',
+      knownLimitations: 'Дневные акции автоматически обнаруживаются по активному списку TQBR; бумаги без классифицированного сектора сравниваются H2 с IMOEX. Часовые свечи и Smart-Lab PIT пока ограничены курируемым списком; приостановка торгов 25.02–23.03.2022; учтены архивные тикеры POLY, YNDX, FIVE, TCSG, HHRU и сплиты GMKN, TRNFP, VTBR, BELU, PLZL, T',
       lastSyncAt: new Date(),
       status: 'Active',
     },
@@ -1145,12 +1310,12 @@ async function seedStaticMetadata() {
       code: 'MOEX_ISS_FORTS',
       name: 'MOEX ISS — Срочный рынок фьючерсов (RFUD)',
       category: 'Срочный рынок',
-      dataComposition: '24 склеенных одноименных фьючерса (SR, SP, VB, ME, TB, GZ, LK, RN, TT, NV, SN, GK, AL, NM, MG, RL, MN, ON, MT, YD, VK, IR, AF, PH), открытый интерес',
+      dataComposition: '24 склеенных одноименных фьючерса (SR, SP, VB, ME, TB, GZ, LK, RN, TT, NV, SN, GK, AL, NM, MG, RL, MN, ON, MT, YD, VK, IR, AF, PH): дневные и часовые OHLCV, открытый интерес',
       historicalDepth: '2022-01-03 — текущая дата (реальные квартальные серии H/M/U/Z)',
       updateFrequency: 'Ежедневно после вечернего клиринга 23:55 МСК',
       qualityRating: 'Высокое (реальные биржевые цены RFUD)',
       termsOfUse: 'Публичный API iss.moex.com/iss/engines/futures',
-      knownLimitations: 'Склейка самого ликвидного контракта; нормализация лотности GMKN и VTBR после сплитов',
+      knownLimitations: 'Дневная склейка по обороту; часовая склейка по наиболее ликвидному доступному квартальному контракту на каждый интервал. Часовая история ограничена последними 40 днями; нормализация лотности GMKN и VTBR после сплитов',
       lastSyncAt: new Date(),
       status: 'Active',
     },
@@ -1409,7 +1574,7 @@ async function seedStaticMetadata() {
       });
   }
 
-  for (const spec of UNIVERSE_SPECS) {
+  for (const spec of universeSpecs) {
     await db
       .insert(instruments)
       .values({
@@ -1436,7 +1601,6 @@ async function seedStaticMetadata() {
           sector: spec.sector,
           lotSize: spec.lotSize,
           underlyingSecid: spec.underlyingSecid ?? null,
-          listingStartDate: spec.listingStartDate,
           delistingDate: spec.delistingDate ?? null,
           isActive: spec.isActive,
         },
@@ -1458,15 +1622,16 @@ export async function syncFullHistoricalDataFromMoex(options?: {
 }> {
   const startedAt = new Date();
   await seedStaticMetadata();
+  const universeSpecs = await getResearchUniverseSpecs();
 
   if (options?.purgeExisting) {
-    // Purge all legacy bars/events/PIT/experiments and stale instruments outside UNIVERSE_SPECS
+    // Purge all legacy bars/events/PIT/experiments and stale instruments outside the expanded universe.
     await db.delete(marketBars);
     await db.delete(corporateEvents);
     await db.delete(pitFinancials);
     await db.delete(rawMarketData);
     await db.delete(researchExperiments);
-    await db.delete(instruments).where(notInArray(instruments.secid, UNIVERSE_SPECS.map((u) => u.secid)));
+    await db.delete(instruments).where(notInArray(instruments.secid, universeSpecs.map((u) => u.secid)));
   }
 
   let fetched = 0;
@@ -1477,7 +1642,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   const spotCloseByDate = new Map<string, Map<string, number>>();
 
   // 1. Equities & Indices & CNYRUB from MOEX ISS
-  const moexSpecs = UNIVERSE_SPECS.filter((s) => s.moexEngine && s.moexMarket && s.moexBoard);
+  const moexSpecs = universeSpecs.filter((s) => s.moexEngine && s.moexMarket && s.moexBoard);
   await runPool(moexSpecs, 6, async (spec) => {
     try {
       const rawRows = await fetchMoexHistoryPaginated(
@@ -1555,7 +1720,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   }
 
   // 3. Global Commodities (Brent, Gold, Silver, Copper, Palladium, Aluminum, NatGas)
-  const commSpecs = UNIVERSE_SPECS.filter((s) => s.yahooSymbol);
+  const commSpecs = universeSpecs.filter((s) => s.yahooSymbol);
   await runPool(commSpecs, 4, async (comm) => {
     try {
       const bars = await fetchYahooCommodity(comm.secid, comm.yahooSymbol!, HISTORY_START_DATE);
@@ -1568,7 +1733,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   });
 
   // 4. Single-Stock Futures (stitched real MOEX RFUD contracts, pooled across 4 concurrent underlyings)
-  const futSpecs = UNIVERSE_SPECS.filter((s) => s.assetType === 'future' && s.futPrefix);
+  const futSpecs = universeSpecs.filter((s) => s.assetType === 'future' && s.futPrefix);
   await runPool(futSpecs, 4, async (fut) => {
     try {
       const spotMap = spotCloseByDate.get(fut.underlyingSecid ?? 'SBER') ?? new Map<string, number>();
@@ -1586,10 +1751,11 @@ export async function syncFullHistoricalDataFromMoex(options?: {
     (s) => (s.assetType === 'stock' || s.assetType === 'pref') && s.isActive
   ).map((s) => s.secid);
   const hourlyBars = await fetchHourlyIntradayCandles(activeStockSecids);
-  fetched += hourlyBars.length;
+  const hourlyFuturesBars = await fetchHourlyFuturesCandles(futSpecs);
+  fetched += hourlyBars.length + hourlyFuturesBars.length;
 
   // Insert 1d and 1h bars in batches
-  const combinedBars = [...allBarRows, ...hourlyBars];
+  const combinedBars = [...allBarRows, ...hourlyBars, ...hourlyFuturesBars];
   for (let i = 0; i < combinedBars.length; i += 1000) {
     const chunk = combinedBars.slice(i, i + 1000);
     const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
@@ -1597,7 +1763,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   }
 
   // 6. Real Dividends & Point-in-Time IFRS Financials from Smart-Lab
-  const eqSecids = UNIVERSE_SPECS.filter((s) => s.assetType === 'stock' || s.assetType === 'pref').map((s) => s.secid);
+  const eqSecids = universeSpecs.filter((s) => s.assetType === 'stock' || s.assetType === 'pref').map((s) => s.secid);
   const { events, pitRows } = await fetchSmartLabDividendsAndPit(eqSecids);
   if (events.length > 0) {
     await db.insert(corporateEvents).values(events).onConflictDoNothing();
@@ -1687,6 +1853,46 @@ export async function ensureMarketRepositorySeeded(): Promise<void> {
       .where(eq(marketBars.secid, 'KEYRATE'));
 
     if (existingBars > 1000 && existingStrategies >= 7 && keyRateBars > 100) {
+      // A populated database can still be missing securities discovered after the
+      // initial seed. Discover and backfill them automatically on startup; otherwise
+      // new TQBR listings never enter the dataset unless the user remembers to run
+      // a manual market sync.
+      await seedStaticMetadata();
+      const discoveredEquities = (await getResearchUniverseSpecs()).filter(
+        (spec) =>
+          (spec.assetType === 'stock' || spec.assetType === 'pref') &&
+          spec.isActive &&
+          spec.sector === 'Не классифицирован' &&
+          Boolean(spec.moexEngine && spec.moexMarket && spec.moexBoard),
+      );
+
+      if (discoveredEquities.length > 0) {
+        const coverage = await db
+          .select({
+            secid: marketBars.secid,
+            firstDate: sql<string>`MIN(${marketBars.tradeDate})`,
+          })
+          .from(marketBars)
+          .where(and(
+            eq(marketBars.timeframe, '1d'),
+            inArray(marketBars.secid, discoveredEquities.map((spec) => spec.secid)),
+          ))
+          .groupBy(marketBars.secid);
+        const firstDateBySecid = new Map(coverage.map((row) => [row.secid, row.firstDate]));
+        const missingHistory = discoveredEquities.filter((spec) => {
+          const firstStoredDate = firstDateBySecid.get(spec.secid);
+          return !firstStoredDate || firstStoredDate > spec.listingStartDate;
+        });
+
+        if (missingHistory.length > 0) {
+          console.info(
+            `[universe] Backfilling full daily history for ${missingHistory.length} newly discovered TQBR equities.`,
+          );
+          // syncLatestFromMoexIss detects these missing/partial histories and
+          // fetches from listingStartDate, while keeping existing instruments incremental.
+          await syncLatestFromMoexIss();
+        }
+      }
       return;
     }
 
@@ -1726,7 +1932,9 @@ export async function syncLatestFromMoexIss(): Promise<{
   summary: string;
 }> {
   const startedAt = new Date();
-  const equitySpecs = UNIVERSE_SPECS.filter(
+  await seedStaticMetadata();
+  const universeSpecs = await getResearchUniverseSpecs();
+  const equitySpecs = universeSpecs.filter(
     (s) => (s.assetType === 'stock' || s.assetType === 'pref') && s.isActive
   );
   const indexSpecs = UNIVERSE_SPECS.filter((s) => s.assetType === 'index');
@@ -1739,19 +1947,50 @@ export async function syncLatestFromMoexIss(): Promise<{
   const errorDetails: string[] = [];
 
   const fromDate = new Date(Date.now() - 25 * 86400_000).toISOString().slice(0, 10);
+  const existingEquityCoverage = await db
+    .select({
+      secid: marketBars.secid,
+      firstDate: sql<string>`MIN(${marketBars.tradeDate})`,
+    })
+    .from(marketBars)
+    .where(and(
+      eq(marketBars.timeframe, '1d'),
+      inArray(marketBars.secid, equitySpecs.map((spec) => spec.secid))
+    ))
+    .groupBy(marketBars.secid);
+  const firstDateBySecid = new Map(existingEquityCoverage.map((row) => [row.secid, row.firstDate]));
   let latestEquityTradeDate = '';
   const spotCloseByDate = new Map<string, Map<string, number>>();
 
   await runPool([...equitySpecs, ...indexSpecs], 6, async (spec) => {
     if (!VALID_SECID.test(spec.secid)) return;
     try {
+      // Newly discovered securities must receive full history before they can contribute
+      // to multi-year backtests; existing instruments only need the rolling incremental window.
+      const firstStoredDate = firstDateBySecid.get(spec.secid);
+      const specFromDate =
+        firstStoredDate && firstStoredDate <= spec.listingStartDate ? fromDate : spec.listingStartDate;
       const rows = await fetchMoexHistoryPaginated(
         spec.moexEngine!,
         spec.moexMarket!,
         spec.moexBoard!,
         spec.secid,
-        fromDate
+        specFromDate
       );
+      // Persist the actual first observed trade date for dynamically discovered instruments.
+      // Also repair instruments that were previously backfilled only from the rolling window.
+      // Once listingStartDate matches the first stored bar, later syncs can safely use fromDate.
+      if (spec.sector === 'Не классифицирован') {
+        const firstObservedDate = rows
+          .map((row) => String(row.TRADEDATE ?? ''))
+          .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))
+          .sort()[0];
+        if (firstObservedDate && (!firstStoredDate || firstStoredDate > spec.listingStartDate)) {
+          await db.update(instruments)
+            .set({ listingStartDate: firstObservedDate })
+            .where(eq(instruments.secid, spec.secid));
+        }
+      }
       sourceReached = true;
       const closeMap = new Map<string, number>();
 
@@ -1822,6 +2061,71 @@ export async function syncLatestFromMoexIss(): Promise<{
     }
   });
 
+  // Refresh MOEX CNY/RUB daily history (the full-history loader also includes this series).
+  try {
+    const cnyRows = await fetchMoexHistoryPaginated('currency', 'selt', 'CETS', 'CNYRUB_TOM', fromDate);
+    sourceReached = true;
+    for (const row of cnyRows) {
+      const tradeDate = String(row.TRADEDATE ?? '');
+      const close = Number(row.CLOSE ?? 0);
+      if (!tradeDate || !Number.isFinite(close) || close <= 0) continue;
+      const open = Number(row.OPEN ?? close) || close;
+      const high = Math.max(open, close, Number(row.HIGH ?? close) || close);
+      const low = Math.min(open, close, Number(row.LOW ?? close) || close);
+      const turnoverRub = Number(row.VOLRUR ?? row.VALUE ?? 0) || 0;
+      const volume = turnoverRub > 0 ? Math.round(turnoverRub / close) : 0;
+      const validation = validateMarketBar(
+        { secid: 'CNYRUB', tradeDate, open, high, low, close, volume, turnoverRub },
+        null
+      );
+      if (!validation.isValid) {
+        errors++;
+        errorDetails.push(`CNYRUB ${tradeDate}: ${validation.errors.join('; ')}`);
+        continue;
+      }
+      fetched++;
+      const res = await db.insert(marketBars).values({
+        secid: 'CNYRUB',
+        tradeDate,
+        timeframe: '1d',
+        open,
+        high,
+        low,
+        close,
+        adjClose: close,
+        volume,
+        turnoverRub,
+        openInterest: null,
+        isValid: true,
+        qualityFlag: validation.qualityFlag,
+      }).onConflictDoNothing().returning({ id: marketBars.id });
+      if (res.length > 0) inserted++;
+      else duplicates++;
+      if (validation.qualityFlag === 'DATA_WARNING') warnings++;
+    }
+  } catch (err) {
+    errors++;
+    errorDetails.push(`CNYRUB: ${err instanceof Error ? err.message : 'MOEX FX fetch failed'}`);
+  }
+
+  // Refresh global commodity futures from Yahoo Finance on the same rolling window.
+  const commoditySpecs = universeSpecs.filter((spec) => spec.yahooSymbol);
+  await runPool(commoditySpecs, 4, async (commodity) => {
+    try {
+      const bars = await fetchYahooCommodity(commodity.secid, commodity.yahooSymbol!, fromDate);
+      fetched += bars.length;
+      for (let i = 0; i < bars.length; i += 500) {
+        const chunk = bars.slice(i, i + 500);
+        const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
+        inserted += res.length;
+        duplicates += chunk.length - res.length;
+      }
+    } catch (err) {
+      errors++;
+      errorDetails.push(`${commodity.secid}: ${err instanceof Error ? err.message : 'Commodity fetch failed'}`);
+    }
+  });
+
   // Refresh recent FORTS single-stock futures (RFUD) so H1 basis stays aligned with TQBR equities
   const futSpecs = UNIVERSE_SPECS.filter((s) => s.assetType === 'future' && s.futPrefix);
   await runPool(futSpecs, 4, async (fut) => {
@@ -1843,13 +2147,20 @@ export async function syncLatestFromMoexIss(): Promise<{
 
   // Also refresh recent hourly candles + CBR USD/RUB + commodities
   try {
-    const activeEquities = equitySpecs.map((s) => s.secid);
+    // Keep hourly ingestion on the curated liquid list; the expanded TQBR universe is daily-first.
+    const activeEquities = UNIVERSE_SPECS.filter(
+      (s) => (s.assetType === 'stock' || s.assetType === 'pref') && s.isActive
+    ).map((s) => s.secid);
     const hourly = await fetchHourlyIntradayCandles(activeEquities);
-    fetched += hourly.length;
-    for (let i = 0; i < hourly.length; i += 500) {
-      const res = await db.insert(marketBars).values(hourly.slice(i, i + 500)).onConflictDoNothing().returning({ id: marketBars.id });
-      inserted += res.length;
-      duplicates += hourly.slice(i, i + 500).length - res.length;
+    const hourlyFutures = await fetchHourlyFuturesCandles(futSpecs);
+    fetched += hourly.length + hourlyFutures.length;
+    for (const hourlyChunkSource of [hourly, hourlyFutures]) {
+      for (let i = 0; i < hourlyChunkSource.length; i += 500) {
+        const chunk = hourlyChunkSource.slice(i, i + 500);
+        const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
+        inserted += res.length;
+        duplicates += chunk.length - res.length;
+      }
     }
 
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -1863,7 +2174,7 @@ export async function syncLatestFromMoexIss(): Promise<{
     }
 
     // Refresh Smart-Lab corporate events & Point-in-Time IFRS financials (all equities with delisting guard)
-    const allEquitySecids = UNIVERSE_SPECS.filter(
+    const allEquitySecids = universeSpecs.filter(
       (s) => s.assetType === 'stock' || s.assetType === 'pref'
     ).map((s) => s.secid);
     const { events, pitRows } = await fetchSmartLabDividendsAndPit(
@@ -1958,8 +2269,9 @@ export async function syncLatestFromMoexIss(): Promise<{
         await db.insert(corporateEvents).values(toInsert);
       }
     }
-  } catch {
-    // non-fatal incremental supplement
+  } catch (err) {
+    errors++;
+    errorDetails.push(`Hourly / CBR / Smart-Lab supplement: ${err instanceof Error ? err.message : 'Supplemental data refresh failed'}`);
   }
 
   await db.update(dataSources).set({ lastSyncAt: new Date() });
@@ -1979,8 +2291,8 @@ export async function syncLatestFromMoexIss(): Promise<{
   invalidateMarketCache();
 
   const summary = sourceReached
-    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, предупреждений ${warnings}.`
-    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи.`;
+    ? `Синхронизация реальных рыночных данных: получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, предупреждений ${warnings}, ошибок ${errors}.${errors > 0 ? ` Детали: ${errorDetails.slice(0, 5).join(' | ')}` : ''}`
+    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи.${errorDetails.length > 0 ? ` Детали: ${errorDetails.slice(0, 5).join(' | ')}` : ''}`;
 
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',

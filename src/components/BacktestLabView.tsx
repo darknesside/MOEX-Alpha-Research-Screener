@@ -3,7 +3,7 @@
  * и режима ставки ЦБ РФ, запуск OOS-тестирования, Walk-Forward валидации, 2D Grid-Search и анализ результатов.
  */
 import React, { useEffect, useState } from 'react';
-import { Play, AlertTriangle, CheckCircle2, XCircle, Grid3X3 } from 'lucide-react';
+import { Play, AlertTriangle, CheckCircle2, XCircle, Grid3X3, FileSpreadsheet } from 'lucide-react';
 import { useApi } from '../context/ApiContext.tsx';
 import {
   BacktestOutput,
@@ -19,6 +19,8 @@ import {
 } from '../types/quant.ts';
 import { DualEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
+import { getInefficiencyMechanism, getStrategyInefficiencyProfile } from '../engine/inefficiencyTaxonomy.ts';
+import { getStrategyConstructionProfile, NEUTRALITY_TARGET_LABELS, RETURN_ENGINE_LABELS, STRATEGY_CONSTRUCTION_LABELS } from '../engine/strategyConstructionTaxonomy.ts';
 
 /** Метаданные исследовательской стратегии из базы данных. */
 interface StrategyStatusHistoryRow {
@@ -51,9 +53,11 @@ export interface StrategyMeta {
 export function BacktestLabView({
   strategies,
   onExperimentSaved,
+  onNavigateToRegistry,
 }: {
   strategies: StrategyMeta[];
   onExperimentSaved: () => void;
+  onNavigateToRegistry: () => void;
 }) {
   const { apiFetch } = useApi();
   const [selectedCode, setSelectedCode] = useState<string>('H2');
@@ -355,6 +359,35 @@ export function BacktestLabView({
     await executeBacktest(true, cell.params, gridSearchTrials);
   };
 
+  const constructionProfile = currentStrat
+    ? getStrategyConstructionProfile(currentStrat.code)
+    : undefined;
+  const inefficiencyProfile = currentStrat
+    ? getStrategyInefficiencyProfile(currentStrat.code)
+    : undefined;
+  const primaryMechanism = inefficiencyProfile
+    ? getInefficiencyMechanism(inefficiencyProfile.primaryMechanismId)
+    : undefined;
+  const alternativeMechanisms = inefficiencyProfile?.alternativeMechanismIds
+    .map((id) => getInefficiencyMechanism(id))
+    .filter((mechanism) => mechanism !== undefined) ?? [];
+  const inefficiencyTypeLabels: Record<string, string> = {
+    STRUCTURAL: 'Структурная',
+    BEHAVIORAL: 'Поведенческая',
+    TECHNOLOGICAL: 'Технологическая',
+    INFORMATIONAL: 'Информационная',
+  };
+  const payerLabels: Record<string, string> = {
+    RULE_BOUND_FUND: 'Фонд с обязательными правилами',
+    RISK_CONSTRAINED_MANAGER: 'Управляющий с ограничениями риска',
+    RETAIL_STOP_FLOW: 'Розничный поток стоп-приказов',
+    EMOTIONAL_DISCRETIONARY: 'Эмоциональный дискреционный участник',
+    SLOW_EXECUTOR: 'Медленный исполнитель',
+    WEAK_DATA_PROCESSOR: 'Участник с более слабой обработкой данных',
+    HEDGER_OR_BASIS_TRADER: 'Хеджер / участник торговли базисом',
+    OTHER_OR_UNKNOWN: 'Другой / пока неизвестно',
+  };
+
   return (
     <div className="space-y-6">
       {/* Hypothesis Selector Bar */}
@@ -368,6 +401,14 @@ export function BacktestLabView({
               Единая логика с дневным скринером: расчёт сигнала после закрытия сессии t, вход на открытии t+1, purge/embargo между TRAIN и TEST.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={onNavigateToRegistry}
+            className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold border border-blue-300 bg-blue-50 text-blue-800 rounded-md hover:bg-blue-100"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Сравнить результаты гипотез
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -416,6 +457,94 @@ export function BacktestLabView({
           })}
         </div>
       </div>
+
+      {currentStrat && inefficiencyProfile && primaryMechanism && (
+        <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Паспорт источника неэффективности · {currentStrat.code}</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Исследовательская причинная гипотеза, а не установленный факт о контрагентах.</p>
+            </div>
+            <span className="text-[11px] font-medium px-2 py-1 rounded bg-amber-50 text-amber-800">Доказанность: гипотеза</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded border border-slate-200 p-3 space-y-1">
+              <div className="text-[11px] uppercase tracking-wide text-slate-500">Основной тип</div>
+              <div className="text-sm font-semibold text-slate-900">{inefficiencyTypeLabels[primaryMechanism.type] ?? primaryMechanism.type}</div>
+              <div className="text-sm font-medium text-slate-800">{primaryMechanism.label}</div>
+              <p className="text-xs text-slate-600">{primaryMechanism.mechanism}</p>
+            </div>
+            <div className="rounded border border-slate-200 p-3 space-y-1">
+              <div className="text-[11px] uppercase tracking-wide text-slate-500">Кто может быть контрагентом / плательщиком</div>
+              <ul className="list-disc pl-4 text-xs text-slate-700">
+                {primaryMechanism.payer.map((payer) => <li key={payer}>{payerLabels[payer] ?? payer}</li>)}
+              </ul>
+              <p className="text-[11px] text-slate-500">По одним OHLCV нельзя достоверно определить личность или тип фактического контрагента.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded border border-slate-200 p-3">
+              <div className="text-xs font-semibold text-slate-800 mb-2">Что должно подтвердить гипотезу</div>
+              <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600">
+                {primaryMechanism.confirmingEvidence.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </div>
+            <div className="rounded border border-slate-200 p-3">
+              <div className="text-xs font-semibold text-slate-800 mb-2">Что её опровергнет</div>
+              <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600">
+                {primaryMechanism.falsification.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </div>
+          </div>
+          {alternativeMechanisms.length > 0 && (
+            <div>
+              <div className="text-xs font-semibold text-slate-800 mb-2">Альтернативные объяснения</div>
+              <div className="flex flex-wrap gap-2">
+                {alternativeMechanisms.map((mechanism) => (
+                  <span key={mechanism.id} className="text-[11px] border border-slate-200 rounded px-2 py-1 text-slate-700">
+                    {inefficiencyTypeLabels[mechanism.type]} · {mechanism.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          <p className="text-xs text-slate-600">{inefficiencyProfile.note}</p>
+        </div>
+      )}
+
+      {currentStrat && constructionProfile && (
+        <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Тип конструкции стратегии · {currentStrat.code}</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Классификация по способу построения позиции и источнику дохода. Это не подтверждение фактической нейтральности.</p>
+            </div>
+            <span className="text-xs font-semibold px-2 py-1 rounded bg-slate-100 text-slate-700">{STRATEGY_CONSTRUCTION_LABELS[constructionProfile.construction]}</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded border border-slate-200 p-3 space-y-2">
+              <div className="text-[11px] uppercase tracking-wide text-slate-500">Механизмы получения дохода</div>
+              <div className="flex flex-wrap gap-2">
+                {constructionProfile.engines.map((engine) => (
+                  <span key={engine} className="text-xs rounded bg-blue-50 text-blue-800 px-2 py-1">{RETURN_ENGINE_LABELS[engine]}</span>
+                ))}
+              </div>
+              <div className="text-[11px] uppercase tracking-wide text-slate-500 pt-1">Что хеджируется</div>
+              <p className="text-xs text-slate-700">{constructionProfile.hedgeDescription}</p>
+            </div>
+            <div className="rounded border border-slate-200 p-3 space-y-2">
+              <div className="text-[11px] uppercase tracking-wide text-slate-500">Целевая нейтральность</div>
+              <div className="text-sm font-semibold text-slate-900">{NEUTRALITY_TARGET_LABELS[constructionProfile.neutralityTarget]}</div>
+              <div className="text-[11px] uppercase tracking-wide text-slate-500 pt-1">Остаточные риски</div>
+              <ul className="list-disc pl-4 space-y-1 text-xs text-slate-700">
+                {constructionProfile.residualRisks.map((risk) => <li key={risk}>{risk}</li>)}
+              </ul>
+            </div>
+          </div>
+          <p className="text-xs text-slate-600">{constructionProfile.classificationNote}</p>
+          <p className="text-[11px] text-slate-500">Важно: market-neutral означает целевую низкую рыночную beta, а не отсутствие риска. «Риск-нейтральность» в математическом ценообразовании — отдельное понятие; здесь показывается нейтрализуемая экспозиция портфеля (beta, направление актива, delta и факторы).</p>
+        </div>
+      )}
 
       <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">

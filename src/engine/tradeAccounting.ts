@@ -45,6 +45,92 @@ export function getH1LegDirections(deviationValue: number): {
   };
 }
 
+
+/** Returns the direction of the primary (first) leg for H1/H7 pair trades. */
+export function getPairPrimaryLegDirection(strategyCode: string, deviationValue: number): 'Long' | 'Short' {
+  if (strategyCode === 'H1') return getH1LegDirections(deviationValue).spotDirection;
+  // H7: positive deviation means short the primary leg and long the hedge leg.
+  return deviationValue > 0 ? 'Short' : 'Long';
+}
+
+/** Server-side invariant for creating a new pair trade; legacy rows are handled separately. */
+export function validatePairTradeEntry(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  pairSecid?: string | null;
+  pairEntryPrice?: number | null;
+  deviationValue?: number | null;
+  hedgeRatio?: number | null;
+}): string | null {
+  if (params.direction !== 'Pair / Spread') return null;
+  if (!params.pairSecid) return 'Для парной сделки не указан инструмент второй ноги.';
+  if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) {
+    return 'Для новой парной сделки обязательна фактическая цена входа второй ноги.';
+  }
+  if (!Number.isFinite(params.deviationValue)) {
+    return 'Для новой парной сделки обязательно исходное отклонение сигнала.';
+  }
+  if (
+    params.strategyCode === 'H7' &&
+    (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)
+  ) {
+    return 'Для H7 обязателен положительный hedge ratio.';
+  }
+  return null;
+}
+
+/** Whether a pair trade has enough actual execution inputs for a realized PnL. */
+export type TradePnlQuality = 'EXACT' | 'INCOMPLETE';
+
+export function resolveTradePnlQuality(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  pairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+  deviationValue?: number | null;
+  hedgeRatio?: number | null;
+}): TradePnlQuality {
+  if (params.direction !== 'Pair / Spread') return 'EXACT';
+  if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.pairExitPrice) || (params.pairExitPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.deviationValue)) return 'INCOMPLETE';
+  if (params.strategyCode === 'H7' &&
+    (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)) return 'INCOMPLETE';
+  return 'EXACT';
+}
+
+/**
+ * H1 journal sanity check: both spot and FORTS legs should not move by more than
+ * 50% between recorded fills without explicit manual review (e.g. split/scale typo).
+ * This is a data-quality guard, not a market-return cap; flagged trades remain editable
+ * but their realized PnL must not enter performance statistics until verified.
+ */
+export function validateH1PairPriceMovement(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  entryPrice: number;
+  exitPrice: number | null;
+  pairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+}): string | null {
+  if (params.strategyCode !== 'H1' || params.direction !== 'Pair / Spread') return null;
+  const legs = [
+    { name: 'акции', entry: params.entryPrice, exit: params.exitPrice },
+    { name: 'фьючерса', entry: params.pairEntryPrice, exit: params.pairExitPrice },
+  ];
+  for (const leg of legs) {
+    if (leg.exit === null || leg.exit === undefined || leg.entry === null || leg.entry === undefined) continue;
+    if (!Number.isFinite(leg.entry) || leg.entry <= 0 || !Number.isFinite(leg.exit) || leg.exit <= 0) {
+      return `Некорректная цена ${leg.name}: PnL H1 требует положительные фактические цены обеих ног.`;
+    }
+    const move = leg.exit / leg.entry - 1;
+    if (Math.abs(move) > 0.5) {
+      return `Подозрительное движение ${leg.name} более 50% между входом и выходом. Проверьте масштаб/точность фактической цены; PnL оставлен INCOMPLETE.`;
+    }
+  }
+  return null;
+}
+
 /**
  * Единая формула валовой доходности позиции (в долях от начального номинала, 0.05 = +5%):
  * - Long: (exit - entry) / entry
@@ -80,7 +166,7 @@ export function computeTradeGrossReturnRatio(params: {
     referenceNotionalRub,
   } = params;
 
-  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice < 0) {
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice <= 0) {
     return 0;
   }
 
@@ -99,7 +185,7 @@ export function computeTradeGrossReturnRatio(params: {
       pairExitPrice === null ||
       pairExitPrice === undefined ||
       pairEntryPrice <= 0 ||
-      pairExitPrice < 0
+      pairExitPrice <= 0
     ) {
       return 0;
     }

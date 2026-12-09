@@ -231,6 +231,10 @@ describe('Движок бэктестинга и оптимизатор сетк
     });
 
     assert.ok(res.tradesCount > 0);
+    assert.equal(res.researchDiagnostics?.funnel.executedTrades, res.tradesCount);
+    assert.ok((res.researchDiagnostics?.funnel.candidateObservations ?? 0) > 0);
+    assert.ok((res.researchDiagnostics?.universe.equityInstruments ?? 0) > 0);
+    assert.ok(Array.isArray(res.researchDiagnostics?.instrumentCoverage));
     assert.ok(res.brokerComparison.length >= 8);
     assert.equal(res.costSensitivity.length, 7, 'default commission sensitivity spans 0..15 bps in 2.5 bps steps');
     assert.equal(res.withoutBestTrades.length, 3);
@@ -359,6 +363,9 @@ describe('Движок бэктестинга и оптимизатор сетк
 
     const h7Bt = runBacktestOnDataset(ds, baseReq);
     assert.ok(h7Bt.tradesCount > 0);
+    assert.ok((h7Bt.researchDiagnostics?.universe.h7PairCandidates ?? 0) >= 4);
+    assert.equal(h7Bt.researchDiagnostics?.funnel.executedTrades, h7Bt.tradesCount);
+    assert.ok((h7Bt.researchDiagnostics?.funnel.uniqueSignalPairs ?? 0) > 0);
     assert.ok((h7Bt.rawSignalsCount ?? 0) >= h7Bt.tradesCount, 'Сгенерированные сигналы должны считаться отдельно от исполненных сделок');
     assert.ok((h7Bt.testRawSignalsCount ?? 0) >= 0);
     assert.ok(h7Bt.yearlyBreakdown.every((year) => year.signalsCount >= 0 && year.signalsPerMonth >= 0));

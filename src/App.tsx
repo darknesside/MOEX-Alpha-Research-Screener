@@ -32,7 +32,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
   { id: 'screener', label: 'Скринер сигналов', icon: Activity },
   { id: 'backtest', label: 'Исследования и бэктест', icon: BarChart3 },
   { id: 'portfolio', label: 'Симулятор портфеля', icon: Briefcase },
-  { id: 'registry', label: 'Реестр экспериментов', icon: FileSpreadsheet },
+  { id: 'registry', label: 'Сравнение гипотез / реестр', icon: FileSpreadsheet },
   { id: 'paper', label: 'Дневник сделок', icon: BookOpen },
   { id: 'data', label: 'Данные и качество', icon: Database },
   { id: 'help', label: 'Справка и инструкция', icon: HelpCircle },
@@ -281,6 +281,7 @@ function WorkspaceShell() {
             <BacktestLabView
               strategies={strategies}
               onExperimentSaved={loadWorkspaceData}
+              onNavigateToRegistry={() => setActiveTab('registry')}
             />
           )}
 

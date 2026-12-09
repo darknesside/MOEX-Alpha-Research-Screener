@@ -249,6 +249,55 @@ export interface BacktestOutput {
     profitable: boolean;
   }>;
   withoutBestTrades: BestTradeRemovalStat[];
+  /** Data-universe and signal funnel diagnostics for explaining sample coverage. */
+  researchDiagnostics?: {
+    universe: {
+      equityInstruments: number;
+      equitiesWithBarsInRange: number;
+      equitiesWithValidBarsInRange: number;
+      equitiesWithAtLeastLookbackHistory: number;
+      futuresInstruments: number;
+      mappedFuturesWithSpot: number;
+      h7PairCandidates: number;
+      h7PairsWithBothLegsInRange: number;
+      pitCoveredEquities: number;
+    };
+    funnel: {
+      candidateObservations: number;
+      validDataObservations: number;
+      insufficientHistoryObservations: number;
+      liquidityFilteredObservations: number;
+      modelDataFilteredObservations: number;
+      correlationFilteredObservations: number;
+      temporalGapFilteredObservations: number;
+      dividendFilteredObservations: number;
+      atrFilteredObservations: number;
+      regimeFilteredObservations: number;
+      zScoreEvaluations: number;
+      thresholdPassedObservations: number;
+      generatedSignals: number;
+      uniqueSignalInstruments: number;
+      uniqueSignalPairs: number;
+      blockedByPositionOrCooldown: number;
+      missingEntryBars: number;
+      missingPairEntryBars: number;
+      executedTrades: number;
+      tradedInstruments: number;
+      tradedPairs: number;
+    };
+    instrumentCoverage: Array<{
+      secid: string;
+      assetType: string;
+      sector: string;
+      barsInRange: number;
+      validBarsInRange: number;
+      firstDate: string | null;
+      lastDate: string | null;
+      averageTurnoverRub: number;
+      pitSnapshots: number;
+    }>;
+    limitations: string[];
+  };
   /** Best-trade removal diagnostics calculated only from TEST trades. */
   testWithoutBestTrades?: BestTradeRemovalStat[];
   walkForwardFolds?: Array<{
@@ -425,6 +474,17 @@ export interface PaperTradeRow {
   entryDate: string;
   plannedEntryPrice: number;
   actualEntryPrice: number;
+  pairEntryPrice: number | null;
+  pairExitPrice: number | null;
+  primaryEntryAt: string | null;
+  pairEntryAt: string | null;
+  primaryExitAt: string | null;
+  pairExitAt: string | null;
+  primaryQuantity: number | null;
+  pairQuantity: number | null;
+  pnlQuality: 'EXACT' | 'INCOMPLETE';
+  deviationValue: number | null;
+  hedgeRatio: number | null;
   exitDate: string | null;
   plannedExitPrice: number | null;
   actualExitPrice: number | null;
@@ -432,12 +492,24 @@ export interface PaperTradeRow {
   commissionRub: number;
   fundingCostRub: number;
   slippageRub: number;
-  netPnlRub: number;
-  netReturnPct: number;
+  netPnlRub: number | null;
+  netReturnPct: number | null;
   status: string;
   notes: string;
   createdAt: string;
   closedAt: string | null;
+  /** Dynamic GET-only mark-to-market fields; persisted realized PnL is never overwritten. */
+  markPrice?: number | null;
+  pairMarkPrice?: number | null;
+  markDate?: string | null;
+  pairMarkDate?: string | null;
+  markAgeDays?: number | null;
+  pairMarkAgeDays?: number | null;
+  estimatedPairEntryPrice?: number | null;
+  pairEntryPriceSource?: 'ACTUAL' | 'ACTUAL_CAPTURED' | 'MANUAL_BACKFILL' | 'DAILY_OPEN_ESTIMATE' | null;
+  unrealizedPnlRub?: number | null;
+  totalPnlRub?: number | null;
+  markStatus?: 'CURRENT' | 'ESTIMATED_ENTRY' | 'STALE' | 'UNPRICED' | 'CLOSED';
 }
 
 export interface AlertConfigRow {

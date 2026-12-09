@@ -352,6 +352,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           reasonSummary: sig.reasonSummary,
           paramsSnapshot: {
             ...sig.paramsSnapshot,
+            hedgeRatio: sig.hedgeRatio ?? null,
             turnoverRatio40d: sig.turnoverRatio40d,
             avgTurnoverRub: sig.avgTurnoverRub,
             commissionBpsRoundTrip: commissionRoundTripBps,

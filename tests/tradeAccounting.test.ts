@@ -12,9 +12,108 @@ import {
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
   getH1LegDirections,
+  getPairPrimaryLegDirection,
   resolveH1DiscreteExecution,
   resolveTradeClass,
+  resolveTradePnlQuality,
+  validatePairTradeEntry,
+  validateH1PairPriceMovement,
 } from '../src/engine/tradeAccounting.ts';
+
+describe('Направление первой ноги парной сделки', () => {
+  it('uses the H1 spot direction and the opposite H7 convention', () => {
+    assert.equal(getPairPrimaryLegDirection('H1', 3.1), 'Long');
+    assert.equal(getPairPrimaryLegDirection('H1', -3.1), 'Short');
+    assert.equal(getPairPrimaryLegDirection('H7', 2), 'Short');
+    assert.equal(getPairPrimaryLegDirection('H7', -2), 'Long');
+  });
+});
+
+describe('Валидация входа парной сделки', () => {
+  it('rejects pair trades without the actual second-leg fill or source deviation', () => {
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H1', direction: 'Pair / Spread', pairSecid: 'AFLT-FUT',
+      pairEntryPrice: null, deviationValue: 3.1,
+    }) ?? '', /фактическая цена входа второй ноги/);
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H1', direction: 'Pair / Spread', pairSecid: 'AFLT-FUT',
+      pairEntryPrice: 3335, deviationValue: null,
+    }) ?? '', /исходное отклонение/);
+  });
+
+  it('requires a positive H7 hedge ratio and accepts complete H1/H7 entries', () => {
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
+      pairEntryPrice: 250, deviationValue: 2, hedgeRatio: null,
+    }) ?? '', /hedge ratio/);
+    assert.equal(validatePairTradeEntry({
+      strategyCode: 'H1', direction: 'Pair / Spread', pairSecid: 'AFLT-FUT',
+      pairEntryPrice: 3335, deviationValue: 3.1,
+    }), null);
+    assert.equal(validatePairTradeEntry({
+      strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
+      pairEntryPrice: 250, deviationValue: -1.8, hedgeRatio: 1.2,
+    }), null);
+    assert.equal(validatePairTradeEntry({
+      strategyCode: 'H2', direction: 'Long', pairSecid: null,
+    }), null);
+  });
+});
+
+describe('Качество PnL парных сделок', () => {
+  it('marks a legacy pair without actual second-leg entry as incomplete, and only restores exact quality with all required inputs', () => {
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      pairEntryPrice: null, pairExitPrice: 3316, deviationValue: 3.1,
+    }), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      pairEntryPrice: 3335, pairExitPrice: 3316, deviationValue: 3.1,
+    }), 'EXACT');
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H7', direction: 'Pair / Spread',
+      pairEntryPrice: 250, pairExitPrice: 245, deviationValue: 2, hedgeRatio: null,
+    }), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H7', direction: 'Pair / Spread',
+      pairEntryPrice: 250, pairExitPrice: 245, deviationValue: 2, hedgeRatio: 1.2,
+    }), 'EXACT');
+    assert.equal(resolveTradePnlQuality({
+      strategyCode: 'H2', direction: 'Long',
+    }), 'EXACT');
+  });
+});
+
+describe('Проверка аномального масштаба цен H1', () => {
+  it('flags a futures exit entered at 33.57 instead of a comparable ~3,300 quote', () => {
+    assert.match(validateH1PairPriceMovement({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 32.7, exitPrice: 33.41,
+      pairEntryPrice: 3278, pairExitPrice: 33.57,
+    }) ?? '', /более 50%/);
+  });
+
+  it('accepts ordinary H1 moves and does not impose H1 limits on H7 pairs', () => {
+    assert.equal(validateH1PairPriceMovement({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 32.7, exitPrice: 33.41,
+      pairEntryPrice: 3278, pairExitPrice: 3357,
+    }), null);
+    assert.equal(validateH1PairPriceMovement({
+      strategyCode: 'H7', direction: 'Pair / Spread',
+      entryPrice: 100, exitPrice: 210,
+      pairEntryPrice: 100, pairExitPrice: 90,
+    }), null);
+  });
+
+  it('flags zero prices rather than allowing the accounting function to create a windfall', () => {
+    assert.match(validateH1PairPriceMovement({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 32.7, exitPrice: 33.41,
+      pairEntryPrice: 3278, pairExitPrice: 0,
+    }) ?? '', /положительные фактические цены/);
+  });
+});
 
 describe('Единая торговая бухгалтерия (tradeAccounting)', () => {
   it('считает стандартный линейный P&L для Short от начального номинала (100->50 = +50%, 100->150 = -50%)', () => {
@@ -87,6 +186,60 @@ describe('Единая торговая бухгалтерия (tradeAccounting)
     assert.ok(Math.abs(negRet - 0.05) < 1e-9);
   });
 
+
+  it('calculates H7 pair returns with the persisted deviation and hedge ratio', () => {
+    const positiveSpread = computeTradeGrossReturnRatio({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 110,
+      pairEntryPrice: 100,
+      pairExitPrice: 95,
+      deviationValue: 2,
+      hedgeRatio: 1,
+    });
+    assert.ok(Math.abs(positiveSpread - -0.075) < 1e-12);
+
+    const negativeSpread = computeTradeGrossReturnRatio({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 90,
+      pairEntryPrice: 100,
+      pairExitPrice: 105,
+      deviationValue: -2,
+      hedgeRatio: 1,
+    });
+    assert.ok(Math.abs(negativeSpread - -0.075) < 1e-12);
+    assert.equal(computeTradeBorrowFraction('H7', 'Pair / Spread', 2, 1), 0.5);
+    assert.equal(computeTradeBorrowFraction('H7', 'Pair / Spread', -2, 1), 0.5);
+  });
+
+  it('rejects zero exit prices instead of treating a zero quote as a valid -100% leg return', () => {
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 32.7, exitPrice: 33.41,
+      pairEntryPrice: 3278, pairExitPrice: 0,
+      deviationValue: 3.1,
+    }), 0);
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H2', direction: 'Long',
+      entryPrice: 100, exitPrice: 0,
+    }), 0);
+  });
+
+  it('does not produce a pair return when the second leg mark is missing', () => {
+    const result = computeTradeGrossReturnRatio({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 105,
+      pairEntryPrice: 10000,
+      pairExitPrice: null,
+      deviationValue: 1.5,
+    });
+    assert.equal(result, 0);
+  });
 
   it('quantizes H1 stock and futures legs to whole exchange lots and contracts', () => {
     const exact = resolveH1DiscreteExecution(1_000_000, 100, 10_000, 10, 100);

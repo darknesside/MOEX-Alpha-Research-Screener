@@ -301,6 +301,25 @@ export const paperTrades = pgTable('paper_trades', {
   entryDate: text('entry_date').notNull(),
   plannedEntryPrice: doublePrecision('planned_entry_price').notNull(),
   actualEntryPrice: doublePrecision('actual_entry_price').notNull(),
+  /** Actual entry price of the second leg for H1/H7 pair positions. */
+  pairEntryPrice: doublePrecision('pair_entry_price'),
+  /** Actual second-leg exit price; null only for open or legacy incomplete trades. */
+  pairExitPrice: doublePrecision('pair_exit_price'),
+  /** Actual execution timestamps in ISO-8601 with explicit +03:00 Moscow offset. */
+  primaryEntryAt: text('primary_entry_at'),
+  pairEntryAt: text('pair_entry_at'),
+  primaryExitAt: text('primary_exit_at'),
+  pairExitAt: text('pair_exit_at'),
+  /** Executed units: shares for equities, contracts for FORTS futures. */
+  primaryQuantity: doublePrecision('primary_quantity'),
+  pairQuantity: doublePrecision('pair_quantity'),
+  pairEntryPriceSource: text('pair_entry_price_source'),
+  /** EXACT or INCOMPLETE: incomplete closed trades are excluded from realized PnL. */
+  pnlQuality: text('pnl_quality').notNull().default('EXACT'),
+  /** Signal deviation determines the direction of H1/H7 legs and borrow side. */
+  deviationValue: doublePrecision('deviation_value'),
+  /** H7 hedge ratio used for leg weights; null for legacy rows without this data. */
+  hedgeRatio: doublePrecision('hedge_ratio'),
   exitDate: text('exit_date'),
   plannedExitPrice: doublePrecision('planned_exit_price'),
   actualExitPrice: doublePrecision('actual_exit_price'),
@@ -308,8 +327,9 @@ export const paperTrades = pgTable('paper_trades', {
   commissionRub: doublePrecision('commission_rub').notNull().default(0),
   fundingCostRub: doublePrecision('funding_cost_rub').notNull().default(0),
   slippageRub: doublePrecision('slippage_rub').notNull().default(0),
-  netPnlRub: doublePrecision('net_pnl_rub').notNull().default(0),
-  netReturnPct: doublePrecision('net_return_pct').notNull().default(0),
+  /** Null only when a closed pair has insufficient actual fills for realized PnL. */
+  netPnlRub: doublePrecision('net_pnl_rub').default(0),
+  netReturnPct: doublePrecision('net_return_pct').default(0),
   status: text('status').notNull().default('OPEN'), // OPEN | CLOSED | CANCELLED
   notes: text('notes').notNull().default(''),
   userUid: text('user_uid').notNull().default('workspace'),

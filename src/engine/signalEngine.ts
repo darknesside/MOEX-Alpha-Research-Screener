@@ -4,7 +4,7 @@
  * Point-in-Time оценка P/E (H4), закрытые гипотезы (H5/H6) и парный трейдинг (H7).
  */
 import { PairUniverseMode, SignalDirection, StrategyParamSchema } from '../types/quant.ts';
-import { H7_PAIR_DEFINITIONS } from './h7Pairs.ts';
+import { getH7PairDefinitions } from './h7Pairs.ts';
 import { engleGrangerAdf, fitLevelHedgeRatio } from './h7Statistics.ts';
 import { deduplicateH4PitSnapshots, getH4PitPeriodFrequency } from './h4EarningsSensitivity.ts';
 import {
@@ -303,8 +303,15 @@ export function evaluateSignalsWithStats(
           params.benchmarkMode === 'cap_weight_basket'
             ? 'equal_weight_basket'
             : (params.benchmarkMode ?? 'equal_weight_basket');
-        const peerMetas = equityMetas.filter((p) => p.sector === inst.sector && p.secid !== inst.secid);
+        const hasClassifiedSector = inst.sector !== 'Не классифицирован';
+        const peerMetas = hasClassifiedSector
+          ? equityMetas.filter((p) => p.sector === inst.sector && p.sector !== 'Не классифицирован' && p.secid !== inst.secid)
+          : [];
         const sectorIdxSecid = SECTOR_INDEX_MAP[inst.sector] ?? 'IMOEX';
+        const usesIndexFallback = mode === 'sector_index' || peerMetas.length === 0;
+        const benchmarkLabel = usesIndexFallback
+          ? sectorIdxSecid
+          : `Корзина(${inst.sector})`;
 
         let stockRets: number[] = [];
         let benchRets: number[] = [];
@@ -391,7 +398,7 @@ export function evaluateSignalsWithStats(
           const strength = Math.min(99, Math.round(52 + (Math.abs(zScore) - zThresh) * 26));
           signals.push({
             secid: inst.secid,
-            pairSecid: mode === 'sector_index' ? sectorIdxSecid : `Корзина(${inst.sector})`,
+            pairSecid: benchmarkLabel,
             strategyCode: 'H2',
             direction,
             signalDate: dateStr,
@@ -404,13 +411,13 @@ export function evaluateSignalsWithStats(
             turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
             avgTurnoverRub: Math.round(avgTurn20),
             atrPct,
-            reasonSummary: `${inst.shortName} отклонилась от сектора «${inst.sector}» (beta=${beta.toFixed(2)}, corr=${corr.toFixed(2)}, 3д residual=${(latestCumRes * 100).toFixed(2)}%, Z=${zScore.toFixed(2)}).`,
+            reasonSummary: `${inst.shortName} отклонилась от бенчмарка «${benchmarkLabel}» (beta=${beta.toFixed(2)}, corr=${corr.toFixed(2)}, 3д residual=${(latestCumRes * 100).toFixed(2)}%, Z=${zScore.toFixed(2)}).`,
             riskNotes: [
-              `Остаточная дисперсия сектора (корр. ${corr.toFixed(2)})`,
+              `Остаточная дисперсия относительно бенчмарка (корр. ${corr.toFixed(2)})`,
               'Классификация сектора не Point-in-Time: исторические даты используют текущую метку сектора, возможен bias при переклассификации эмитента',
-              mode === 'sector_index'
-                ? 'Бенчмарк — текущий отраслевой индекс; историческая PIT-методика состава индекса отдельно не подтверждена'
-                : 'Бенчмарк — равновзвешенная корзина доступных на дату бумаг; исторические веса по капитализации отсутствуют',
+              usesIndexFallback
+                ? `Бенчмарк — индекс ${sectorIdxSecid}; историческая PIT-методика состава индекса отдельно не подтверждена`
+                : 'Бенчмарк — корзина доступных на дату бумаг; исторические веса по капитализации отсутствуют',
               direction === 'Short' ? 'Ограничения маржинального шорта и ставка РЕПО ЦБ РФ' : 'Риск корпоративных новостей по эмитенту',
               `Средний дневной оборот ${(avgTurn20 / 1e9).toFixed(2)} млрд ₽${atrPct ? ` · ATR(14): ${atrPct.toFixed(2)}%` : ''}`,
             ],
@@ -422,6 +429,7 @@ export function evaluateSignalsWithStats(
               corr: Number(corr.toFixed(3)),
               residual3dPct: Number((latestCumRes * 100).toFixed(2)),
               benchmarkMode: mode,
+              actualBenchmark: benchmarkLabel,
               sectorClassificationPIT: false,
               historicalMarketCapWeightsAvailable: false,
               ...(atrPct !== null ? { atrPct } : {}),
@@ -449,13 +457,17 @@ export function evaluateSignalsWithStats(
           const dCur = stockPoint.tradeDate;
           const fCur = factorMap.get(dCur);
           const fxPoint = fxMap.get(dCur);
-          if (!stockPoint?.isValid || !fCur?.isValid || fCur.close <= 0 || !fxPoint?.isValid || fxPoint.close <= 0 || stockPoint.adjClose <= 0) {
+          // CBR USD/RUB observations are not guaranteed on every MOEX trading date.
+          // Carry forward the latest valid fixing for at most four calendar days (weekends/holidays),
+          // rather than discarding an otherwise valid multi-year stock/factor history.
+          const fxClose = getFxCloseForDate(fxMap, dCur);
+          if (!stockPoint?.isValid || !fCur?.isValid || fCur.close <= 0 || fxClose === null || fxClose <= 0 || stockPoint.adjClose <= 0) {
             if (alignedPoints.length > 0) temporalGapFilteredCount++;
-            if (!fxPoint?.isValid && getFxCloseForDate(fxMap, dCur) !== null) staleFxObservationCount++;
             alignedPoints.length = 0;
             modelDataFilteredCount++;
             continue;
           }
+          if (!fxPoint?.isValid) staleFxObservationCount++;
           const previous = alignedPoints[alignedPoints.length - 1];
           if (previous && !areConsecutiveMarketSessions(dataset, previous.date, dCur)) {
             temporalGapFilteredCount++;
@@ -465,7 +477,7 @@ export function evaluateSignalsWithStats(
             date: dCur,
             stockAdj: stockPoint.adjClose,
             factorClose: fCur.close,
-            fxClose: fxPoint.close,
+            fxClose,
           });
         }
 
@@ -947,7 +959,8 @@ export function evaluateSignalsWithStats(
   // --- H7: Statistical Pairs Trading (ао/ап & fundamental sector peers) ---
   if (strategyCode === 'H7') {
     const universeMode: PairUniverseMode = params.pairUniverse ?? 'all';
-    const pairs = H7_PAIR_DEFINITIONS.filter((p) => universeMode === 'all' || p.kind === universeMode);
+    const pairs = getH7PairDefinitions(dataset.instrumentsBySecid.values())
+      .filter((p) => universeMode === 'all' || p.kind === universeMode);
     candidateCount += pairs.length;
 
     for (const pair of pairs) {

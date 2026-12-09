@@ -584,7 +584,9 @@ export function runPortfolioSimulation(
     const candidateSignals: ReturnType<typeof evaluateSignalsForDate> = [];
     for (const stratCode of req.strategyCodes) {
       const stratMeta = dataset.strategiesList.find((s) => s.code === stratCode);
-      if (!stratMeta || stratMeta.isClosed) continue;
+      // Portfolio simulation is a research workflow: archived hypotheses must remain testable.
+      // isClosed controls production signal eligibility, not historical research availability.
+      if (!stratMeta) continue;
       const baseParams = stratMeta.defaultParams as StrategyParamSchema;
       const mergedParams: StrategyParamSchema = {
         ...baseParams,

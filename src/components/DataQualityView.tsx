@@ -78,6 +78,17 @@ interface DataOverviewResponse {
   };
 }
 
+interface AutoSyncStatus {
+  state: 'CHECKING' | 'SYNCING' | 'CURRENT' | 'ERROR';
+  message: string;
+  checkedAt: string | null;
+  lastSuccessfulSyncAt: string | null;
+  nextCheckAt: string | null;
+  lastSummary: string | null;
+  lastError: string | null;
+  intervalMinutes: number;
+}
+
 /** Панель управления качеством исторических данных, кэшем в памяти и авто-планировщиком. */
 export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) {
   const { apiFetch } = useApi();
@@ -104,6 +115,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
   const [pitFilter, setPitFilter] = useState<'ALL' | 'NET_CASH' | 'STALE'>('ALL');
   const [cacheStatus, setCacheStatus] = useState<CacheStatusInfo | null>(null);
   const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatusRow | null>(null);
+  const [autoSyncStatus, setAutoSyncStatus] = useState<AutoSyncStatus | null>(null);
   const [schedEnabled, setSchedEnabled] = useState(true);
   const [schedTimeMsk, setSchedTimeMsk] = useState('19:05');
   const [cacheRefreshing, setCacheRefreshing] = useState(false);
@@ -112,26 +124,47 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
 
   const loadData = async () => {
     setLoading(true);
-    try {
-      const [res, cStat, sStat] = await Promise.all([
-        apiFetch<DataOverviewResponse>('/api/data/overview'),
-        apiFetch<CacheStatusInfo>('/api/data/cache-status'),
-        apiFetch<SchedulerStatusRow>('/api/scheduler/status'),
-      ]);
-      setData(res);
-      setCacheStatus(cStat);
-      setSchedulerStatus(sStat);
-      setSchedEnabled(sStat.enabled);
-      setSchedTimeMsk(sStat.runTimeMsk);
-    } catch (err) {
-      setSyncMsg(err instanceof Error ? err.message : 'Ошибка загрузки данных качества и статуса');
-    } finally {
-      setLoading(false);
+    setSyncMsg(null);
+    const [overviewResult, cacheResult, schedulerResult, autoSyncResult] = await Promise.allSettled([
+      apiFetch<DataOverviewResponse>('/api/data/overview'),
+      apiFetch<CacheStatusInfo>('/api/data/cache-status'),
+      apiFetch<SchedulerStatusRow>('/api/scheduler/status'),
+      apiFetch<AutoSyncStatus>('/api/data/auto-sync-status'),
+    ]);
+
+    if (overviewResult.status === 'fulfilled') {
+      setData(overviewResult.value);
+    } else {
+      setSyncMsg(overviewResult.reason instanceof Error
+        ? `Не удалось загрузить обзор данных: ${overviewResult.reason.message}`
+        : 'Не удалось загрузить обзор данных PostgreSQL');
     }
+    if (cacheResult.status === 'fulfilled') setCacheStatus(cacheResult.value);
+    if (schedulerResult.status === 'fulfilled') {
+      setSchedulerStatus(schedulerResult.value);
+      setSchedEnabled(schedulerResult.value.enabled);
+      setSchedTimeMsk(schedulerResult.value.runTimeMsk);
+    }
+    if (autoSyncResult.status === 'fulfilled') setAutoSyncStatus(autoSyncResult.value);
+    else if (!syncMsg) {
+      setSyncMsg(autoSyncResult.reason instanceof Error
+        ? `Не удалось получить статус автообновления: ${autoSyncResult.reason.message}`
+        : 'Не удалось получить статус автообновления');
+    }
+    setLoading(false);
   };
 
   useEffect(() => {
     loadData();
+    const poll = window.setInterval(async () => {
+      try {
+        const status = await apiFetch<AutoSyncStatus>('/api/data/auto-sync-status');
+        setAutoSyncStatus(status);
+      } catch {
+        // Keep the last known status visible; the next poll retries.
+      }
+    }, 15000);
+    return () => window.clearInterval(poll);
   }, []);
 
   const handleRefreshCache = async () => {
@@ -235,6 +268,27 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
     return <div className="h-64 bg-white border border-slate-200 rounded-md animate-pulse" />;
   }
 
+  if (!data) {
+    return (
+      <div className="space-y-4">
+        <div className="bg-white border border-slate-200 rounded-md p-4">
+          <h2 className="text-base font-semibold text-slate-900">Данные и аудит качества</h2>
+          <p className="mt-2 text-sm text-rose-700">{syncMsg ?? 'Обзор данных пока недоступен.'}</p>
+          <button type="button" onClick={loadData} disabled={loading}
+            className="mt-3 px-3 py-2 text-xs font-medium border border-slate-300 rounded-md disabled:opacity-50">
+            {loading ? 'Повторная загрузка...' : 'Повторить загрузку'}
+          </button>
+        </div>
+        <div className="p-3 border rounded-md text-xs bg-slate-50 border-slate-200 text-slate-800">
+          <div className="font-semibold">Автоматическое обновление MOEX ISS</div>
+          <div className="mt-1">{autoSyncStatus?.message ?? 'Статус сервиса пока не получен'}</div>
+          <div className="mt-1">Состояние: {autoSyncStatus?.state ?? 'неизвестно'} · Интервал: 60 минут</div>
+          {autoSyncStatus?.lastError && <div className="mt-1 text-rose-700">Ошибка: {autoSyncStatus.lastError}</div>}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Data Repository Health & Sync */}
@@ -277,6 +331,32 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
             {syncingFull ? 'Загрузка истории 2022–н.в....' : 'Перезагрузить реальную историю MOEX'}
           </button>
         </div>
+      </div>
+
+      <div className={`p-3 border rounded-md text-xs flex flex-wrap items-start justify-between gap-3 ${autoSyncStatus?.state === 'CURRENT' ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : autoSyncStatus?.state === 'ERROR' ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-blue-50 border-blue-200 text-blue-900'}`}>
+        <div className="min-w-0">
+          <div className="font-semibold">
+            Автоматическое обновление данных · {autoSyncStatus?.state === 'CURRENT' ? 'Всё актуально' : autoSyncStatus?.state === 'SYNCING' ? 'Идёт загрузка' : autoSyncStatus?.state === 'ERROR' ? 'Требует внимания' : 'Проверка актуальности'}
+          </div>
+          <div className="mt-1">{autoSyncStatus?.message ?? 'Ожидание статуса сервера'}</div>
+          <div className="mt-1 opacity-80">
+            Последняя успешная синхронизация: {autoSyncStatus?.lastSuccessfulSyncAt ? new Date(autoSyncStatus.lastSuccessfulSyncAt).toLocaleString('ru-RU') : 'пока не выполнялась'}
+            {' · '}Следующая проверка: {autoSyncStatus?.nextCheckAt ? new Date(autoSyncStatus.nextCheckAt).toLocaleTimeString('ru-RU') : '—'} · Проверка каждый час
+          </div>
+          {autoSyncStatus?.lastError && <div className="mt-1 font-medium">Ошибка: {autoSyncStatus.lastError}</div>}
+          {autoSyncStatus?.lastSummary && <div className="mt-1">{autoSyncStatus.lastSummary}</div>}
+        </div>
+        <button type="button" onClick={async () => {
+          try {
+            const status = await apiFetch<AutoSyncStatus>('/api/data/auto-sync-run', { method: 'POST' });
+            setAutoSyncStatus(status);
+            await loadData();
+          } catch (err) {
+            setSyncMsg(err instanceof Error ? err.message : 'Не удалось запустить проверку');
+          }
+        }} disabled={autoSyncStatus?.state === 'SYNCING' || autoSyncStatus?.state === 'CHECKING'} className="px-3 py-1.5 border border-current/30 rounded-md font-medium disabled:opacity-50">
+          Проверить сейчас
+        </button>
       </div>
 
       {syncMsg && (
