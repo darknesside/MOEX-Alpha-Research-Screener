@@ -1120,10 +1120,10 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       for (const field of ['signalDate', 'entryDate', 'exitDate'] as const) {
         if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
         const value = body[field] == null || body[field] === '' ? null : String(body[field]);
-        if (field !== 'exitDate' && (!value || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value))) {
+        if (field !== 'exitDate' && (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value))) {
           return res.status(400).json({ error: `Некорректная дата: ${field}.` });
         }
-        if (value !== null && !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+        if (value !== null && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
           return res.status(400).json({ error: `Некорректная дата: ${field}.` });
         }
         next[field] = value;
