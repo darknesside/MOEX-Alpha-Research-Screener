@@ -574,9 +574,9 @@ export function BacktestLabView({
           </label>
 
           <label>
-            <span className="text-slate-600 block mb-1">Пауза между сигналами (сессий)</span>
+            <span className="text-slate-600 block mb-1">Минимальный интервал между входами (сессий)</span>
             <input type="number" min={0} max={60} value={params.minDaysBetweenSignals ?? 0} onChange={(e) => setParams({ ...params, minDaysBetweenSignals: Math.max(0, Math.min(60, Number(e.target.value))) })} className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
-            <span className="text-[10px] text-slate-500">0 — без дополнительной паузы; применяется отдельно к каждой ноге сделки.</span>
+            <span className="text-[10px] text-slate-500">0 — без дополнительного фильтра; применяется отдельно к каждой ноге сделки.</span>
           </label>
 
           <label>
