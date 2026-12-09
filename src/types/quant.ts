@@ -510,6 +510,8 @@ export interface CacheStatusInfo {
   loadDurationMs: number;
   instrumentsCount: number;
   dailyBarsCount: number;
+  hourlyBarsCount: number;
+  latestHourlyBarAt: string | null;
   keyRatePointsCount: number;
   latestKeyRatePct: number | null;
   latestKeyRateDate: string | null;
