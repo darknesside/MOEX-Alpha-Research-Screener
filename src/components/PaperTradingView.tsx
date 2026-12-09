@@ -195,7 +195,10 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
           <div className={`mt-1 font-mono tabular-nums text-2xl font-semibold ${totalPnlRub >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
             {totalPnlRub >= 0 ? '+' : ''}{Math.round(totalPnlRub).toLocaleString('ru-RU')} ₽
           </div>
-          <div className="text-xs text-slate-500 mt-1">Реализованный + оценённый открытых позиций</div>
+          <div className="text-xs text-slate-500 mt-1">
+            Реализованный + оценённый открытых позиций
+            {unpricedOpenCount > 0 ? ` · не оценено: ${unpricedOpenCount}` : ''}
+          </div>
         </div>
         <div className="p-4">
           <div className="text-xs text-slate-500">Ср. фактическое проскальзывание</div>
