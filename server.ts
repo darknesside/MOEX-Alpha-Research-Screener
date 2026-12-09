@@ -37,6 +37,7 @@ import {
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
   validatePairTradeEntry,
+  resolveTradePnlQuality,
 } from './src/engine/tradeAccounting.ts';
 import {
   getKeyRateForDate,
@@ -1179,12 +1180,15 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     const resolvedHedgeRatio = existing.hedgeRatio ??
       (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
 
-    const hasCompletePairInputs = !isPair || (
-      pairEntryPrice !== null &&
-      pairExitPrice !== null &&
-      resolvedDeviationValue !== null &&
-      (existing.strategyCode !== 'H7' || (resolvedHedgeRatio !== null && resolvedHedgeRatio > 0))
-    );
+    const pnlQuality = resolveTradePnlQuality({
+      strategyCode: existing.strategyCode,
+      direction: existing.direction,
+      pairEntryPrice,
+      pairExitPrice,
+      deviationValue: resolvedDeviationValue,
+      hedgeRatio: resolvedHedgeRatio,
+    });
+    const hasCompletePairInputs = pnlQuality === 'EXACT';
 
     const dataset = await loadMarketDataset();
     const cbrRate = getKeyRateForDate(dataset, existing.entryDate);
@@ -1233,10 +1237,10 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       hedgeRatio: resolvedHedgeRatio,
     }) : null;
 
-    const netPnlRub = grossReturnRatio === null ? 0 : Number((
+    const netPnlRub = grossReturnRatio === null ? null : Number((
       existing.notionalRub * grossReturnRatio - totalCommissionRub - fundingCostRub - totalSlippageRub
     ).toFixed(2));
-    const netReturnPct = grossReturnRatio === null ? 0 : Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
+    const netReturnPct = netPnlRub === null ? null : Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
 
     const [updated] = await db.update(paperTrades).set({
       actualExitPrice,
@@ -1252,7 +1256,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       slippageRub: totalSlippageRub,
       netPnlRub,
       netReturnPct,
-      pnlQuality: hasCompletePairInputs ? 'EXACT' : 'INCOMPLETE',
+      pnlQuality,
       status: 'CLOSED',
       notes,
       closedAt: new Date(),
