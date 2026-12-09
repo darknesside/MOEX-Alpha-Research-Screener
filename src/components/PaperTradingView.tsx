@@ -150,14 +150,16 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
     }
     setTradeMsg(null);
     try {
-      await apiFetch(`/api/paper-trades/${id}`, {
+      const updated = await apiFetch<PaperTradeRow>(`/api/paper-trades/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(payload),
       });
       setEditingId(null);
       setEditDraft({});
       await loadAll();
-      setTradeMsg('Изменения сделки сохранены. PnL пересчитан.');
+      setTradeMsg(updated.pnlQuality === 'INCOMPLETE'
+        ? 'Изменения сохранены, но PnL исключён из статистики: проверьте фактические цены обеих ног.'
+        : 'Изменения сделки сохранены. PnL пересчитан.');
     } catch (err) {
       setTradeMsg(err instanceof Error ? err.message : 'Не удалось сохранить изменения сделки');
     }
