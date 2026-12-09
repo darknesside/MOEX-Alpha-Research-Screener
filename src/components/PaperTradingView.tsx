@@ -289,7 +289,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                         </div>
                         {tr.status === 'OPEN' && (
                           <div className="text-[10px] text-slate-400 font-sans">
-                            {tr.markStatus === 'CURRENT' ? `Котировка: ${tr.markDate ?? '—'}` : tr.markStatus === 'STALE' ? `Устарела: ${tr.markDate ?? '—'}` : 'Нет надёжной оценки'}
+                            {tr.markStatus === 'CURRENT' ? `Котировка: ${tr.markDate ?? '—'}` : tr.markStatus === 'ESTIMATED_ENTRY' ? `Оценка: ${tr.markDate ?? '—'} · вход второй ноги восстановлен по open дневной свечи (${tr.estimatedPairEntryPrice?.toFixed(2) ?? '—'})` : tr.markStatus === 'STALE' ? `Устарела: ${tr.markDate ?? '—'}` : 'Нет надёжной оценки'}
                           </div>
                         )}
                       </td>
