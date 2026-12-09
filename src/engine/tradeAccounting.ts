@@ -45,6 +45,33 @@ export function getH1LegDirections(deviationValue: number): {
   };
 }
 
+
+/** Server-side invariant for creating a new pair trade; legacy rows are handled separately. */
+export function validatePairTradeEntry(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  pairSecid?: string | null;
+  pairEntryPrice?: number | null;
+  deviationValue?: number | null;
+  hedgeRatio?: number | null;
+}): string | null {
+  if (params.direction !== 'Pair / Spread') return null;
+  if (!params.pairSecid) return 'Для парной сделки не указан инструмент второй ноги.';
+  if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) {
+    return 'Для новой парной сделки обязательна фактическая цена входа второй ноги.';
+  }
+  if (!Number.isFinite(params.deviationValue)) {
+    return 'Для новой парной сделки обязательно исходное отклонение сигнала.';
+  }
+  if (
+    params.strategyCode === 'H7' &&
+    (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)
+  ) {
+    return 'Для H7 обязателен положительный hedge ratio.';
+  }
+  return null;
+}
+
 /**
  * Единая формула валовой доходности позиции (в долях от начального номинала, 0.05 = +5%):
  * - Long: (exit - entry) / entry
