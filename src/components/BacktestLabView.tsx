@@ -1391,7 +1391,7 @@ export function BacktestLabView({
                 </tbody>
               </table>
               <p className="text-[11px] text-slate-500 mt-2">Показан TEST/OOS. Биржевые сборы, проскальзывание и фондирование сохранены.</p>
-              <p className="text-xs text-slate-700 mt-1">Безубыточная комиссия: <strong>{result.breakEvenCommissionBps == null ? ((result.testCostSensitivity ?? [])[0]?.profitable ? 'выше заданного диапазона' : 'стратегия убыточна уже при 0 б.п.') : result.breakEvenCommissionBps.toFixed(2) + ' б.п./сторону'}</strong></p>
+              <p className="text-xs text-slate-700 mt-1">Безубыточная комиссия: <strong>{result.testMetrics.tradesCount === 0 ? 'нет OOS-сделок' : result.breakEvenCommissionBps == null ? ((result.testCostSensitivity ?? [])[0]?.profitable ? 'выше заданного диапазона' : 'нет положительного edge уже при 0 б.п.') : result.breakEvenCommissionBps.toFixed(2) + ' б.п./сторону'}</strong></p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-md p-4">
