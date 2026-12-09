@@ -1207,14 +1207,31 @@ async function fetchHourlySingleStockFuturesCandles(
 
         for (const row of data) {
           const begin = String(row[idxBegin] ?? '');
-          const open = Number(row[idxOpen] ?? 0);
-          const close = Number(row[idxClose] ?? 0);
-          const high = Number(row[idxHigh] ?? 0);
-          const low = Number(row[idxLow] ?? 0);
+          let open = Number(row[idxOpen] ?? 0);
+          let close = Number(row[idxClose] ?? 0);
+          let high = Number(row[idxHigh] ?? 0);
+          let low = Number(row[idxLow] ?? 0);
           const turnoverRub = Number(row[idxValue] ?? 0);
           const volume = Number(row[idxVol] ?? 0);
           if (!begin || open <= 0 || close <= 0 || high < low || (turnoverRub <= 0 && volume <= 0)) continue;
           const tradeDate = begin.slice(0, 16);
+          const tradeDay = tradeDate.slice(0, 10);
+
+          // Keep the hourly continuous-futures series on the same post-split
+          // share basis as fetchQuarterlyFuturesSeries() daily bars.
+          let splitFactor = 1;
+          if (fut.secid === 'GMKN-FUT' && tradeDay < '2024-04-04') {
+            splitFactor = 0.1;
+          } else if (fut.secid === 'VTBR-FUT' && tradeDay < '2024-07-15') {
+            splitFactor = 5;
+          }
+          if (splitFactor !== 1) {
+            open *= splitFactor;
+            close *= splitFactor;
+            high *= splitFactor;
+            low *= splitFactor;
+          }
+
           const key = `${fut.secid}|${tradeDate}`;
           const previous = bestByInstrumentTime.get(key);
           if (!previous || turnoverRub > previous.turnoverRub ||
