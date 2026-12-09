@@ -13,7 +13,6 @@ import {
   FileSpreadsheet,
   HelpCircle,
   Menu,
-  RefreshCw,
   X,
 } from 'lucide-react';
 import { ApiProvider, useApi } from './context/ApiContext.tsx';
@@ -27,6 +26,12 @@ import { PaperTradingView } from './components/PaperTradingView.tsx';
 import { HelpGuideView } from './components/HelpGuideView.tsx';
 
 type NavTab = 'screener' | 'backtest' | 'portfolio' | 'registry' | 'paper' | 'data' | 'help';
+
+type AutoSyncStatus = {
+  state: 'CHECKING' | 'SYNCING' | 'CURRENT' | 'ERROR';
+  message: string;
+  lastSuccessfulSyncAt: string | null;
+};
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'screener', label: 'Скринер сигналов', icon: Activity },
@@ -53,7 +58,6 @@ function WorkspaceShell() {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [syncingMoex, setSyncingMoex] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [selectedSignalId, setSelectedSignalId] = useState<number | null>(null);
   const [brokerTariffId, setBrokerTariffId] = useState<string>('bcs_trader');
@@ -102,18 +106,24 @@ function WorkspaceShell() {
     }
   };
 
-  const handleSyncMoex = async () => {
-    setSyncingMoex(true);
-    setGlobalError(null);
-    try {
-      await apiFetch('/api/data/sync-moex', { method: 'POST' });
-      await loadWorkspaceData();
-    } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : 'Не удалось синхронизировать с MOEX ISS');
-    } finally {
-      setSyncingMoex(false);
-    }
-  };
+  const [autoSyncStatus, setAutoSyncStatus] = useState<AutoSyncStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const refreshAutoSyncStatus = async () => {
+      try {
+        const status = await apiFetch<AutoSyncStatus>('/api/data/auto-sync-status');
+        if (active) setAutoSyncStatus(status);
+      } catch {
+        if (active) setAutoSyncStatus((current) => current ?? {
+          state: 'ERROR', message: 'Статус автоматической синхронизации недоступен', lastSuccessfulSyncAt: null,
+        });
+      }
+    };
+    void refreshAutoSyncStatus();
+    const timer = window.setInterval(() => void refreshAutoSyncStatus(), 15_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [apiFetch]);
 
   const currentNavLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? '';
 
@@ -237,12 +247,12 @@ function WorkspaceShell() {
             </button>
             <button
               type="button"
-              onClick={handleSyncMoex}
-              disabled={syncingMoex}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              onClick={() => setActiveTab('data')}
+              title={autoSyncStatus?.message ?? 'Загружаем статус автоматической синхронизации'}
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncingMoex ? 'animate-spin' : ''}`} />
-              {syncingMoex ? 'Синхронизация...' : 'Обновить MOEX ISS'}
+              <span className={`inline-block w-2 h-2 rounded-full ${autoSyncStatus?.state === 'CURRENT' ? 'bg-emerald-500' : autoSyncStatus?.state === 'ERROR' ? 'bg-red-500' : 'bg-amber-500'}`} />
+              {autoSyncStatus?.state === 'CURRENT' ? 'Автообновление: актуально' : autoSyncStatus?.state === 'SYNCING' ? 'Автообновление: загрузка' : autoSyncStatus?.state === 'ERROR' ? 'Автообновление: ошибка' : 'Автообновление: проверка'}
             </button>
           </div>
         </header>
