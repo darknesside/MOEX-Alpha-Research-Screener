@@ -16,6 +16,7 @@ import {
   resolveTradeClass,
   resolveTradePnlQuality,
   validatePairTradeEntry,
+  validateH1PairPriceMovement,
 } from '../src/engine/tradeAccounting.ts';
 
 describe('Валидация входа парной сделки', () => {
@@ -70,6 +71,37 @@ describe('Качество PnL парных сделок', () => {
     assert.equal(resolveTradePnlQuality({
       strategyCode: 'H2', direction: 'Long',
     }), 'EXACT');
+  });
+});
+
+describe('Проверка аномального масштаба цен H1', () => {
+  it('flags a futures exit entered at 33.57 instead of a comparable ~3,300 quote', () => {
+    assert.match(validateH1PairPriceMovement({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 32.7, exitPrice: 33.41,
+      pairEntryPrice: 3278, pairExitPrice: 33.57,
+    }) ?? '', /более 50%/);
+  });
+
+  it('accepts ordinary H1 moves and does not impose H1 limits on H7 pairs', () => {
+    assert.equal(validateH1PairPriceMovement({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 32.7, exitPrice: 33.41,
+      pairEntryPrice: 3278, pairExitPrice: 3357,
+    }), null);
+    assert.equal(validateH1PairPriceMovement({
+      strategyCode: 'H7', direction: 'Pair / Spread',
+      entryPrice: 100, exitPrice: 210,
+      pairEntryPrice: 100, pairExitPrice: 90,
+    }), null);
+  });
+
+  it('flags zero prices rather than allowing the accounting function to create a windfall', () => {
+    assert.match(validateH1PairPriceMovement({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 32.7, exitPrice: 33.41,
+      pairEntryPrice: 3278, pairExitPrice: 0,
+    }) ?? '', /положительные фактические цены/);
   });
 });
 
