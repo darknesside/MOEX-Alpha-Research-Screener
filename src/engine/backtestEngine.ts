@@ -43,6 +43,7 @@ interface InternalTrade extends TradeRecord {
   dailyCumFundingBps: number[];
   entryAllCommissionBps: number;
   exitAllCommissionBps: number;
+  avgDailyTurnoverRub: number;
 }
 
 /** Рассчитывает проскальзывание на одну сторону сделки (б.п.) по модели (`fixed`, `liquidity`, `stress`). */
@@ -599,6 +600,8 @@ function executeTradeCore(
   regimeFilteredCount: number;
   dividendFilteredCount: number;
   atrFilteredCount: number;
+  signalCountsByYear: Record<string, number>;
+  testSignalCountsByYear: Record<string, number>;
 } {
   const holdingDays = Math.max(1, req.params.holdingDays);
   const fixedRateAnnualPct = Math.max(0, req.fundingRateAnnualPct ?? 18.0);
@@ -607,6 +610,10 @@ function executeTradeCore(
 
   const trades: InternalTrade[] = [];
   const activeUntilIndex = new Map<string, number>();
+  const lastAcceptedSignalIndex = new Map<string, number>();
+  const signalCountsByYear: Record<string, number> = {};
+  const testSignalCountsByYear: Record<string, number> = {};
+  const minDaysBetweenSignals = Math.max(0, Math.floor(req.params.minDaysBetweenSignals ?? 0));
 
   let regimeFilteredCount = 0;
   let dividendFilteredCount = 0;
@@ -629,9 +636,18 @@ function executeTradeCore(
     atrFilteredCount += evalRes.atrFilteredCount;
 
     for (const sig of evalRes.signals) {
+      const signalYear = signalDate.slice(0, 4);
+      signalCountsByYear[signalYear] = (signalCountsByYear[signalYear] ?? 0) + 1;
+      if (signalDate > req.trainEndDate) {
+        testSignalCountsByYear[signalYear] = (testSignalCountsByYear[signalYear] ?? 0) + 1;
+      }
       const lockKeys = getBacktestTradeLockKeys(req.strategyCode, sig.secid, sig.pairSecid);
       const hasBusyLeg = lockKeys.some((key) => i <= (activeUntilIndex.get(key) ?? -1));
-      if (hasBusyLeg) continue;
+      const isCoolingDown = minDaysBetweenSignals > 0 && lockKeys.some((key) => {
+        const lastSignalIndex = lastAcceptedSignalIndex.get(key);
+        return lastSignalIndex !== undefined && i - lastSignalIndex < minDaysBetweenSignals;
+      });
+      if (hasBusyLeg || isCoolingDown) continue;
 
       const spotMap = dataset.barBySecidDate.get(sig.secid);
       const entryBar = spotMap?.get(entryDate);
@@ -984,9 +1000,13 @@ function executeTradeCore(
         dailyCumFundingBps,
         entryAllCommissionBps: costs.entryAllCommissionBps,
         exitAllCommissionBps: costs.exitAllCommissionBps,
+        avgDailyTurnoverRub: Math.max(0, sig.avgTurnoverRub ?? 0),
       });
 
-      for (const key of lockKeys) activeUntilIndex.set(key, actualExitIdx);
+      for (const key of lockKeys) {
+        activeUntilIndex.set(key, actualExitIdx);
+        lastAcceptedSignalIndex.set(key, i);
+      }
     }
   }
 
@@ -995,6 +1015,8 @@ function executeTradeCore(
     regimeFilteredCount,
     dividendFilteredCount,
     atrFilteredCount,
+    signalCountsByYear,
+    testSignalCountsByYear,
   };
 }
 
@@ -1007,6 +1029,7 @@ function stripInternalFields(t: InternalTrade): TradeRecord {
     dailyCumFundingBps: _df,
     entryAllCommissionBps: _eac,
     exitAllCommissionBps: _xac,
+    avgDailyTurnoverRub: _turnover,
     ...rest
   } = t;
   return rest;
@@ -1057,7 +1080,7 @@ export function runBacktestOnDataset(
   const paramsHash = hashBacktestParams(req);
 
   const relevantDates = dataset.allDates.filter((d) => d >= req.dateFrom && d <= req.dateTo);
-  const { trades, regimeFilteredCount, dividendFilteredCount, atrFilteredCount } = executeTradeCore(
+  const { trades, regimeFilteredCount, dividendFilteredCount, atrFilteredCount, signalCountsByYear, testSignalCountsByYear } = executeTradeCore(
     dataset,
     req,
     relevantDates
@@ -1171,68 +1194,52 @@ export function runBacktestOnDataset(
     req.multipleTestingTrials
   );
 
-  // Yearly breakdown using daily MTM window of each year
-  const byYear = new Map<string, InternalTrade[]>();
-  for (const t of trades) {
-    const y = t.entryDate.slice(0, 4);
-    if (!byYear.has(y)) byYear.set(y, []);
-    byYear.get(y)!.push(t);
-  }
-  const yearlyBreakdown: YearlyStat[] = Array.from(byYear.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([year, list]) => {
-      let yStart = -1;
-      let yEnd = -1;
-      for (let idx = 0; idx < totalDates; idx++) {
-        if (relevantDates[idx].startsWith(year)) {
-          if (yStart < 0) yStart = idx;
-          yEnd = idx;
+  // Annual returns use every position marked-to-market during the calendar year,
+  // including positions opened in the prior year. Signal and trade counts are attributed
+  // to their signal/entry year respectively.
+  const years = Array.from(new Set(relevantDates.map((date) => date.slice(0, 4)))).sort();
+  const buildYearlyStats = (sourceTrades: InternalTrade[], signalCounts: Record<string, number>, startFloor: number): YearlyStat[] =>
+    years.filter((year) => relevantDates.some((date) => date.startsWith(year) && relevantDates.indexOf(date) >= startFloor))
+      .map((year) => {
+        let yearStartIdx = -1;
+        let yearEndIdx = -1;
+        for (let idx = Math.max(0, startFloor); idx < totalDates; idx++) {
+          if (relevantDates[idx].startsWith(year)) {
+            if (yearStartIdx < 0) yearStartIdx = idx;
+            yearEndIdx = idx;
+          }
         }
-      }
-      const m =
-        yStart >= 0
-          ? calcMetrics(list, totalDates, yStart, yEnd)
-          : calcMetrics(list, totalDates, 0, lastDateIdx);
-      return {
-        year,
-        tradesCount: list.length,
-        grossReturnPct: m.totalReturnPct,
-        netReturnPct: m.netReturnPct,
-        winRatePct: m.winRatePct,
-        sharpeRatio: m.sharpeRatio,
-      };
-    });
+        const entryYearTrades = sourceTrades.filter((trade) => trade.entryDate.startsWith(year));
+        const overlappingTrades = sourceTrades.filter((trade) => {
+          const entryIdx = relevantDates.indexOf(trade.entryDate);
+          const exitIdx = relevantDates.indexOf(trade.exitDate);
+          return entryIdx <= yearEndIdx && exitIdx >= yearStartIdx;
+        });
+        const metrics = yearStartIdx >= 0
+          ? calcMetrics(overlappingTrades, totalDates, yearStartIdx, yearEndIdx)
+          : calcMetrics([], totalDates, 0, 0);
+        const signalsCount = signalCounts[year] ?? 0;
+        return {
+          year,
+          signalsCount,
+          signalsPerMonth: Number((signalsCount / 12).toFixed(1)),
+          tradesCount: entryYearTrades.length,
+          estimatedProfitRub: req.initialCapitalRub && req.initialCapitalRub > 0
+            ? Number((req.initialCapitalRub * metrics.netReturnPct / 100).toFixed(0))
+            : undefined,
+          grossReturnPct: metrics.totalReturnPct,
+          netReturnPct: metrics.netReturnPct,
+          winRatePct: entryYearTrades.length > 0
+            ? Number((entryYearTrades.filter((trade) => trade.netReturnPct > 0).length / entryYearTrades.length * 100).toFixed(1))
+            : 0,
+          sharpeRatio: metrics.sharpeRatio,
+        };
+      });
 
-  // TEST-only yearly breakdown for OOS stability checks.
-  const byTestYear = new Map<string, InternalTrade[]>();
-  for (const trade of testTrades) {
-    const year = trade.entryDate.slice(0, 4);
-    if (!byTestYear.has(year)) byTestYear.set(year, []);
-    byTestYear.get(year)!.push(trade);
-  }
-  const testYearlyBreakdown: YearlyStat[] = Array.from(byTestYear.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([year, list]) => {
-      let yearStartIdx = -1;
-      let yearEndIdx = -1;
-      for (let idx = testStartIdx; idx <= lastDateIdx; idx++) {
-        if (relevantDates[idx].startsWith(year)) {
-          if (yearStartIdx < 0) yearStartIdx = idx;
-          yearEndIdx = idx;
-        }
-      }
-      const metrics = yearStartIdx >= 0
-        ? calcMetrics(list, totalDates, yearStartIdx, yearEndIdx)
-        : calcMetrics([], totalDates, 0, 0);
-      return {
-        year,
-        tradesCount: list.length,
-        grossReturnPct: metrics.totalReturnPct,
-        netReturnPct: metrics.netReturnPct,
-        winRatePct: metrics.winRatePct,
-        sharpeRatio: metrics.sharpeRatio,
-      };
-    });
+  const yearlyBreakdown = buildYearlyStats(trades, signalCountsByYear, 0);
+  // TEST-only annual statistics; include only TEST trades and signals, but preserve MTM
+  // for every TEST position overlapping the calendar year.
+  const testYearlyBreakdown = buildYearlyStats(testTrades, testSignalCountsByYear, testStartIdx);
 
   // Ticker breakdown
   const byTicker = new Map<string, InternalTrade[]>();
@@ -1292,15 +1299,18 @@ export function runBacktestOnDataset(
   });
 
   // Cost sensitivity stress scenarios (using leg-aware cost model)
-  const stressScenarios = [
-    { bps: 3.45, label: 'Базовая 3.45 б.п.' },
-    { bps: 5, label: 'Стресс 5 б.п.' },
-    { bps: 10, label: 'Стресс 10 б.п.' },
-    { bps: 15, label: 'Стресс 15 б.п.' },
-  ];
+  const stressMax = Math.max(0, Math.min(100, req.commissionStressMaxBps ?? 15));
+  const stressStep = Math.max(0.25, Math.min(25, req.commissionStressStepBps ?? 2.5));
+  const stressScenarios = Array.from(
+    { length: Math.floor(stressMax / stressStep) + 1 },
+    (_, index) => {
+      const bps = Number((index * stressStep).toFixed(2));
+      return { bps, label: `${bps.toFixed(2)} б.п./сторону` };
+    }
+  );
   const costSensitivity: CostStressPoint[] = stressScenarios.map((sc) => {
     const adjusted = trades.map((t) =>
-      recomputeTradeWithAdjustedCosts(t, sc.bps, sc.bps, 0, req.futuresContractFeeRub)
+      recomputeTradeWithAdjustedCosts(t, sc.bps, sc.bps, req.exchangeFeeBps, req.futuresContractFeeRub)
     );
     const m = calcMetrics(adjusted, totalDates, 0, lastDateIdx);
     return {
@@ -1316,7 +1326,7 @@ export function runBacktestOnDataset(
   // OOS-only commission stress: TRAIN trades must not contribute to confirmation.
   const testCostSensitivity: CostStressPoint[] = stressScenarios.map((scenario) => {
     const adjusted = testTrades.map((trade) =>
-      recomputeTradeWithAdjustedCosts(trade, scenario.bps, scenario.bps, 0, req.futuresContractFeeRub)
+      recomputeTradeWithAdjustedCosts(trade, scenario.bps, scenario.bps, req.exchangeFeeBps, req.futuresContractFeeRub)
     );
     const metrics = calcMetrics(adjusted, totalDates, testStartIdx, lastDateIdx);
     return {
@@ -1328,6 +1338,48 @@ export function runBacktestOnDataset(
       profitable: metrics.netReturnPct > 0 && metrics.meanTradeReturnPct > 0,
     };
   });
+
+  const buildCapacityScenarios = (sample: InternalTrade[]) => {
+    const coefficient = Math.max(0, Math.min(100, req.marketImpactCoefficientBps ?? 10));
+    return [1, 3, 5, 10].map((participationPct) => {
+      const capitalLimits = sample
+        .filter((trade) => trade.avgDailyTurnoverRub > 0 && trade.slotWeight > 0)
+        .map((trade) => trade.avgDailyTurnoverRub * participationPct / 100 / trade.slotWeight)
+        .filter((value) => Number.isFinite(value) && value > 0)
+        .sort((a, b) => a - b);
+      if (capitalLimits.length === 0) {
+        return { participationPct, estimatedCapitalRub: null, minimumCapitalRub: null, medianCapitalRub: null, estimatedImpactBps: null, sampleTrades: 0 };
+      }
+      const p10 = capitalLimits[Math.floor((capitalLimits.length - 1) * 0.1)];
+      const median = capitalLimits[Math.floor((capitalLimits.length - 1) * 0.5)];
+      return {
+        participationPct,
+        estimatedCapitalRub: Number(p10.toFixed(0)),
+        minimumCapitalRub: Number(capitalLimits[0].toFixed(0)),
+        medianCapitalRub: Number(median.toFixed(0)),
+        // Square-root impact assumption: coefficient is the one-side impact at 1% ADV.
+        estimatedImpactBps: Number((coefficient * Math.sqrt(participationPct)).toFixed(2)),
+        sampleTrades: capitalLimits.length,
+      };
+    });
+  };
+  const capacityScenarios = buildCapacityScenarios(trades);
+  const testCapacityScenarios = buildCapacityScenarios(testTrades);
+  const breakEvenCommissionBps = (() => {
+    for (let i = 1; i < testCostSensitivity.length; i++) {
+      const previous = testCostSensitivity[i - 1];
+      const current = testCostSensitivity[i];
+      if (previous.netReturnPct >= 0 && current.netReturnPct <= 0) {
+        const span = current.commissionPerSideBps - previous.commissionPerSideBps;
+        if (span <= 0) return previous.commissionPerSideBps;
+        const fraction = previous.netReturnPct / (previous.netReturnPct - current.netReturnPct);
+        return Number((previous.commissionPerSideBps + span * fraction).toFixed(2));
+      }
+    }
+    return testCostSensitivity.length > 0 && testCostSensitivity.every((point) => point.profitable)
+      ? null
+      : testCostSensitivity[0]?.commissionPerSideBps ?? null;
+  })();
 
   const avgH1ContractNotional = (() => {
     const h1Contracts = trades
@@ -1511,6 +1563,11 @@ export function runBacktestOnDataset(
     directionBreakdown,
     costSensitivity,
     testCostSensitivity,
+    breakEvenCommissionBps,
+    capacityScenarios,
+    testCapacityScenarios,
+    rawSignalsCount: Object.values(signalCountsByYear).reduce((sum, count) => sum + count, 0),
+    testRawSignalsCount: Object.values(testSignalCountsByYear).reduce((sum, count) => sum + count, 0),
     brokerComparison,
     withoutBestTrades,
     testWithoutBestTrades,
