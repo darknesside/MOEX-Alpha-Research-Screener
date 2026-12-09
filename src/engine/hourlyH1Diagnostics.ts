@@ -93,14 +93,13 @@ export function evaluateHourlyH1Diagnostics(
   let costFilteredPairs = 0;
   let latestBarAt: string | null = null;
 
-  if (maps) {
-    for (const future of instruments.values()) {
+  for (const future of instruments.values()) {
       if (future.assetType !== 'future' || !future.underlyingSecid) continue;
       const spot = instruments.get(future.underlyingSecid);
       if (!spot || spot.assetType !== 'stock' && spot.assetType !== 'pref') continue;
       candidatePairs++;
-      const futureMap = maps.get(future.secid);
-      const spotMap = maps.get(spot.secid);
+      const futureMap = maps?.get(future.secid);
+      const spotMap = maps?.get(spot.secid);
       if (!futureMap || !spotMap) {
         insufficientHistoryPairs++;
         continue;
@@ -193,7 +192,6 @@ export function evaluateHourlyH1Diagnostics(
         status,
         limitations,
       });
-    }
   }
 
   const dataAgeMinutes = latestBarAt
