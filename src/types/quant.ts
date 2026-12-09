@@ -172,6 +172,8 @@ export interface CapacityScenario {
   minimumCapitalRub: number | null;
   medianCapitalRub: number | null;
   estimatedImpactBps: number | null;
+  capacityAdjustedNetReturnPct: number | null;
+  capacityAdjustedSharpeRatio: number | null;
   sampleTrades: number;
 }
 
