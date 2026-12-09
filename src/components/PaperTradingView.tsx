@@ -3,7 +3,7 @@
  * с расчётом проскальзывания/комиссий/ставки ЦБ при закрытии, плюс настройки ежедневной рассылки Telegram.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Send, Trash2, CheckCircle2 } from 'lucide-react';
+import { BookOpen, Send, Trash2, CheckCircle2, Pencil } from 'lucide-react';
 import { useApi } from '../context/ApiContext.tsx';
 import { AlertConfigRow, PaperTradeRow } from '../types/quant.ts';
 import { getBrokerTariff } from '../engine/brokerTariffs.ts';
@@ -14,6 +14,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
   const [trades, setTrades] = useState<PaperTradeRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [closingId, setClosingId] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState<Record<string, string>>({});
   const [exitPriceInput, setExitPriceInput] = useState<string>('');
   const [pairEntryInput, setPairEntryInput] = useState<string>('');
   const [pairExitInput, setPairExitInput] = useState<string>('');
@@ -116,6 +118,48 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
       await loadAll();
     } catch (err) {
       setTradeMsg(err instanceof Error ? err.message : 'Не удалось восстановить PnL сделки');
+    }
+  };
+
+  const handleEditTrade = async (id: number) => {
+    const numberOrNull = (key: string) => editDraft[key]?.trim() ? Number(editDraft[key]) : null;
+    const requiredNumber = (key: string) => Number(editDraft[key]);
+    const payload = {
+      status: 'EDIT',
+      signalDate: editDraft.signalDate,
+      entryDate: editDraft.entryDate,
+      plannedEntryPrice: requiredNumber('plannedEntryPrice'),
+      actualEntryPrice: requiredNumber('actualEntryPrice'),
+      pairEntryPrice: numberOrNull('pairEntryPrice'),
+      deviationValue: numberOrNull('deviationValue'),
+      hedgeRatio: numberOrNull('hedgeRatio'),
+      exitDate: editDraft.exitDate || null,
+      plannedExitPrice: numberOrNull('plannedExitPrice'),
+      actualExitPrice: numberOrNull('actualExitPrice'),
+      pairExitPrice: numberOrNull('pairExitPrice'),
+      notionalRub: requiredNumber('notionalRub'),
+      commissionRub: requiredNumber('commissionRub'),
+      fundingCostRub: requiredNumber('fundingCostRub'),
+      slippageRub: requiredNumber('slippageRub'),
+      brokerTariffId: editDraft.brokerTariffId,
+      notes: editDraft.notes,
+    };
+    if (Object.values(payload).some((value) => typeof value === 'number' && !Number.isFinite(value))) {
+      setTradeMsg('Проверьте числовые поля сделки.');
+      return;
+    }
+    setTradeMsg(null);
+    try {
+      await apiFetch(`/api/paper-trades/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      setEditingId(null);
+      setEditDraft({});
+      await loadAll();
+      setTradeMsg('Изменения сделки сохранены. PnL пересчитан.');
+    } catch (err) {
+      setTradeMsg(err instanceof Error ? err.message : 'Не удалось сохранить изменения сделки');
     }
   };
 
@@ -359,6 +403,40 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                       </td>
                       <td className="py-2.5 px-3 text-right font-sans whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editingId === tr.id) {
+                                setEditingId(null);
+                                setEditDraft({});
+                                return;
+                              }
+                              setClosingId(null);
+                              setEditingId(tr.id);
+                              setEditDraft({
+                                signalDate: tr.signalDate,
+                                entryDate: tr.entryDate,
+                                plannedEntryPrice: String(tr.plannedEntryPrice),
+                                actualEntryPrice: String(tr.actualEntryPrice),
+                                pairEntryPrice: tr.pairEntryPrice == null ? '' : String(tr.pairEntryPrice),
+                                deviationValue: tr.deviationValue == null ? '' : String(tr.deviationValue),
+                                hedgeRatio: tr.hedgeRatio == null ? '' : String(tr.hedgeRatio),
+                                exitDate: tr.exitDate ?? '',
+                                plannedExitPrice: tr.plannedExitPrice == null ? '' : String(tr.plannedExitPrice),
+                                actualExitPrice: tr.actualExitPrice == null ? '' : String(tr.actualExitPrice),
+                                pairExitPrice: tr.pairExitPrice == null ? '' : String(tr.pairExitPrice),
+                                notionalRub: String(tr.notionalRub),
+                                commissionRub: String(tr.commissionRub),
+                                fundingCostRub: String(tr.fundingCostRub),
+                                slippageRub: String(tr.slippageRub),
+                                brokerTariffId: tr.brokerTariffId,
+                                notes: tr.notes,
+                              });
+                            }}
+                            className="text-violet-700 hover:text-violet-900 font-medium"
+                          >
+                            <Pencil className="inline w-3 h-3 mr-1" />Изменить
+                          </button>
                           {tr.status === 'OPEN' && (
                             <button
                               type="button"
@@ -398,6 +476,71 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                         </div>
                       </td>
                     </tr>
+                    {editingId === tr.id && (
+                      <tr className="bg-violet-50/60">
+                        <td colSpan={9} className="px-4 py-3 font-sans">
+                          <div className="mb-2 flex items-center justify-between gap-3">
+                            <span className="font-semibold text-slate-800">Редактирование сделки #{tr.id}</span>
+                            <span className="text-[11px] text-slate-500">Для закрытой сделки нетто PnL пересчитается автоматически по указанным ценам и расходам.</span>
+                          </div>
+                          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-2 text-xs">
+                            {([
+                              ['signalDate', 'Дата сигнала', 'date'],
+                              ['entryDate', 'Дата входа', 'date'],
+                              ['plannedEntryPrice', 'План входа', 'number'],
+                              ['actualEntryPrice', 'Факт входа', 'number'],
+                              ['pairEntryPrice', `Вход ${tr.pairSecid ?? '2-й ноги'}`, 'number'],
+                              ['deviationValue', 'Отклонение Z', 'number'],
+                              ['hedgeRatio', 'Hedge ratio', 'number'],
+                              ['exitDate', 'Дата выхода', 'date'],
+                              ['plannedExitPrice', 'План выхода', 'number'],
+                              ['actualExitPrice', 'Факт выхода', 'number'],
+                              ['pairExitPrice', `Выход ${tr.pairSecid ?? '2-й ноги'}`, 'number'],
+                              ['notionalRub', 'Номинал ₽', 'number'],
+                              ['commissionRub', 'Комиссия ₽', 'number'],
+                              ['fundingCostRub', 'РЕПО / заём ₽', 'number'],
+                              ['slippageRub', 'Проскальзывание ₽', 'number'],
+                            ] as const).map(([key, label, type]) => (
+                              <label key={key} className="flex flex-col gap-1 text-slate-600">
+                                {label}
+                                <input
+                                  type={type}
+                                  step={type === 'number' ? 'any' : undefined}
+                                  value={editDraft[key] ?? ''}
+                                  onChange={(e) => setEditDraft((draft) => ({ ...draft, [key]: e.target.value }))}
+                                  className="min-w-0 border border-slate-300 rounded px-2 py-1.5 font-mono bg-white text-slate-900"
+                                />
+                              </label>
+                            ))}
+                            <label className="flex flex-col gap-1 text-slate-600">
+                              Тариф брокера
+                              <select value={editDraft.brokerTariffId ?? tr.brokerTariffId}
+                                onChange={(e) => setEditDraft((draft) => ({ ...draft, brokerTariffId: e.target.value }))}
+                                className="min-w-0 border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-900">
+                                {(['bcs_trader','bcs_investor','vtb_online','vtb_pro','tinvest_trader','tinvest_premium','finam','tz_base_345'] as const).map((id) => (
+                                  <option key={id} value={id}>{getBrokerTariff(id).label}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="col-span-2 md:col-span-4 xl:col-span-5 flex flex-col gap-1 text-slate-600">
+                              Примечание
+                              <input value={editDraft.notes ?? ''}
+                                onChange={(e) => setEditDraft((draft) => ({ ...draft, notes: e.target.value }))}
+                                maxLength={500}
+                                className="border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-900" />
+                            </label>
+                          </div>
+                          <div className="mt-3 flex items-center gap-2">
+                            <button type="button" onClick={() => handleEditTrade(tr.id)}
+                              className="px-3 py-1.5 bg-violet-700 text-white rounded font-medium hover:bg-violet-800">
+                              Сохранить изменения
+                            </button>
+                            <button type="button" onClick={() => { setEditingId(null); setEditDraft({}); }}
+                              className="px-3 py-1.5 text-slate-600 hover:text-slate-900">Отмена</button>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
                     {closingId === tr.id && tr.status === 'OPEN' && (
                       <tr className="bg-blue-50/40">
                         <td colSpan={9} className="px-4 py-2.5 font-sans">
