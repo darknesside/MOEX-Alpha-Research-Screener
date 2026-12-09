@@ -177,7 +177,7 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0005_paper_trade_incomplete_close_accounting.sql');
     }
 
-    const nullablePnlColumns = await client.query<{ nullable_count: number }>(
+    const nullablePnlColumns = await client.query<{ nullable_count: number; incomplete_legacy_count: number }>(
       `SELECT
          (SELECT COUNT(*) FILTER (WHERE is_nullable = 'YES')::int
           FROM information_schema.columns
