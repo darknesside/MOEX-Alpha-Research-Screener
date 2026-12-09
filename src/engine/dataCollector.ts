@@ -1763,7 +1763,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   }
 
   // 6. Real Dividends & Point-in-Time IFRS Financials from Smart-Lab
-  const eqSecids = UNIVERSE_SPECS.filter((s) => s.assetType === 'stock' || s.assetType === 'pref').map((s) => s.secid);
+  const eqSecids = universeSpecs.filter((s) => s.assetType === 'stock' || s.assetType === 'pref').map((s) => s.secid);
   const { events, pitRows } = await fetchSmartLabDividendsAndPit(eqSecids);
   if (events.length > 0) {
     await db.insert(corporateEvents).values(events).onConflictDoNothing();
@@ -2068,7 +2068,7 @@ export async function syncLatestFromMoexIss(): Promise<{
     }
 
     // Refresh Smart-Lab corporate events & Point-in-Time IFRS financials (all equities with delisting guard)
-    const allEquitySecids = UNIVERSE_SPECS.filter(
+    const allEquitySecids = universeSpecs.filter(
       (s) => s.assetType === 'stock' || s.assetType === 'pref'
     ).map((s) => s.secid);
     const { events, pitRows } = await fetchSmartLabDividendsAndPit(
