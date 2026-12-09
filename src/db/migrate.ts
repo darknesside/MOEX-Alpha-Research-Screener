@@ -158,6 +158,25 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0004_paper_trade_pair_accounting.sql');
     }
 
+    const pairCloseColumns = await client.query<{ column_count: number }>(
+      `SELECT COUNT(*)::int AS column_count
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'paper_trades'
+         AND column_name = ANY($1::text[])`,
+      [['pair_exit_price', 'pair_entry_price_source', 'pnl_quality']],
+    );
+    if ((pairCloseColumns.rows[0]?.column_count ?? 0) !== 3) {
+      const pairCloseSql = await readFile(
+        new URL('./migrations/0005_paper_trade_incomplete_close_accounting.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(pairCloseSql);
+      console.info('Applied database migration: 0005_paper_trade_incomplete_close_accounting.sql');
+    } else {
+      console.info('Database migration already applied: 0005_paper_trade_incomplete_close_accounting.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
