@@ -36,6 +36,7 @@ import {
   calcTradeExecutionCosts,
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
+  validatePairTradeEntry,
 } from './src/engine/tradeAccounting.ts';
 import {
   getKeyRateForDate,
@@ -991,15 +992,16 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     const resolvedHedgeRatio = hedgeRatio ??
       (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
 
-    if (direction === 'Pair / Spread' && (!pairEntryPrice || pairEntryPrice <= 0 || resolvedDeviationValue === null)) {
-      return res.status(400).json({
-        error: 'Для новой парной сделки обязательны фактическая цена входа второй ноги и исходное отклонение сигнала. Сделка не сохранена.',
-      });
-    }
-    if (direction === 'Pair / Spread' && strategyCode === 'H7' && (!resolvedHedgeRatio || resolvedHedgeRatio <= 0)) {
-      return res.status(400).json({
-        error: 'Для новой сделки H7 обязателен положительный hedge ratio из сигнала или формы. Сделка не сохранена.',
-      });
+    const pairEntryError = validatePairTradeEntry({
+      strategyCode,
+      direction,
+      pairSecid,
+      pairEntryPrice,
+      deviationValue: resolvedDeviationValue,
+      hedgeRatio: resolvedHedgeRatio,
+    });
+    if (pairEntryError) {
+      return res.status(400).json({ error: `${pairEntryError} Сделка не сохранена.` });
     }
 
     const tariff = getBrokerTariff(brokerTariffId);
