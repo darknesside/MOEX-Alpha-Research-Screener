@@ -229,6 +229,22 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
             <tbody className="divide-y divide-slate-100">
               {filtered.map((exp) => {
                 const isExp = expandedId === exp.id;
+                const coverageDiagnostics = exp.researchDiagnostics?.universeDiagnostics as {
+                  universe?: Record<string, number>;
+                  funnel?: Record<string, number>;
+                  instrumentCoverage?: Array<{
+                    secid: string;
+                    assetType: string;
+                    sector: string;
+                    barsInRange: number;
+                    validBarsInRange: number;
+                    firstDate: string | null;
+                    lastDate: string | null;
+                    averageTurnoverRub: number;
+                    pitSnapshots: number;
+                  }>;
+                  limitations?: string[];
+                } | undefined;
                 return (
                   <React.Fragment key={exp.id}>
                     <tr
@@ -334,6 +350,103 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
                               </div>
                             </div>
                           </div>
+                          {coverageDiagnostics && (
+                            <div className="space-y-3">
+                              <div className="font-semibold text-sm text-slate-900">Охват данных и воронка отбора</div>
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                                {[
+                                  ['Акции в справочнике', coverageDiagnostics.universe?.equityInstruments],
+                                  ['Акции с историей в периоде', coverageDiagnostics.universe?.equitiesWithBarsInRange],
+                                  ['С валидными свечами', coverageDiagnostics.universe?.equitiesWithValidBarsInRange],
+                                  ['С историей для lookback', coverageDiagnostics.universe?.equitiesWithAtLeastLookbackHistory],
+                                  ['Фьючерсы в справочнике', coverageDiagnostics.universe?.futuresInstruments],
+                                  ['Фьючерсы с базовой акцией', coverageDiagnostics.universe?.mappedFuturesWithSpot],
+                                  ['Кандидаты пар H7', coverageDiagnostics.universe?.h7PairCandidates],
+                                  ['Пары H7 с обеими ногами', coverageDiagnostics.universe?.h7PairsWithBothLegsInRange],
+                                  ['Эмитенты с 2+ PIT-снимками', coverageDiagnostics.universe?.pitCoveredEquities],
+                                ].map(([label, value]) => (
+                                  <div key={String(label)} className="bg-white border border-slate-200 rounded p-2">
+                                    <div className="text-slate-500">{label}</div>
+                                    <div className="font-mono font-semibold text-slate-900">{value ?? '—'}</div>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-[11px]">
+                                  <thead className="text-slate-500 border-b border-slate-200">
+                                    <tr>
+                                      <th className="text-left py-1.5">Этап</th>
+                                      <th className="text-right py-1.5">Наблюдений</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {[
+                                      ['Кандидаты (инструмент × дата)', coverageDiagnostics.funnel?.candidateObservations],
+                                      ['Есть валидные данные', coverageDiagnostics.funnel?.validDataObservations],
+                                      ['Недостаточно истории', coverageDiagnostics.funnel?.insufficientHistoryObservations],
+                                      ['Отсев по ликвидности', coverageDiagnostics.funnel?.liquidityFilteredObservations],
+                                      ['Отсев по модели / PIT / факторам', coverageDiagnostics.funnel?.modelDataFilteredObservations],
+                                      ['Отсев по корреляции / коинтеграции', coverageDiagnostics.funnel?.correlationFilteredObservations],
+                                      ['Временные разрывы', coverageDiagnostics.funnel?.temporalGapFilteredObservations],
+                                      ['Отсев по дивидендам', coverageDiagnostics.funnel?.dividendFilteredObservations],
+                                      ['Отсев по ATR', coverageDiagnostics.funnel?.atrFilteredObservations],
+                                      ['Отсев по режиму рынка', coverageDiagnostics.funnel?.regimeFilteredObservations],
+                                      ['Рассчитан Z-score', coverageDiagnostics.funnel?.zScoreEvaluations],
+                                      ['Пройден порог сигнала', coverageDiagnostics.funnel?.thresholdPassedObservations],
+                                      ['Сгенерировано сигналов', coverageDiagnostics.funnel?.generatedSignals],
+                                      ['Уникальных бумаг с сигналами', coverageDiagnostics.funnel?.uniqueSignalInstruments],
+                                      ['Уникальных пар с сигналами', coverageDiagnostics.funnel?.uniqueSignalPairs],
+                                      ['Заблокировано позицией / cooldown', coverageDiagnostics.funnel?.blockedByPositionOrCooldown],
+                                      ['Нет цены входа', coverageDiagnostics.funnel?.missingEntryBars],
+                                      ['Нет цены второй ноги', coverageDiagnostics.funnel?.missingPairEntryBars],
+                                      ['Открыто сделок', coverageDiagnostics.funnel?.executedTrades],
+                                      ['Уникальных бумаг в сделках', coverageDiagnostics.funnel?.tradedInstruments],
+                                      ['Уникальных пар в сделках', coverageDiagnostics.funnel?.tradedPairs],
+                                    ].map(([label, value]) => (
+                                      <tr key={String(label)} className="border-b border-slate-100">
+                                        <td className="py-1.5 text-slate-600">{label}</td>
+                                        <td className="py-1.5 text-right font-mono text-slate-900">{value ?? '—'}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                              {(coverageDiagnostics.instrumentCoverage?.length ?? 0) > 0 && (
+                                <div className="overflow-x-auto">
+                                  <div className="font-semibold text-xs text-slate-800 mb-1">Покрытие отдельных акций (первые 20 по числу свечей)</div>
+                                  <table className="w-full text-[11px]">
+                                    <thead className="text-slate-500 border-b border-slate-200">
+                                      <tr>
+                                        <th className="text-left py-1.5">SECID</th>
+                                        <th className="text-right py-1.5">Свечи</th>
+                                        <th className="text-right py-1.5">Валидные</th>
+                                        <th className="text-left py-1.5">Период</th>
+                                        <th className="text-right py-1.5">Ср. оборот, ₽</th>
+                                        <th className="text-right py-1.5">PIT</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {coverageDiagnostics.instrumentCoverage.slice(0, 20).map((item) => (
+                                        <tr key={item.secid} className="border-b border-slate-100">
+                                          <td className="py-1.5 font-mono">{item.secid}</td>
+                                          <td className="py-1.5 text-right font-mono">{item.barsInRange}</td>
+                                          <td className="py-1.5 text-right font-mono">{item.validBarsInRange}</td>
+                                          <td className="py-1.5 font-mono">{item.firstDate ?? '—'} → {item.lastDate ?? '—'}</td>
+                                          <td className="py-1.5 text-right font-mono">{Math.round(item.averageTurnoverRub).toLocaleString('ru-RU')}</td>
+                                          <td className="py-1.5 text-right font-mono">{item.pitSnapshots}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              )}
+                              {(coverageDiagnostics.limitations?.length ?? 0) > 0 && (
+                                <ul className="list-disc pl-5 text-[11px] text-amber-800 space-y-1">
+                                  {coverageDiagnostics.limitations.map((item) => <li key={item}>{item}</li>)}
+                                </ul>
+                              )}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     )}
