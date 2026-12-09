@@ -438,7 +438,7 @@ export function SignalCardModal({
                       </label>
                     )}
                     <label>
-                      <span className="text-slate-600 block mb-1">Время входа ${data.signal.secid} (МСК, необязательно)</span>
+                      <span className="text-slate-600 block mb-1">Время входа {data.signal.secid} (МСК, необязательно)</span>
                       <input type="datetime-local" value={paperPrimaryEntryAt} onChange={(e) => setPaperPrimaryEntryAt(e.target.value)} className="w-full border border-slate-300 rounded px-2 py-1.5" />
                     </label>
                     {data.signal.pairSecid && <>
