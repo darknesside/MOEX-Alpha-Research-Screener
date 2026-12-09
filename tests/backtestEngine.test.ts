@@ -231,7 +231,7 @@ describe('Движок бэктестинга и оптимизатор сетк
 
     assert.ok(res.tradesCount > 0);
     assert.ok(res.brokerComparison.length >= 8);
-    assert.equal(res.costSensitivity.length, 4);
+    assert.equal(res.costSensitivity.length, 7, 'default commission sensitivity spans 0..15 bps in 2.5 bps steps');
     assert.equal(res.withoutBestTrades.length, 3);
     assert.ok(res.statisticalTests !== undefined);
     assert.equal(
