@@ -169,7 +169,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
   const closedTrades = trades.filter((t) => t.status === 'CLOSED');
   const fullyAccountedClosedTrades = closedTrades.filter((t) => t.pnlQuality !== 'INCOMPLETE');
   const incompleteClosedCount = closedTrades.length - fullyAccountedClosedTrades.length;
-  const realizedPnlRub = fullyAccountedClosedTrades.reduce((s, t) => s + t.netPnlRub, 0);
+  const realizedPnlRub = fullyAccountedClosedTrades.reduce((s, t) => s + (t.netPnlRub ?? 0), 0);
   const markedOpenTrades = trades.filter((t) => t.status === 'OPEN' && typeof t.unrealizedPnlRub === 'number');
   const unrealizedPnlRub = markedOpenTrades.reduce((sum, trade) => sum + (trade.unrealizedPnlRub ?? 0), 0);
   const unpricedOpenCount = openCount - markedOpenTrades.length;
@@ -347,7 +347,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                         ) : tr.pnlQuality === 'INCOMPLETE' ? (
                           <span className="text-amber-700">Неполные данные</span>
                         ) : (
-                          `${tr.netPnlRub >= 0 ? '+' : ''}${Math.round(tr.netPnlRub).toLocaleString('ru-RU')} ₽ (${tr.netReturnPct.toFixed(2)}%)`
+                          `${(tr.netPnlRub ?? 0) >= 0 ? '+' : ''}${Math.round(tr.netPnlRub ?? 0).toLocaleString('ru-RU')} ₽ (${(tr.netReturnPct ?? 0).toFixed(2)}%)`
                         )}
                       </td>
                       <td className="py-2.5 px-3 text-right font-sans whitespace-nowrap">
