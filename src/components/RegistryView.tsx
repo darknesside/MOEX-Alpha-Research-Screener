@@ -37,6 +37,29 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
   const [strategyFilter, setStrategyFilter] = useState('ALL');
   const [onlyNegative, setOnlyNegative] = useState<'ALL' | 'POSITIVE' | 'NEGATIVE'>('ALL');
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [selectedExperimentIds, setSelectedExperimentIds] = useState<number[]>([]);
+
+  const selectedExperiments = useMemo(
+    () => experiments.filter((experiment) => selectedExperimentIds.includes(experiment.id)),
+    [experiments, selectedExperimentIds]
+  );
+  const comparisonConditionsMatch = selectedExperiments.length < 2 || selectedExperiments.every((experiment) => {
+    const first = selectedExperiments[0];
+    return experiment.dateFrom === first.dateFrom &&
+      experiment.dateTo === first.dateTo &&
+      experiment.trainEndDate === first.trainEndDate &&
+      experiment.commissionBps === first.commissionBps &&
+      experiment.slippageModel === first.slippageModel &&
+      experiment.slippageBps === first.slippageBps;
+  });
+
+  const toggleExperimentSelection = (id: number) => {
+    setSelectedExperimentIds((current) => {
+      if (current.includes(id)) return current.filter((value) => value !== id);
+      if (current.length >= 7) return current;
+      return [...current, id];
+    });
+  };
 
   const filtered = useMemo(() => {
     return experiments.filter((e) => {
@@ -96,11 +119,81 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
         </div>
       </div>
 
+      {selectedExperiments.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Сравнение гипотез · {selectedExperiments.length}/7</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Сравниваются сохранённые результаты TEST, а не утверждённые статусы стратегий.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedExperimentIds([])}
+              className="text-xs text-slate-600 underline underline-offset-2"
+            >
+              Сбросить выбор
+            </button>
+          </div>
+          {selectedExperiments.length < 2 ? (
+            <p className="text-xs text-slate-600">Отметьте ещё один эксперимент в таблице ниже, чтобы увидеть сравнение.</p>
+          ) : (
+            <>
+              {!comparisonConditionsMatch && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
+                  Условия запусков различаются по периоду TRAIN/TEST или издержкам. Метрики показаны рядом, но прямое ранжирование некорректно. Для честного сравнения запустите гипотезы на одинаковом периоде и с одинаковыми комиссиями и проскальзыванием.
+                </p>
+              )}
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[900px] text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="text-left py-2 pr-3 font-medium">Гипотеза / эксперимент</th>
+                      <th className="text-right py-2 px-2 font-medium">TEST Net</th>
+                      <th className="text-right py-2 px-2 font-medium">Sharpe</th>
+                      <th className="text-right py-2 px-2 font-medium">Sortino</th>
+                      <th className="text-right py-2 px-2 font-medium">Max DD</th>
+                      <th className="text-right py-2 px-2 font-medium">Profit Factor</th>
+                      <th className="text-right py-2 px-2 font-medium">Win rate</th>
+                      <th className="text-right py-2 px-2 font-medium">Сделок</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {selectedExperiments.map((experiment) => (
+                      <tr key={experiment.id}>
+                        <td className="py-2 pr-3">
+                          <div className="font-semibold text-slate-900">{experiment.strategyCode} · {experiment.strategyVersion}</div>
+                          <div className="font-mono text-[10px] text-slate-500">{experiment.experimentCode}</div>
+                        </td>
+                        <td className={`py-2 px-2 text-right font-mono font-semibold ${experiment.testMetrics.netReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {experiment.testMetrics.netReturnPct >= 0 ? '+' : ''}{experiment.testMetrics.netReturnPct.toFixed(2)}%
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono">{experiment.testMetrics.sharpeRatio.toFixed(2)}</td>
+                        <td className="py-2 px-2 text-right font-mono">{experiment.testMetrics.sortinoRatio.toFixed(2)}</td>
+                        <td className="py-2 px-2 text-right font-mono">{experiment.testMetrics.maxDrawdownPct.toFixed(2)}%</td>
+                        <td className="py-2 px-2 text-right font-mono">{experiment.testMetrics.profitFactor === null ? '∞' : experiment.testMetrics.profitFactor.toFixed(2)}</td>
+                        <td className="py-2 px-2 text-right font-mono">{experiment.testMetrics.winRatePct.toFixed(1)}%</td>
+                        <td className="py-2 px-2 text-right font-mono">{experiment.testMetrics.tradesCount}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Период: {selectedExperiments[0].dateFrom} — {selectedExperiments[0].dateTo}; граница TRAIN: {selectedExperiments[0].trainEndDate}. Сравнение включает только сохранённые параметры каждого запуска.
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-md overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
+                <th className="py-2.5 px-3 font-medium">Сравнить</th>
                 <th className="text-left py-2.5 px-3 font-medium">ID / Дата</th>
                 <th className="text-left py-2.5 px-3 font-medium">Стратегия</th>
                 <th className="text-left py-2.5 px-3 font-medium">Период TRAIN / TEST</th>
@@ -122,6 +215,16 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
                       onClick={() => setExpandedId(isExp ? null : exp.id)}
                       className="hover:bg-slate-50 cursor-pointer"
                     >
+                      <td className="py-2.5 px-3 text-center" onClick={(event) => event.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedExperimentIds.includes(exp.id)}
+                          onChange={() => toggleExperimentSelection(exp.id)}
+                          disabled={!selectedExperimentIds.includes(exp.id) && selectedExperimentIds.length >= 7}
+                          aria-label={`Добавить ${exp.experimentCode} в сравнение`}
+                          title="Добавить эксперимент в сравнение"
+                        />
+                      </td>
                       <td className="py-2.5 px-3 font-mono">
                         <div className="font-semibold text-slate-900">{exp.experimentCode}</div>
                         <div className="text-[11px] text-slate-500">
@@ -179,7 +282,7 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
                     </tr>
                     {isExp && (
                       <tr className="bg-slate-50/70">
-                        <td colSpan={10} className="p-4 border-t border-slate-200 space-y-3">
+                        <td colSpan={11} className="p-4 border-t border-slate-200 space-y-3">
                           <div className="text-xs text-slate-700">
                             <span className="font-semibold text-slate-900">Вывод эксперимента: </span>
                             {exp.notes}
