@@ -157,7 +157,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
   return (
     <div className="space-y-6">
       {/* KPI Strip */}
-      <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+      <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-6 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
         <div className="p-4">
           <div className="text-xs text-slate-500">Открытых бумажных позиций</div>
           <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
