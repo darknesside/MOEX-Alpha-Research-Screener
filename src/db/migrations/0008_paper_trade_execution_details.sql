@@ -8,8 +8,14 @@ ALTER TABLE paper_trades
   ADD COLUMN IF NOT EXISTS primary_quantity double precision,
   ADD COLUMN IF NOT EXISTS pair_quantity double precision;
 
-ALTER TABLE paper_trades
-  ADD CONSTRAINT paper_trades_primary_quantity_positive
-    CHECK (primary_quantity IS NULL OR primary_quantity > 0),
-  ADD CONSTRAINT paper_trades_pair_quantity_positive
-    CHECK (pair_quantity IS NULL OR pair_quantity > 0);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'paper_trades_primary_quantity_positive') THEN
+    ALTER TABLE paper_trades ADD CONSTRAINT paper_trades_primary_quantity_positive
+      CHECK (primary_quantity IS NULL OR primary_quantity > 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'paper_trades_pair_quantity_positive') THEN
+    ALTER TABLE paper_trades ADD CONSTRAINT paper_trades_pair_quantity_positive
+      CHECK (pair_quantity IS NULL OR pair_quantity > 0);
+  END IF;
+END $$;
