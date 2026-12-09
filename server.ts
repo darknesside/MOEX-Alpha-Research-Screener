@@ -1084,6 +1084,121 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     if (!existing) return res.status(404).json({ error: 'Сделка не найдена.' });
 
     const actionStatus = String(req.body?.status ?? 'CLOSED');
+    if (actionStatus === 'EDIT') {
+      const body = req.body ?? {};
+      const numericFields = [
+        'plannedEntryPrice', 'actualEntryPrice', 'pairEntryPrice', 'deviationValue',
+        'hedgeRatio', 'plannedExitPrice', 'actualExitPrice', 'pairExitPrice',
+        'notionalRub', 'commissionRub', 'fundingCostRub', 'slippageRub',
+      ] as const;
+      const next: Record<string, unknown> = {};
+      for (const field of numericFields) {
+        if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
+        const raw = body[field];
+        if ((field === 'pairEntryPrice' || field === 'deviationValue' || field === 'hedgeRatio' ||
+          field === 'plannedExitPrice' || field === 'actualExitPrice' || field === 'pairExitPrice') &&
+          (raw === null || raw === '')) {
+          next[field] = null;
+          continue;
+        }
+        const value = Number(raw);
+        if (!Number.isFinite(value)) {
+          return res.status(400).json({ error: `Поле ${field}: укажите корректное числовое значение.` });
+        }
+        next[field] = value;
+      }
+      const merged = { ...existing, ...next } as typeof existing;
+      if (merged.plannedEntryPrice <= 0 || merged.actualEntryPrice <= 0 || merged.notionalRub < 1000 ||
+        merged.commissionRub < 0 || merged.fundingCostRub < 0 ||
+        (merged.pairEntryPrice !== null && merged.pairEntryPrice <= 0) ||
+        (merged.pairExitPrice !== null && merged.pairExitPrice <= 0) ||
+        (merged.hedgeRatio !== null && merged.hedgeRatio <= 0) ||
+        (merged.plannedExitPrice !== null && merged.plannedExitPrice <= 0) ||
+        (merged.actualExitPrice !== null && merged.actualExitPrice <= 0)) {
+        return res.status(400).json({ error: 'Проверьте цены, номинал и расходы: значения должны быть положительными (кроме проскальзывания, которое может быть отрицательным).' });
+      }
+      for (const field of ['signalDate', 'entryDate', 'exitDate'] as const) {
+        if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
+        const value = body[field] == null || body[field] === '' ? null : String(body[field]);
+        if (field !== 'exitDate' && (!value || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value))) {
+          return res.status(400).json({ error: `Некорректная дата: ${field}.` });
+        }
+        if (value !== null && !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+          return res.status(400).json({ error: `Некорректная дата: ${field}.` });
+        }
+        next[field] = value;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'brokerTariffId')) {
+        const tariffId = String(body.brokerTariffId);
+        if (getBrokerTariff(tariffId).id !== tariffId) {
+          return res.status(400).json({ error: 'Неизвестный тариф брокера.' });
+        }
+        next.brokerTariffId = tariffId;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'notes')) {
+        next.notes = String(body.notes ?? '').slice(0, 500);
+      }
+
+      const [sourceSignal] = merged.signalId !== null
+        ? await db.select().from(screenerSignals).where(eq(screenerSignals.id, merged.signalId)).limit(1)
+        : [];
+      const signalMatchesTrade = sourceSignal &&
+        sourceSignal.secid === merged.secid &&
+        sourceSignal.strategyCode === merged.strategyCode &&
+        sourceSignal.direction === merged.direction &&
+        (sourceSignal.pairSecid ?? null) === merged.pairSecid;
+      const signalParams = signalMatchesTrade && sourceSignal.paramsSnapshot && typeof sourceSignal.paramsSnapshot === 'object'
+        ? sourceSignal.paramsSnapshot as Record<string, unknown>
+        : {};
+      const resolvedDeviationValue = merged.deviationValue ?? (signalMatchesTrade ? sourceSignal.deviationValue : null);
+      const resolvedHedgeRatio = merged.hedgeRatio ??
+        (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
+
+      let pnlQuality: 'EXACT' | 'INCOMPLETE' = 'EXACT';
+      let netPnlRub: number | null = merged.netPnlRub;
+      let netReturnPct: number | null = merged.netReturnPct;
+      if (merged.status === 'CLOSED') {
+        pnlQuality = merged.actualExitPrice === null ? 'INCOMPLETE' : resolveTradePnlQuality({
+          strategyCode: merged.strategyCode,
+          direction: merged.direction,
+          pairEntryPrice: merged.pairEntryPrice,
+          pairExitPrice: merged.pairExitPrice,
+          deviationValue: resolvedDeviationValue,
+          hedgeRatio: resolvedHedgeRatio,
+        });
+        if (pnlQuality === 'EXACT' && merged.actualExitPrice !== null) {
+          const grossReturnRatio = computeTradeGrossReturnRatio({
+            strategyCode: merged.strategyCode,
+            direction: merged.direction,
+            entryPrice: merged.actualEntryPrice,
+            exitPrice: merged.actualExitPrice,
+            pairEntryPrice: merged.pairEntryPrice,
+            pairExitPrice: merged.pairExitPrice,
+            deviationValue: resolvedDeviationValue ?? 0,
+            hedgeRatio: resolvedHedgeRatio,
+          });
+          netPnlRub = Number((merged.notionalRub * grossReturnRatio -
+            merged.commissionRub - merged.fundingCostRub - merged.slippageRub).toFixed(2));
+          netReturnPct = Number(((netPnlRub / merged.notionalRub) * 100).toFixed(3));
+        } else {
+          netPnlRub = null;
+          netReturnPct = null;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(next, 'pairEntryPrice') && next.pairEntryPrice !== null) {
+        next.pairEntryPriceSource = 'MANUAL_BACKFILL';
+      }
+      if (merged.status === 'CLOSED') {
+        next.pnlQuality = pnlQuality;
+        next.netPnlRub = netPnlRub;
+        next.netReturnPct = netReturnPct;
+      }
+      const [updated] = await db.update(paperTrades).set(next)
+        .where(and(eq(paperTrades.id, id), or(
+          eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')
+        ))).returning();
+      return res.json(updated);
+    }
     if (actionStatus === 'CANCELLED') {
       const [updated] = await db.update(paperTrades)
         .set({ status: 'CANCELLED', closedAt: new Date() })
