@@ -1126,6 +1126,139 @@ async function fetchHourlyIntradayCandles(
   return out;
 }
 
+
+/**
+ * Fetches recent hourly candles for the actual quarterly RFUD contracts and stitches
+ * them into the same continuous aliases used by daily H1 research. For each timestamp,
+ * the most actively traded available quarterly contract wins; no synthetic bars are made.
+ */
+async function fetchHourlyFuturesCandles(
+  futSpecs: InstrumentUniverseSpec[]
+): Promise<Array<typeof marketBars.$inferInsert>> {
+  const fromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
+  const tillDate = new Date().toISOString().slice(0, 10);
+  const quarters = [
+    { m: 'H', month: 3 },
+    { m: 'M', month: 6 },
+    { m: 'U', month: 9 },
+    { m: 'Z', month: 12 },
+  ];
+  const currentYear = new Date().getUTCFullYear();
+  const jobs: Array<{ spec: InstrumentUniverseSpec; code: string }> = [];
+
+  for (const spec of futSpecs) {
+    if (!spec.futPrefix) continue;
+    for (let year = currentYear - 1; year <= currentYear + 1; year++) {
+      for (const quarter of quarters) {
+        const expiry = new Date(Date.UTC(year, quarter.month - 1, 20));
+        const contractStart = new Date(expiry.getTime() - 100 * 86400_000);
+        const expiryDate = expiry.toISOString().slice(0, 10);
+        const startDate = contractStart.toISOString().slice(0, 10);
+        if (expiryDate < fromDate || startDate > tillDate) continue;
+        jobs.push({ spec, code: `${spec.futPrefix}${quarter.m}${String(year).slice(-1)}` });
+      }
+    }
+  }
+
+  const bestByTimestamp = new Map<string, {
+    secid: string;
+    tradeDate: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+    turnoverRub: number;
+    score: number;
+  }>();
+
+  await runPool(jobs, 8, async ({ spec, code }) => {
+    try {
+      const baseUrl = `https://iss.moex.com/iss/engines/futures/markets/forts/boards/RFUD/securities/${encodeURIComponent(code)}/candles.json`;
+      const pageSize = 500;
+      for (let page = 0, start = 0; page < 20; page++) {
+        const url = new URL(baseUrl);
+        url.searchParams.set('from', fromDate);
+        url.searchParams.set('till', tillDate);
+        url.searchParams.set('interval', '60');
+        url.searchParams.set('start', String(start));
+        url.searchParams.set('iss.meta', 'off');
+        url.searchParams.set('iss.only', 'candles');
+
+        const json = await fetchAllowlistedJson<{
+          candles?: { columns?: string[]; data?: Array<Array<string | number | null>> };
+        }>(url.toString(), 12000);
+        const cols = json.candles?.columns ?? [];
+        const data = json.candles?.data ?? [];
+        if (!data.length) break;
+
+        const idx = {
+          open: cols.indexOf('open'),
+          high: cols.indexOf('high'),
+          low: cols.indexOf('low'),
+          close: cols.indexOf('close'),
+          value: cols.indexOf('value'),
+          volume: cols.indexOf('volume'),
+          begin: cols.indexOf('begin'),
+        };
+        if (Object.values(idx).some((value) => value < 0)) {
+          throw new Error(`Unexpected MOEX futures candles columns for ${code}`);
+        }
+
+        for (const row of data) {
+          const begin = String(row[idx.begin] ?? '');
+          let open = Number(row[idx.open] ?? 0);
+          let high = Number(row[idx.high] ?? 0);
+          let low = Number(row[idx.low] ?? 0);
+          let close = Number(row[idx.close] ?? 0);
+          const volume = Math.max(0, Number(row[idx.volume] ?? 0));
+          const turnoverRub = Math.max(0, Number(row[idx.value] ?? 0));
+          if (!begin || open <= 0 || close <= 0 || high < low) continue;
+
+          // Match the historical continuous-series normalization used by daily RFUD bars.
+          if (spec.secid === 'GMKN-FUT' && begin.slice(0, 10) < '2024-04-04') {
+            open *= 0.1; high *= 0.1; low *= 0.1; close *= 0.1;
+          } else if (spec.secid === 'VTBR-FUT' && begin.slice(0, 10) < '2024-07-15') {
+            open *= 5; high *= 5; low *= 5; close *= 5;
+          }
+
+          const tradeDate = begin.slice(0, 16);
+          const key = `${spec.secid}|${tradeDate}`;
+          const score = turnoverRub > 0 ? turnoverRub : volume * close;
+          const previous = bestByTimestamp.get(key);
+          if (!previous || score > previous.score) {
+            bestByTimestamp.set(key, {
+              secid: spec.secid, tradeDate, open, high, low, close,
+              volume, turnoverRub, score,
+            });
+          }
+        }
+
+        start += data.length;
+        if (data.length < pageSize) break;
+      }
+    } catch (error) {
+      console.warn(`[MOEX] Hourly futures candles failed for ${code} (${spec.secid}):`, error);
+    }
+  });
+
+  return Array.from(bestByTimestamp.values()).map((bar) => ({
+    secid: bar.secid,
+    tradeDate: bar.tradeDate,
+    timeframe: '1h',
+    open: Number(bar.open.toFixed(4)),
+    high: Number(bar.high.toFixed(4)),
+    low: Number(bar.low.toFixed(4)),
+    close: Number(bar.close.toFixed(4)),
+    adjClose: Number(bar.close.toFixed(4)),
+    volume: bar.volume,
+    turnoverRub: bar.turnoverRub,
+    openInterest: null,
+    isValid: true,
+    qualityFlag: bar.turnoverRub > 0 ? 'OK' : 'DATA_WARNING',
+  }));
+}
+
 async function seedStaticMetadata() {
   const sourcesSeed = [
     {
@@ -1586,10 +1719,11 @@ export async function syncFullHistoricalDataFromMoex(options?: {
     (s) => (s.assetType === 'stock' || s.assetType === 'pref') && s.isActive
   ).map((s) => s.secid);
   const hourlyBars = await fetchHourlyIntradayCandles(activeStockSecids);
-  fetched += hourlyBars.length;
+  const hourlyFuturesBars = await fetchHourlyFuturesCandles(futSpecs);
+  fetched += hourlyBars.length + hourlyFuturesBars.length;
 
   // Insert 1d and 1h bars in batches
-  const combinedBars = [...allBarRows, ...hourlyBars];
+  const combinedBars = [...allBarRows, ...hourlyBars, ...hourlyFuturesBars];
   for (let i = 0; i < combinedBars.length; i += 1000) {
     const chunk = combinedBars.slice(i, i + 1000);
     const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
@@ -1845,11 +1979,15 @@ export async function syncLatestFromMoexIss(): Promise<{
   try {
     const activeEquities = equitySpecs.map((s) => s.secid);
     const hourly = await fetchHourlyIntradayCandles(activeEquities);
-    fetched += hourly.length;
-    for (let i = 0; i < hourly.length; i += 500) {
-      const res = await db.insert(marketBars).values(hourly.slice(i, i + 500)).onConflictDoNothing().returning({ id: marketBars.id });
-      inserted += res.length;
-      duplicates += hourly.slice(i, i + 500).length - res.length;
+    const hourlyFutures = await fetchHourlyFuturesCandles(futSpecs);
+    fetched += hourly.length + hourlyFutures.length;
+    for (const hourlyChunkSource of [hourly, hourlyFutures]) {
+      for (let i = 0; i < hourlyChunkSource.length; i += 500) {
+        const chunk = hourlyChunkSource.slice(i, i + 500);
+        const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
+        inserted += res.length;
+        duplicates += chunk.length - res.length;
+      }
     }
 
     const todayIso = new Date().toISOString().slice(0, 10);
