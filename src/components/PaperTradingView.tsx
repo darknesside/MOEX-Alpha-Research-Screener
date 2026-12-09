@@ -364,7 +364,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               type="button"
                               onClick={() => {
                                 setClosingId(closingId === tr.id ? null : tr.id);
-                                setExitPriceInput(String(tr.actualEntryPrice));
+                                setExitPriceInput('');
                                 setPairEntryInput(tr.pairEntryPrice != null ? String(tr.pairEntryPrice) : '');
                                 setPairExitInput('');
                               }}
