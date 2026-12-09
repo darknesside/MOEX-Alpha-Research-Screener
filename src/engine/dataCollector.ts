@@ -1142,7 +1142,7 @@ async function fetchHourlySingleStockFuturesCandles(
     { month: 9, code: 'U' },
     { month: 12, code: 'Z' },
   ];
-  const contractJobs: Array<{ fut: InstrumentUniverseSpec; code: string }> = [];
+  const contractJobs: Array<{ fut: InstrumentUniverseSpec; code: string; from: string; till: string }> = [];
 
   for (const fut of futSpecs) {
     if (!fut.futPrefix) continue;
@@ -1154,7 +1154,12 @@ async function fetchHourlySingleStockFuturesCandles(
         const activeFrom = new Date(expiry.getTime() - 100 * 86400_000).toISOString().slice(0, 10);
         const activeTill = expiry.toISOString().slice(0, 10);
         if (activeTill < fromDate || activeFrom > tillDate) continue;
-        contractJobs.push({ fut, code: `${fut.futPrefix}${quarter.code}${String(year).slice(-1)}` });
+        contractJobs.push({
+          fut,
+          code: `${fut.futPrefix}${quarter.code}${String(year).slice(-1)}`,
+          from: activeFrom > fromDate ? activeFrom : fromDate,
+          till: activeTill < tillDate ? activeTill : tillDate,
+        });
       }
     }
   }
@@ -1170,14 +1175,14 @@ async function fetchHourlySingleStockFuturesCandles(
     turnoverRub: number;
   }>();
 
-  await runPool(contractJobs, 6, async ({ fut, code }) => {
+  await runPool(contractJobs, 6, async ({ fut, code, from, till }) => {
     try {
       const baseUrl = `https://iss.moex.com/iss/engines/futures/markets/forts/boards/RFUD/securities/${encodeURIComponent(code)}/candles.json`;
       const pageSize = 500;
       for (let page = 0, start = 0; page < 20; page++) {
         const url = new URL(baseUrl);
-        url.searchParams.set('from', fromDate);
-        url.searchParams.set('till', tillDate);
+        url.searchParams.set('from', from);
+        url.searchParams.set('till', till);
         url.searchParams.set('interval', '60');
         url.searchParams.set('start', String(start));
         url.searchParams.set('iss.meta', 'off');
