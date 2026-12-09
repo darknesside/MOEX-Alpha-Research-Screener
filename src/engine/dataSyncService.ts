@@ -68,13 +68,15 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
 
       state = { ...state, state: 'SYNCING', message: 'Данные устарели. Идёт фоновая синхронизация', nextCheckAt: new Date(checkedAt.getTime() + CHECK_INTERVAL_MS).toISOString() };
       const result = await syncLatestFromMoexIss();
-      if (!result.sourceReached || result.errors > 0) {
-        throw new Error(result.summary || 'Источник данных недоступен или синхронизация завершилась с ошибками');
-      }
+      // Even a partial sync may have inserted valid new bars. Refresh derived data
+      // before reporting the source errors so the UI never leaves the screener stale.
       if (result.inserted > 0) {
         state = { ...state, message: `Получено ${result.fetched} баров, добавлено ${result.inserted}. Обновляем кэш и сигналы скринера` };
         const dataset = await loadMarketDataset(true);
         await refreshDailyScreener(dataset);
+      }
+      if (!result.sourceReached || result.errors > 0) {
+        throw new Error(result.summary || 'Источник данных недоступен или синхронизация завершилась с ошибками');
       }
       const completedAt = new Date();
       state = {
