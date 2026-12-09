@@ -225,6 +225,14 @@ describe('Движок сигналов H1–H7 и защитные фильтр
       roe: 18,
     });
 
+    // CBR fixing can be absent on individual MOEX sessions; the last fixing
+    // remains usable for a short weekend/holiday gap.
+    const fxBars = ds.barsBySecid.get('USDRUB')!;
+    const missingFxDate = ds.allDates[54];
+    ds.barBySecidDate.delete(`USDRUB|${missingFxDate}`);
+    const fxIndex = fxBars.findIndex((bar) => bar.tradeDate === missingFxDate);
+    if (fxIndex >= 0) fxBars.splice(fxIndex, 1);
+
     const sigDate = ds.allDates[55];
     const h3 = evaluateSignalsForDate(
       ds,
