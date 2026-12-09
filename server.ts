@@ -913,12 +913,26 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
         entryPrice: trade.actualEntryPrice, exitPrice: primary.close,
         pairEntryPrice: resolvedPairEntryPrice, pairExitPrice: paired?.close,
         deviationValue: resolvedDeviationValue ?? 0, hedgeRatio: resolvedHedgeRatio,
+        ...(trade.strategyCode === 'H1' && trade.primaryQuantity !== null && trade.pairQuantity !== null
+          ? {
+              spotQuantity: trade.primaryQuantity,
+              futuresContractsCount: trade.pairQuantity,
+              referenceNotionalRub: trade.notionalRub,
+            }
+          : {}),
       });
       const tariff = getBrokerTariff(trade.brokerTariffId);
       const exitCosts = calcTradeExecutionCosts({
         strategyCode: trade.strategyCode, direction: trade.direction,
         deviationValue: resolvedDeviationValue ?? 0, hedgeRatio: resolvedHedgeRatio,
         contractNotionalRub: resolvedPairEntryPrice, notionalRub: trade.notionalRub,
+        ...(trade.strategyCode === 'H1' && trade.primaryQuantity !== null && trade.pairQuantity !== null
+          ? {
+              spotNotionalRub: trade.primaryQuantity * trade.actualEntryPrice,
+              futuresNotionalRub: trade.pairQuantity * (resolvedPairEntryPrice ?? 0),
+              futuresContractsCount: trade.pairQuantity,
+            }
+          : {}),
         commissionBuyBps: tariff.commissionBuyBps, commissionSellBps: tariff.commissionSellBps,
         exchangeFeeBps: tariff.exchangeFeeBps, futuresContractFeeRub: tariff.futuresContractFeeRub,
         slippageBpsPerSide: 3,
@@ -989,6 +1003,10 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       (hedgeRatio !== null && (!Number.isFinite(hedgeRatio) || hedgeRatio <= 0)) ||
       (primaryQuantity !== null && (!Number.isFinite(primaryQuantity) || primaryQuantity <= 0)) ||
       (pairQuantity !== null && (!Number.isFinite(pairQuantity) || pairQuantity <= 0)) ||
+      (strategyCode === 'H1' && direction === 'Pair / Spread' &&
+        ((primaryQuantity === null) !== (pairQuantity === null) ||
+          (primaryQuantity !== null && !Number.isInteger(primaryQuantity)) ||
+          (pairQuantity !== null && !Number.isInteger(pairQuantity)))) ||
       executionFields.some((field) => executionTimes[field] !== null && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(executionTimes[field]!) || !Number.isFinite(Date.parse(executionTimes[field]!)))) ||
       (direction === 'Pair / Spread' && !pairSecid)
     ) {
@@ -1029,6 +1047,14 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       deviationValue: resolvedDeviationValue ?? 0,
       hedgeRatio: resolvedHedgeRatio,
       contractNotionalRub: pairSecid && strategyCode === 'H1' ? pairEntryPrice : null,
+      ...(strategyCode === 'H1' && direction === 'Pair / Spread' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub,
+            spotNotionalRub: primaryQuantity * actualEntryPrice,
+            futuresNotionalRub: pairQuantity * (pairEntryPrice ?? 0),
+            futuresContractsCount: pairQuantity,
+          }
+        : {}),
       commissionBuyBps: tariff.commissionBuyBps,
       commissionSellBps: tariff.commissionSellBps,
       exchangeFeeBps: tariff.exchangeFeeBps,
@@ -1127,6 +1153,10 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       const merged = { ...existing, ...next } as typeof existing;
       if (merged.plannedEntryPrice <= 0 || merged.actualEntryPrice <= 0 || merged.notionalRub < 1000 ||
         merged.commissionRub < 0 || merged.fundingCostRub < 0 ||
+        (merged.strategyCode === 'H1' && merged.direction === 'Pair / Spread' &&
+          ((merged.primaryQuantity === null) !== (merged.pairQuantity === null) ||
+            (merged.primaryQuantity !== null && !Number.isInteger(merged.primaryQuantity)) ||
+            (merged.pairQuantity !== null && !Number.isInteger(merged.pairQuantity)))) ||
         (merged.pairEntryPrice !== null && merged.pairEntryPrice <= 0) ||
         (merged.pairExitPrice !== null && merged.pairExitPrice <= 0) ||
         (merged.hedgeRatio !== null && merged.hedgeRatio <= 0) ||
@@ -1209,6 +1239,13 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
             pairExitPrice: merged.pairExitPrice,
             deviationValue: resolvedDeviationValue ?? 0,
             hedgeRatio: resolvedHedgeRatio,
+            ...(merged.strategyCode === 'H1' && merged.primaryQuantity !== null && merged.pairQuantity !== null
+              ? {
+                  spotQuantity: merged.primaryQuantity,
+                  futuresContractsCount: merged.pairQuantity,
+                  referenceNotionalRub: merged.notionalRub,
+                }
+              : {}),
           });
           netPnlRub = Number((merged.notionalRub * grossReturnRatio -
             merged.commissionRub - merged.fundingCostRub - merged.slippageRub).toFixed(2));
@@ -1296,6 +1333,13 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         pairExitPrice,
         deviationValue: resolvedDeviationValue,
         hedgeRatio: resolvedHedgeRatio,
+        ...(existing.strategyCode === 'H1' && existing.primaryQuantity !== null && existing.pairQuantity !== null
+          ? {
+              spotQuantity: existing.primaryQuantity,
+              futuresContractsCount: existing.pairQuantity,
+              referenceNotionalRub: existing.notionalRub,
+            }
+          : {}),
       });
       const netPnlRub = Number((
         existing.notionalRub * grossReturnRatio -
@@ -1379,6 +1423,14 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       hedgeRatio: resolvedHedgeRatio,
       // H1 FORTS exit fee is based on the actual exit contract notional.
       contractNotionalRub: existing.strategyCode === 'H1' ? pairExitPrice : pairEntryPrice,
+      ...(existing.strategyCode === 'H1' && existing.primaryQuantity !== null && existing.pairQuantity !== null
+        ? {
+            notionalRub: existing.notionalRub,
+            spotNotionalRub: existing.primaryQuantity * actualExitPrice,
+            futuresNotionalRub: existing.pairQuantity * (pairExitPrice ?? 0),
+            futuresContractsCount: existing.pairQuantity,
+          }
+        : {}),
       commissionBuyBps: tariff.commissionBuyBps,
       commissionSellBps: tariff.commissionSellBps,
       exchangeFeeBps: tariff.exchangeFeeBps,
@@ -1409,6 +1461,13 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       pairExitPrice,
       deviationValue: resolvedDeviationValue ?? 0,
       hedgeRatio: resolvedHedgeRatio,
+      ...(existing.strategyCode === 'H1' && existing.primaryQuantity !== null && existing.pairQuantity !== null
+        ? {
+            spotQuantity: existing.primaryQuantity,
+            futuresContractsCount: existing.pairQuantity,
+            referenceNotionalRub: existing.notionalRub,
+          }
+        : {}),
     }) : null;
 
     const netPnlRub = grossReturnRatio === null ? null : Number((
