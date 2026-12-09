@@ -344,7 +344,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <Cpu className="w-4 h-4 text-slate-700" />
-              Кэш MarketDataset в памяти (O(1) Grid-Search)
+              Кэш рыночных данных в памяти
             </div>
             <button
               type="button"
@@ -355,7 +355,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
               {cacheRefreshing ? 'Загрузка...' : 'Обновить кэш'}
             </button>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs pt-1">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
             <div>
               <div className="text-slate-500">Статус / Версия</div>
               <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
@@ -367,9 +367,18 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
               </div>
             </div>
             <div>
-              <div className="text-slate-500">Баров / Инструментов</div>
+              <div className="text-slate-500">Дневные бары / Инструменты</div>
               <div className="font-mono tabular-nums text-slate-900 mt-0.5">
                 {cacheStatus ? `${cacheStatus.dailyBarsCount.toLocaleString('ru-RU')} / ${cacheStatus.instrumentsCount}` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Часовые бары в RAM</div>
+              <div className="font-mono tabular-nums text-slate-900 mt-0.5">
+                {cacheStatus ? cacheStatus.hourlyBarsCount.toLocaleString('ru-RU') : '—'}
+              </div>
+              <div className="text-slate-500 mt-0.5">
+                Последний: {cacheStatus?.latestHourlyBarAt ?? 'нет данных'}
               </div>
             </div>
             <div>
