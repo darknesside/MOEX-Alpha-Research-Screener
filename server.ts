@@ -417,16 +417,15 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
           )[0]
         : undefined);
 
-    if ((strat.isClosed || prevMatches.length > 0) && !body.forceRerunClosed) {
+    // Archived strategies remain available for new research runs. Only an identical
+    // parameter/date configuration requires explicit confirmation to avoid accidental duplicates.
+    if (prevMatches.length > 0 && !body.forceRerunClosed) {
       return res.status(409).json({
-        warningType: strat.isClosed ? 'CLOSED_HYPOTHESIS' : 'DUPLICATE_EXPERIMENT',
-        message: strat.isClosed
-          ? `${strat.name} ╤П╨▓╨╗╤П╨╡╤В╤Б╤П ╨╖╨░╨║╤А╤Л╤В╨╛╨╣ ╨╕╤Б╤Б╨╗╨╡╨┤╨╛╨▓╨░╤В╨╡╨╗╤М╤Б╨║╨╛╨╣ ╨│╨╕╨┐╨╛╤В╨╡╨╖╨╛╨╣ (${strat.closedReason ?? '╨╛╤В╤А╨╕╤Ж╨░╤В╨╡╨╗╤М╨╜╤Л╨╡ ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В╤Л ╨▓ ╤А╨╡╨╡╤Б╤В╤А╨╡'}). ╨Я╨╛╨▓╤В╨╛╤А╨╜╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╤В╤А╨╡╨▒╤Г╨╡╤В ╤П╨▓╨╜╨╛╨│╨╛ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╤П.`
-          : `╨Р╨╜╨░╨╗╨╛╨│╨╕╤З╨╜╨░╤П ╨║╨╛╨╜╤Д╨╕╨│╤Г╤А╨░╤Ж╨╕╤П (${prevMatches[0].experimentCode}, ╤Б╤В╨░╤В╤Г╤Б ${prevMatches[0].status}) ╤Г╨╢╨╡ ╨╖╨░╤Д╨╕╨║╤Б╨╕╤А╨╛╨▓╨░╨╜╨░ ╨▓ ╤А╨╡╨╡╤Б╤В╤А╨╡ ╨╕╤Б╤Б╨╗╨╡╨┤╨╛╨▓╨░╨╜╨╕╨╣.`,
+        warningType: 'DUPLICATE_EXPERIMENT',
+        message: `Аналогичная конфигурация (${prevMatches[0].experimentCode}, статус ${prevMatches[0].status}) уже сохранена. Подтвердите повторный запуск, чтобы сохранить новый эксперимент отдельно.`,
         previousExperiment: existingForStrat ?? null,
       });
     }
-
     const [{ value: trialsCount }] = await db
       .select({ value: count() })
       .from(researchExperiments)
