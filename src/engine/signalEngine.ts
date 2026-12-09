@@ -4,7 +4,7 @@
  * Point-in-Time оценка P/E (H4), закрытые гипотезы (H5/H6) и парный трейдинг (H7).
  */
 import { PairUniverseMode, SignalDirection, StrategyParamSchema } from '../types/quant.ts';
-import { H7_PAIR_DEFINITIONS } from './h7Pairs.ts';
+import { getH7PairDefinitions } from './h7Pairs.ts';
 import { engleGrangerAdf, fitLevelHedgeRatio } from './h7Statistics.ts';
 import { deduplicateH4PitSnapshots, getH4PitPeriodFrequency } from './h4EarningsSensitivity.ts';
 import {
@@ -950,7 +950,8 @@ export function evaluateSignalsWithStats(
   // --- H7: Statistical Pairs Trading (ао/ап & fundamental sector peers) ---
   if (strategyCode === 'H7') {
     const universeMode: PairUniverseMode = params.pairUniverse ?? 'all';
-    const pairs = H7_PAIR_DEFINITIONS.filter((p) => universeMode === 'all' || p.kind === universeMode);
+    const pairs = getH7PairDefinitions(dataset.instrumentsBySecid.values())
+      .filter((p) => universeMode === 'all' || p.kind === universeMode);
     candidateCount += pairs.length;
 
     for (const pair of pairs) {
