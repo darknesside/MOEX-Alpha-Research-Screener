@@ -64,6 +64,11 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
     }
     const pEntry = pairEntryInput ? Number(pairEntryInput) : undefined;
     const pExit = pairExitInput ? Number(pairExitInput) : undefined;
+    const closingTrade = trades.find((trade) => trade.id === id);
+    if (closingTrade?.direction === 'Pair / Spread' && (!pExit || pExit <= 0)) {
+      setTradeMsg('Укажите фактическую цену выхода второй ноги.');
+      return;
+    }
     setTradeMsg(null);
     try {
       await apiFetch(`/api/paper-trades/${id}`, {
@@ -83,6 +88,26 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
       await loadAll();
     } catch (err) {
       setTradeMsg(err instanceof Error ? err.message : 'Ошибка закрытия сделки');
+    }
+  };
+
+  const handleBackfillPairEntry = async (id: number) => {
+    const px = Number(pairEntryInput);
+    if (!Number.isFinite(px) || px <= 0) {
+      setTradeMsg('Укажите фактическую историческую цену входа второй ноги > 0.');
+      return;
+    }
+    setTradeMsg(null);
+    try {
+      await apiFetch(`/api/paper-trades/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'CLOSED', pairEntryPrice: px }),
+      });
+      setClosingId(null);
+      setPairEntryInput('');
+      await loadAll();
+    } catch (err) {
+      setTradeMsg(err instanceof Error ? err.message : 'Не удалось восстановить PnL сделки');
     }
   };
 
@@ -142,7 +167,9 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
 
   const openCount = trades.filter((t) => t.status === 'OPEN').length;
   const closedTrades = trades.filter((t) => t.status === 'CLOSED');
-  const realizedPnlRub = closedTrades.reduce((s, t) => s + t.netPnlRub, 0);
+  const fullyAccountedClosedTrades = closedTrades.filter((t) => t.pnlQuality !== 'INCOMPLETE');
+  const incompleteClosedCount = closedTrades.length - fullyAccountedClosedTrades.length;
+  const realizedPnlRub = fullyAccountedClosedTrades.reduce((s, t) => s + t.netPnlRub, 0);
   const markedOpenTrades = trades.filter((t) => t.status === 'OPEN' && typeof t.unrealizedPnlRub === 'number');
   const unrealizedPnlRub = markedOpenTrades.reduce((sum, trade) => sum + (trade.unrealizedPnlRub ?? 0), 0);
   const unpricedOpenCount = openCount - markedOpenTrades.length;
@@ -178,7 +205,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
             {Math.round(realizedPnlRub).toLocaleString('ru-RU')} ₽
           </div>
           <div className="text-xs text-slate-500 mt-1">
-            Закрытых сделок: {closedTrades.length}
+            Закрытых сделок: {closedTrades.length} · без полного PnL: {incompleteClosedCount}
           </div>
         </div>
         <div className="p-4">
@@ -317,6 +344,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                           typeof tr.unrealizedPnlRub === 'number'
                             ? `${tr.unrealizedPnlRub >= 0 ? '+' : ''}${Math.round(tr.unrealizedPnlRub).toLocaleString('ru-RU')} ₽`
                             : tr.markStatus === 'STALE' ? 'Устаревшая цена' : 'Нет оценки'
+                        ) : tr.pnlQuality === 'INCOMPLETE' ? (
+                          <span className="text-amber-700">Неполные данные</span>
                         ) : (
                           `${tr.netPnlRub >= 0 ? '+' : ''}${Math.round(tr.netPnlRub).toLocaleString('ru-RU')} ₽ (${tr.netReturnPct.toFixed(2)}%)`
                         )}
@@ -337,6 +366,18 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               Закрыть
                             </button>
                           )}
+                          {tr.status === 'CLOSED' && tr.pnlQuality === 'INCOMPLETE' && tr.direction === 'Pair / Spread' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setClosingId(closingId === tr.id ? null : tr.id);
+                                setPairEntryInput('');
+                              }}
+                              className="text-amber-700 hover:text-amber-900 font-medium"
+                            >
+                              Внести цену входа
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleDeleteTrade(tr.id)}
@@ -348,7 +389,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                         </div>
                       </td>
                     </tr>
-                    {closingId === tr.id && (
+                    {closingId === tr.id && tr.status === 'OPEN' && (
                       <tr className="bg-blue-50/40">
                         <td colSpan={9} className="px-4 py-2.5 font-sans">
                           <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -421,6 +462,26 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                         </td>
                       </tr>
                     )}
+                    {closingId === tr.id && tr.status === 'CLOSED' && tr.pnlQuality === 'INCOMPLETE' && (
+                      <tr className="bg-amber-50/60">
+                        <td colSpan={9} className="px-4 py-3 font-sans">
+                          <div className="flex flex-wrap items-center gap-3 text-xs">
+                            <span className="font-medium text-slate-800">Восстановление исторического входа {tr.pairSecid}:</span>
+                            <span className="text-amber-800">Укажите только фактическую цену исполнения. Оценку по дневной свече вводить нельзя.</span>
+                            <input type="number" step="0.01" value={pairEntryInput}
+                              onChange={(e) => setPairEntryInput(e.target.value)}
+                              placeholder="Факт. вход"
+                              className="w-28 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+                            <button type="button" onClick={() => handleBackfillPairEntry(tr.id)}
+                              className="px-3 py-1 bg-emerald-700 text-white rounded font-medium hover:bg-emerald-800">
+                              Пересчитать PnL
+                            </button>
+                            <button type="button" onClick={() => setClosingId(null)}
+                              className="px-2 py-1 text-slate-600 hover:text-slate-900">Отмена</button>
+                          </div>
+                        </td>
+                      </tr>
+                    )}}
                   </React.Fragment>
                 ))}
               </tbody>
