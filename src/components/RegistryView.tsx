@@ -395,7 +395,7 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
                                       ['Пройден порог сигнала', coverageDiagnostics.funnel?.thresholdPassedObservations],
                                       ['Сгенерировано сигналов', coverageDiagnostics.funnel?.generatedSignals],
                                       ['Уникальных бумаг с сигналами', coverageDiagnostics.funnel?.uniqueSignalInstruments],
-                                      ['Уникальных пар с сигналами', coverageDiagnostics.funnel?.uniqueSignalPairs],
+                                      ['Уникальных пар / бенчмарков с сигналами', coverageDiagnostics.funnel?.uniqueSignalPairs],
                                       ['Заблокировано позицией / cooldown', coverageDiagnostics.funnel?.blockedByPositionOrCooldown],
                                       ['Нет цены входа', coverageDiagnostics.funnel?.missingEntryBars],
                                       ['Нет цены второй ноги', coverageDiagnostics.funnel?.missingPairEntryBars],
