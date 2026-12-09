@@ -310,7 +310,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
           <div className="mt-1">{autoSyncStatus?.message ?? 'Ожидание статуса сервера'}</div>
           <div className="mt-1 opacity-80">
             Последняя успешная синхронизация: {autoSyncStatus?.lastSuccessfulSyncAt ? new Date(autoSyncStatus.lastSuccessfulSyncAt).toLocaleString('ru-RU') : 'пока не выполнялась'}
-            {' · '}Проверка каждый час
+            {' · '}Следующая проверка: {autoSyncStatus?.nextCheckAt ? new Date(autoSyncStatus.nextCheckAt).toLocaleTimeString('ru-RU') : '—'} · Проверка каждый час
           </div>
           {autoSyncStatus?.lastError && <div className="mt-1 font-medium">Ошибка: {autoSyncStatus.lastError}</div>}
           {autoSyncStatus?.lastSummary && <div className="mt-1">{autoSyncStatus.lastSummary}</div>}
