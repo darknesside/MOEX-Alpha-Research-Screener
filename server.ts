@@ -820,15 +820,26 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
 
     const secids = [...new Set(openRows.flatMap((trade) => trade.pairSecid ? [trade.secid, trade.pairSecid] : [trade.secid]))];
     const marketRows = await db.select({
-      secid: marketBars.secid, tradeDate: marketBars.tradeDate, close: marketBars.close,
+      secid: marketBars.secid, tradeDate: marketBars.tradeDate,
+      open: marketBars.open, close: marketBars.close,
     }).from(marketBars).where(and(
       eq(marketBars.timeframe, '1d'), eq(marketBars.isValid, true),
       eq(marketBars.qualityFlag, 'OK'), inArray(marketBars.secid, secids),
     )).orderBy(desc(marketBars.tradeDate));
     const marks = new Map<string, { tradeDate: string; close: number }>();
+    const entryOpens = new Map<string, number>();
     for (const bar of marketRows) {
       if (!marks.has(bar.secid) && Number.isFinite(bar.close) && bar.close > 0) marks.set(bar.secid, bar);
+      if (Number.isFinite(bar.open) && bar.open > 0) entryOpens.set(`${bar.secid}|${bar.tradeDate}`, bar.open);
     }
+
+    const legacySignalIds = openRows
+      .filter((trade) => trade.direction === 'Pair / Spread' && trade.signalId !== null)
+      .map((trade) => trade.signalId!);
+    const sourceSignals = legacySignalIds.length
+      ? await db.select().from(screenerSignals).where(inArray(screenerSignals.id, legacySignalIds))
+      : [];
+    const signalById = new Map(sourceSignals.map((signal) => [signal.id, signal]));
 
     const today = new Date().toISOString().slice(0, 10);
     let keyRate: number | null = null;
@@ -852,13 +863,31 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
       const ageDays = primary ? Math.max(0, Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${primary.tradeDate}T00:00:00Z`)) / 86400000)) : null;
       const pairAgeDays = paired ? Math.max(0, Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${paired.tradeDate}T00:00:00Z`)) / 86400000)) : null;
       const isPair = trade.direction === 'Pair / Spread';
+      const sourceSignal = trade.signalId !== null ? signalById.get(trade.signalId) : undefined;
+      const signalMatchesTrade = sourceSignal &&
+        sourceSignal.secid === trade.secid &&
+        sourceSignal.strategyCode === trade.strategyCode &&
+        sourceSignal.direction === trade.direction &&
+        (sourceSignal.pairSecid ?? null) === trade.pairSecid;
+      const signalParams = signalMatchesTrade && sourceSignal.paramsSnapshot && typeof sourceSignal.paramsSnapshot === 'object'
+        ? sourceSignal.paramsSnapshot as Record<string, unknown>
+        : {};
+      const resolvedDeviationValue = trade.deviationValue ?? (signalMatchesTrade ? sourceSignal.deviationValue : null);
+      const resolvedHedgeRatio = trade.hedgeRatio ??
+        (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
+      const estimatedPairEntryPrice = isPair && trade.pairEntryPrice == null && trade.pairSecid
+        ? entryOpens.get(`${trade.pairSecid}|${trade.entryDate}`) ?? null
+        : null;
+      const resolvedPairEntryPrice = trade.pairEntryPrice ?? estimatedPairEntryPrice;
       const hasPairAccounting = !isPair || (
-        trade.pairEntryPrice !== null && trade.pairEntryPrice !== undefined && trade.pairEntryPrice > 0 &&
-        trade.deviationValue !== null && trade.deviationValue !== undefined &&
-        (trade.strategyCode !== 'H7' || (trade.hedgeRatio !== null && trade.hedgeRatio !== undefined && trade.hedgeRatio > 0))
+        resolvedPairEntryPrice !== null && resolvedPairEntryPrice > 0 &&
+        resolvedDeviationValue !== null &&
+        (trade.strategyCode !== 'H7' || (resolvedHedgeRatio !== null && resolvedHedgeRatio > 0))
       );
       const base = {
-        ...trade, markPrice: primary?.close ?? null, pairMarkPrice: paired?.close ?? null,
+        ...trade, estimatedPairEntryPrice,
+        pairEntryPriceSource: trade.pairEntryPrice != null ? 'ACTUAL' : estimatedPairEntryPrice !== null ? 'DAILY_OPEN_ESTIMATE' : null,
+        markPrice: primary?.close ?? null, pairMarkPrice: paired?.close ?? null,
         markDate: primary?.tradeDate ?? null, pairMarkDate: paired?.tradeDate ?? null,
         markAgeDays: ageDays, pairMarkAgeDays: pairAgeDays,
       };
@@ -872,14 +901,14 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
       const grossReturnRatio = computeTradeGrossReturnRatio({
         strategyCode: trade.strategyCode, direction: trade.direction,
         entryPrice: trade.actualEntryPrice, exitPrice: primary.close,
-        pairEntryPrice: trade.pairEntryPrice, pairExitPrice: paired?.close,
-        deviationValue: trade.deviationValue ?? 0, hedgeRatio: trade.hedgeRatio,
+        pairEntryPrice: resolvedPairEntryPrice, pairExitPrice: paired?.close,
+        deviationValue: resolvedDeviationValue ?? 0, hedgeRatio: resolvedHedgeRatio,
       });
       const tariff = getBrokerTariff(trade.brokerTariffId);
       const exitCosts = calcTradeExecutionCosts({
         strategyCode: trade.strategyCode, direction: trade.direction,
-        deviationValue: trade.deviationValue ?? 0, hedgeRatio: trade.hedgeRatio,
-        contractNotionalRub: trade.pairEntryPrice, notionalRub: trade.notionalRub,
+        deviationValue: resolvedDeviationValue ?? 0, hedgeRatio: resolvedHedgeRatio,
+        contractNotionalRub: resolvedPairEntryPrice, notionalRub: trade.notionalRub,
         commissionBuyBps: tariff.commissionBuyBps, commissionSellBps: tariff.commissionSellBps,
         exchangeFeeBps: tariff.exchangeFeeBps, futuresContractFeeRub: tariff.futuresContractFeeRub,
         slippageBpsPerSide: 3,
@@ -897,7 +926,8 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
         ...base, estimatedExitCommissionRub: Number(exitCommissionRub.toFixed(2)),
         estimatedExitSlippageRub: Number(exitSlippageRub.toFixed(2)),
         estimatedFundingRub: Number(estimatedFundingRub.toFixed(2)),
-        unrealizedPnlRub, totalPnlRub: unrealizedPnlRub, markStatus: 'CURRENT',
+        unrealizedPnlRub, totalPnlRub: unrealizedPnlRub,
+        markStatus: estimatedPairEntryPrice !== null ? 'ESTIMATED_ENTRY' : 'CURRENT',
       };
     });
     res.json(valued);
@@ -955,13 +985,29 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       sourceSignal.direction === direction &&
       (sourceSignal.pairSecid ?? null) === pairSecid;
     const resolvedDeviationValue = deviationValue ?? (signalMatchesTrade ? sourceSignal.deviationValue : null);
+    const signalParams = signalMatchesTrade && sourceSignal.paramsSnapshot && typeof sourceSignal.paramsSnapshot === 'object'
+      ? sourceSignal.paramsSnapshot as Record<string, unknown>
+      : {};
+    const resolvedHedgeRatio = hedgeRatio ??
+      (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
+
+    if (direction === 'Pair / Spread' && (!pairEntryPrice || pairEntryPrice <= 0 || resolvedDeviationValue === null)) {
+      return res.status(400).json({
+        error: 'Для новой парной сделки обязательны фактическая цена входа второй ноги и исходное отклонение сигнала. Сделка не сохранена.',
+      });
+    }
+    if (direction === 'Pair / Spread' && strategyCode === 'H7' && (!resolvedHedgeRatio || resolvedHedgeRatio <= 0)) {
+      return res.status(400).json({
+        error: 'Для новой сделки H7 обязателен положительный hedge ratio из сигнала или формы. Сделка не сохранена.',
+      });
+    }
 
     const tariff = getBrokerTariff(brokerTariffId);
     const entryCosts = calcTradeExecutionCosts({
       strategyCode,
       direction,
       deviationValue: resolvedDeviationValue ?? 0,
-      hedgeRatio,
+      hedgeRatio: resolvedHedgeRatio,
       contractNotionalRub: pairSecid && strategyCode === 'H1' ? pairEntryPrice : null,
       commissionBuyBps: tariff.commissionBuyBps,
       commissionSellBps: tariff.commissionSellBps,
@@ -992,7 +1038,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
         actualEntryPrice,
         pairEntryPrice,
         deviationValue: resolvedDeviationValue,
-        hedgeRatio,
+        hedgeRatio: resolvedHedgeRatio,
         notionalRub,
         commissionRub,
         fundingCostRub: 0,
