@@ -328,7 +328,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
           {autoSyncStatus?.lastSummary && <div className="mt-1">{autoSyncStatus.lastSummary}</div>}
         </div>
         <button type="button" onClick={handleAutoSyncCheck} disabled={autoSyncStatus?.state === 'SYNCING' || autoSyncStatus?.state === 'CHECKING'} className="px-3 py-1.5 border border-current/30 rounded-md font-medium disabled:opacity-50">
-          Проверить сейчас
+          Проверить и обновить при необходимости
         </button>
       </div>
 
