@@ -12,12 +12,22 @@ import {
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
   getH1LegDirections,
+  getPairPrimaryLegDirection,
   resolveH1DiscreteExecution,
   resolveTradeClass,
   resolveTradePnlQuality,
   validatePairTradeEntry,
   validateH1PairPriceMovement,
 } from '../src/engine/tradeAccounting.ts';
+
+describe('Направление первой ноги парной сделки', () => {
+  it('uses the H1 spot direction and the opposite H7 convention', () => {
+    assert.equal(getPairPrimaryLegDirection('H1', 3.1), 'Long');
+    assert.equal(getPairPrimaryLegDirection('H1', -3.1), 'Short');
+    assert.equal(getPairPrimaryLegDirection('H7', 2), 'Short');
+    assert.equal(getPairPrimaryLegDirection('H7', -2), 'Long');
+  });
+});
 
 describe('Валидация входа парной сделки', () => {
   it('rejects pair trades without the actual second-leg fill or source deviation', () => {
