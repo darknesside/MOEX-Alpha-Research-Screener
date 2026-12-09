@@ -62,6 +62,8 @@ export interface StrategyParamSchema {
   takeProfitValue?: number;
   maxAtrPct?: number;
   volatilitySizing?: boolean;
+  /** Minimum trading sessions between accepted signals for the same instrument (0 disables cooldown). */
+  minDaysBetweenSignals?: number;
 }
 
 /** Входной запрос на запуск исторического бэктеста (TRAIN / TEST). */
@@ -84,6 +86,13 @@ export interface BacktestRequest {
   runWalkForward?: boolean;
   multipleTestingTrials?: number;
   forceRerunClosed?: boolean;
+  /** User-defined upper bound and step for commission stress, in bps per side. */
+  commissionStressMaxBps?: number;
+  commissionStressStepBps?: number;
+  /** Capital base used only to translate annual percentage returns into estimated RUB P&L. */
+  initialCapitalRub?: number;
+  /** Square-root impact coefficient in bps at 1% ADV participation; explicit model assumption. */
+  marketImpactCoefficientBps?: number;
   notes?: string;
 }
 
@@ -137,7 +146,11 @@ export interface TradeRecord {
 
 export interface YearlyStat {
   year: string;
+  signalsCount: number;
+  signalsPerMonth: number;
   tradesCount: number;
+  /** Approximate annual P&L on the user-selected fixed starting-capital base. */
+  estimatedProfitRub?: number;
   grossReturnPct: number;
   netReturnPct: number;
   winRatePct: number;
@@ -150,6 +163,18 @@ export interface TickerStat {
   netReturnPct: number;
   meanTradeReturnPct: number;
   winRatePct: number;
+}
+
+export interface CapacityScenario {
+  participationPct: number;
+  /** 10th percentile of per-trade capital limits; 90% of observed trades fit below this estimate. */
+  estimatedCapitalRub: number | null;
+  minimumCapitalRub: number | null;
+  medianCapitalRub: number | null;
+  estimatedImpactBps: number | null;
+  capacityAdjustedNetReturnPct: number | null;
+  capacityAdjustedSharpeRatio: number | null;
+  sampleTrades: number;
 }
 
 export interface CostStressPoint {
@@ -206,6 +231,11 @@ export interface BacktestOutput {
     winRatePct: number;
   }>;
   costSensitivity: CostStressPoint[];
+  breakEvenCommissionBps?: number | null;
+  capacityScenarios?: CapacityScenario[];
+  testCapacityScenarios?: CapacityScenario[];
+  rawSignalsCount?: number;
+  testRawSignalsCount?: number;
   /** Commission stress metrics calculated only from TEST trades. */
   testCostSensitivity?: CostStressPoint[];
   brokerComparison: Array<{

@@ -79,7 +79,8 @@ describe('Движок бэктестинга и оптимизатор сетк
       'семь остальных критериев не могут компенсировать недостаток сделок');
     assert.equal(recommendBacktestStatus(false, 40, { ...checklist, sufficientTrades: true }), 'Promising');
     assert.equal(recommendBacktestStatus(false, 14, { ...checklist, sufficientTrades: true }), 'Data Blocked');
-    assert.equal(recommendBacktestStatus(true, 100, { ...checklist, sufficientTrades: true }), 'Archived');
+    assert.equal(recommendBacktestStatus(true, 100, { ...checklist, sufficientTrades: true }), 'Promising',
+      'legacy archive status must not override the evidence from a new experiment');
   });
 
   it('выбирает Grid Search только по TRAIN и не зависит от TEST/OOS-метрик', () => {
@@ -231,7 +232,7 @@ describe('Движок бэктестинга и оптимизатор сетк
 
     assert.ok(res.tradesCount > 0);
     assert.ok(res.brokerComparison.length >= 8);
-    assert.equal(res.costSensitivity.length, 4);
+    assert.equal(res.costSensitivity.length, 7, 'default commission sensitivity spans 0..15 bps in 2.5 bps steps');
     assert.equal(res.withoutBestTrades.length, 3);
     assert.ok(res.statisticalTests !== undefined);
     assert.equal(
@@ -358,6 +359,12 @@ describe('Движок бэктестинга и оптимизатор сетк
 
     const h7Bt = runBacktestOnDataset(ds, baseReq);
     assert.ok(h7Bt.tradesCount > 0);
+    assert.ok((h7Bt.rawSignalsCount ?? 0) >= h7Bt.tradesCount, 'Сгенерированные сигналы должны считаться отдельно от исполненных сделок');
+    assert.ok((h7Bt.testRawSignalsCount ?? 0) >= 0);
+    assert.ok(h7Bt.yearlyBreakdown.every((year) => year.signalsCount >= 0 && year.signalsPerMonth >= 0));
+    assert.deepEqual((h7Bt.testCostSensitivity ?? []).map((point) => point.commissionPerSideBps), [0, 2.5, 5, 7.5, 10, 12.5, 15]);
+    assert.ok((h7Bt.capacityScenarios ?? []).some((scenario) => scenario.participationPct === 5 && scenario.sampleTrades > 0));
+    assert.ok((h7Bt.capacityScenarios ?? []).every((scenario) => (scenario.estimatedCapitalRub === null || scenario.estimatedCapitalRub > 0) && (scenario.capacityAdjustedNetReturnPct === null || Number.isFinite(scenario.capacityAdjustedNetReturnPct))));
     assert.ok(h7Bt.sampleTrades.every((t) => t.direction === 'Pair / Spread' && t.fundingCostBps >= 0));
     assert.ok(
       (h7Bt.testTickerBreakdown ?? []).every((stat) => stat.secid.includes('/')),

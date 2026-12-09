@@ -119,6 +119,26 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0002_auditable_strategy_status.sql');
     }
 
+    const diagnosticsColumn = await client.query<{ has_column: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'research_experiments'
+           AND column_name = 'research_diagnostics'
+       ) AS has_column`,
+    );
+    if (!diagnosticsColumn.rows[0]?.has_column) {
+      const diagnosticsSql = await readFile(
+        new URL('./migrations/0003_backtest_capacity_diagnostics.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(diagnosticsSql);
+      console.info('Applied database migration: 0003_backtest_capacity_diagnostics.sql');
+    } else {
+      console.info('Database migration already applied: 0003_backtest_capacity_diagnostics.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
