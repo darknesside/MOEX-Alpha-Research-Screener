@@ -249,6 +249,55 @@ export interface BacktestOutput {
     profitable: boolean;
   }>;
   withoutBestTrades: BestTradeRemovalStat[];
+  /** Data-universe and signal funnel diagnostics for explaining sample coverage. */
+  researchDiagnostics?: {
+    universe: {
+      equityInstruments: number;
+      equitiesWithBarsInRange: number;
+      equitiesWithValidBarsInRange: number;
+      equitiesWithAtLeastLookbackHistory: number;
+      futuresInstruments: number;
+      mappedFuturesWithSpot: number;
+      h7PairCandidates: number;
+      h7PairsWithBothLegsInRange: number;
+      pitCoveredEquities: number;
+    };
+    funnel: {
+      candidateObservations: number;
+      validDataObservations: number;
+      insufficientHistoryObservations: number;
+      liquidityFilteredObservations: number;
+      modelDataFilteredObservations: number;
+      correlationFilteredObservations: number;
+      temporalGapFilteredObservations: number;
+      dividendFilteredObservations: number;
+      atrFilteredObservations: number;
+      regimeFilteredObservations: number;
+      zScoreEvaluations: number;
+      thresholdPassedObservations: number;
+      generatedSignals: number;
+      uniqueSignalInstruments: number;
+      uniqueSignalPairs: number;
+      blockedByPositionOrCooldown: number;
+      missingEntryBars: number;
+      missingPairEntryBars: number;
+      executedTrades: number;
+      tradedInstruments: number;
+      tradedPairs: number;
+    };
+    instrumentCoverage: Array<{
+      secid: string;
+      assetType: string;
+      sector: string;
+      barsInRange: number;
+      validBarsInRange: number;
+      firstDate: string | null;
+      lastDate: string | null;
+      averageTurnoverRub: number;
+      pitSnapshots: number;
+    }>;
+    limitations: string[];
+  };
   /** Best-trade removal diagnostics calculated only from TEST trades. */
   testWithoutBestTrades?: BestTradeRemovalStat[];
   walkForwardFolds?: Array<{
