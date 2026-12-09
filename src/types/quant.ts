@@ -425,6 +425,9 @@ export interface PaperTradeRow {
   entryDate: string;
   plannedEntryPrice: number;
   actualEntryPrice: number;
+  pairEntryPrice: number | null;
+  deviationValue: number | null;
+  hedgeRatio: number | null;
   exitDate: string | null;
   plannedExitPrice: number | null;
   actualExitPrice: number | null;
@@ -438,6 +441,16 @@ export interface PaperTradeRow {
   notes: string;
   createdAt: string;
   closedAt: string | null;
+  /** Dynamic GET-only mark-to-market fields; persisted realized PnL is never overwritten. */
+  markPrice?: number | null;
+  pairMarkPrice?: number | null;
+  markDate?: string | null;
+  pairMarkDate?: string | null;
+  markAgeDays?: number | null;
+  pairMarkAgeDays?: number | null;
+  unrealizedPnlRub?: number | null;
+  totalPnlRub?: number | null;
+  markStatus?: 'CURRENT' | 'STALE' | 'UNPRICED' | 'CLOSED';
 }
 
 export interface AlertConfigRow {
