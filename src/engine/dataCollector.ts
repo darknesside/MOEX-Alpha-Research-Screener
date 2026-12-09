@@ -1937,14 +1937,15 @@ export async function syncLatestFromMoexIss(): Promise<{
         spec.secid,
         specFromDate
       );
-      // Persist the first observed trade date for dynamically discovered instruments.
-      // This prevents repeating a multi-year backfill on every subsequent daily sync.
-      if (!firstStoredDate && spec.sector === 'Не классифицирован') {
+      // Persist the actual first observed trade date for dynamically discovered instruments.
+      // Also repair instruments that were previously backfilled only from the rolling window.
+      // Once listingStartDate matches the first stored bar, later syncs can safely use fromDate.
+      if (spec.sector === 'Не классифицирован') {
         const firstObservedDate = rows
           .map((row) => String(row.TRADEDATE ?? ''))
           .filter((date) => /^\\d{4}-\\d{2}-\\d{2}$/.test(date))
           .sort()[0];
-        if (firstObservedDate) {
+        if (firstObservedDate && (!firstStoredDate || firstStoredDate > spec.listingStartDate)) {
           await db.update(instruments)
             .set({ listingStartDate: firstObservedDate })
             .where(eq(instruments.secid, spec.secid));
