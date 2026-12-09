@@ -201,6 +201,36 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0006_nullable_incomplete_trade_pnl.sql');
     }
 
+    const anomalousH1Trades = await client.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count
+       FROM paper_trades
+       WHERE status = 'CLOSED'
+         AND strategy_code = 'H1'
+         AND direction = 'Pair / Spread'
+         AND actual_entry_price > 0
+         AND actual_exit_price > 0
+         AND pair_entry_price > 0
+         AND pair_exit_price > 0
+         AND (
+           ABS(actual_exit_price / actual_entry_price - 1) > 0.5
+           OR ABS(pair_exit_price / pair_entry_price - 1) > 0.5
+         )
+         AND (
+           pnl_quality IS DISTINCT FROM 'INCOMPLETE'
+           OR net_pnl_rub IS NOT NULL
+           OR net_return_pct IS NOT NULL
+         )`,
+    );
+    if ((anomalousH1Trades.rows[0]?.count ?? 0) > 0) {
+      const anomalySql = await readFile(
+        new URL('./migrations/0007_flag_anomalous_h1_trade_prices.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(anomalySql);
+      console.info('Applied database migration: 0007_flag_anomalous_h1_trade_prices.sql');
+    } else {
+      console.info('Database migration already applied: 0007_flag_anomalous_h1_trade_prices.sql');
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
