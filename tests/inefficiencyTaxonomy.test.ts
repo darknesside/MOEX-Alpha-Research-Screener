@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
 import {
   getInefficiencyMechanism,
   getStrategyInefficiencyProfile,
@@ -8,29 +9,28 @@ import {
 
 describe('strategy inefficiency taxonomy', () => {
   it('covers all seven research strategies', () => {
-    expect(STRATEGY_INEFFICIENCY_PROFILES.map((profile) => profile.strategyCode).sort())
-      .toEqual(['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']);
+    assert.deepEqual(STRATEGY_INEFFICIENCY_PROFILES.map((profile) => profile.strategyCode).sort(), ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']);
   });
 
   it('references existing primary and alternative mechanisms', () => {
     for (const profile of STRATEGY_INEFFICIENCY_PROFILES) {
-      expect(getInefficiencyMechanism(profile.primaryMechanismId)).toBeDefined();
+      assert.ok(getInefficiencyMechanism(profile.primaryMechanismId));
       for (const mechanismId of profile.alternativeMechanismIds) {
-        expect(getInefficiencyMechanism(mechanismId)).toBeDefined();
+        assert.ok(getInefficiencyMechanism(mechanismId));
       }
     }
   });
 
   it('keeps causal claims explicitly at hypothesis level until evidence is collected', () => {
-    expect(INEFFICIENCY_MECHANISMS.every((mechanism) => mechanism.evidence === 'HYPOTHESIS')).toBe(true);
+    assert.ok(INEFFICIENCY_MECHANISMS.every((mechanism) => mechanism.evidence === 'HYPOTHESIS'));
     for (const mechanism of INEFFICIENCY_MECHANISMS) {
-      expect(mechanism.confirmingEvidence.length).toBeGreaterThan(0);
-      expect(mechanism.falsification.length).toBeGreaterThan(0);
-      expect(mechanism.payer.length).toBeGreaterThan(0);
+      assert.ok(mechanism.confirmingEvidence.length > 0);
+      assert.ok(mechanism.falsification.length > 0);
+      assert.ok(mechanism.payer.length > 0);
     }
   });
 
   it('returns no profile for unknown strategy codes', () => {
-    expect(getStrategyInefficiencyProfile('H8')).toBeUndefined();
+    assert.equal(getStrategyInefficiencyProfile('H8'), undefined);
   });
 });
