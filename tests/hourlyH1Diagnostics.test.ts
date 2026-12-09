@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { evaluateHourlyH1Diagnostics } from '../src/engine/hourlyH1Diagnostics.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
-function withHourlyH1History(lowTurnover = false) {
+function withHourlyH1History(lowTurnover = false, zeroLatestTurnover = false) {
   const dataset = createTestMarketDataset({ sessionsCount: 60 });
   const spotMap = new Map<string, ReturnType<typeof makeBar>>();
   const futureMap = new Map<string, ReturnType<typeof makeBar>>();
@@ -12,7 +12,7 @@ function withHourlyH1History(lowTurnover = false) {
     const spot = 280 + Math.sin(i * 0.1);
     const basisPct = i === 20 ? 2.8 : 2 + Math.sin(i * 0.7) * 0.015;
     spotMap.set(timestamp, makeBar(timestamp, spot, {
-      turnoverRub: lowTurnover ? 1_000_000 : 100_000_000,
+      turnoverRub: zeroLatestTurnover && i === 20 ? 0 : lowTurnover ? 1_000_000 : 100_000_000,
     }));
     futureMap.set(timestamp, makeBar(timestamp, spot * 100 * (1 + basisPct / 100), {
       turnoverRub: lowTurnover ? 1_000_000 : 100_000_000,
@@ -52,6 +52,17 @@ describe('hourly H1 research diagnostics', () => {
     }, new Date('2026-12-09T10:00:00Z'));
 
     assert.equal(result.zScoreThresholdPassed, 1);
+    assert.equal(result.liquidityFilteredPairs, 1);
+    assert.equal(result.researchCandidates, 0);
+    assert.equal(result.pairs[0].status, 'FILTERED_LIQUIDITY');
+  });
+
+  it('rejects a pair when the latest synchronized hourly bars have zero turnover', () => {
+    const result = evaluateHourlyH1Diagnostics(withHourlyH1History(false, true), {
+      lookbackBars: 20,
+      zScoreThreshold: 2,
+      minHourlyTurnoverRub: 20_000_000,
+    });
     assert.equal(result.liquidityFilteredPairs, 1);
     assert.equal(result.researchCandidates, 0);
     assert.equal(result.pairs[0].status, 'FILTERED_LIQUIDITY');
