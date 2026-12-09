@@ -925,11 +925,12 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
       const exitCosts = calcTradeExecutionCosts({
         strategyCode: trade.strategyCode, direction: trade.direction,
         deviationValue: resolvedDeviationValue ?? 0, hedgeRatio: resolvedHedgeRatio,
-        contractNotionalRub: resolvedPairEntryPrice, notionalRub: trade.notionalRub,
+        contractNotionalRub: trade.strategyCode === 'H1' ? (paired?.close ?? resolvedPairEntryPrice) : resolvedPairEntryPrice,
+        notionalRub: trade.notionalRub,
         ...(trade.strategyCode === 'H1' && trade.primaryQuantity !== null && trade.pairQuantity !== null
           ? {
-              spotNotionalRub: trade.primaryQuantity * trade.actualEntryPrice,
-              futuresNotionalRub: trade.pairQuantity * (resolvedPairEntryPrice ?? 0),
+              spotNotionalRub: trade.primaryQuantity * primary.close,
+              futuresNotionalRub: trade.pairQuantity * (paired?.close ?? 0),
               futuresContractsCount: trade.pairQuantity,
             }
           : {}),
