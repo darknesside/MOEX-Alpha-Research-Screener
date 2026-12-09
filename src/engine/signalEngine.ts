@@ -411,9 +411,9 @@ export function evaluateSignalsWithStats(
             turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
             avgTurnoverRub: Math.round(avgTurn20),
             atrPct,
-            reasonSummary: `${inst.shortName} отклонилась от сектора «${inst.sector}» (beta=${beta.toFixed(2)}, corr=${corr.toFixed(2)}, 3д residual=${(latestCumRes * 100).toFixed(2)}%, Z=${zScore.toFixed(2)}).`,
+            reasonSummary: `${inst.shortName} отклонилась от бенчмарка «${benchmarkLabel}» (beta=${beta.toFixed(2)}, corr=${corr.toFixed(2)}, 3д residual=${(latestCumRes * 100).toFixed(2)}%, Z=${zScore.toFixed(2)}).`,
             riskNotes: [
-              `Остаточная дисперсия сектора (корр. ${corr.toFixed(2)})`,
+              `Остаточная дисперсия относительно бенчмарка (корр. ${corr.toFixed(2)})`,
               'Классификация сектора не Point-in-Time: исторические даты используют текущую метку сектора, возможен bias при переклассификации эмитента',
               usesIndexFallback
                 ? `Бенчмарк — индекс ${sectorIdxSecid}; историческая PIT-методика состава индекса отдельно не подтверждена`
