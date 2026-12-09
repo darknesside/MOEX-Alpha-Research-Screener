@@ -78,6 +78,34 @@ interface DataOverviewResponse {
   };
 }
 
+interface HourlyH1DiagnosticsResponse {
+  generatedAt: string;
+  timeframe: '1h';
+  mode: 'research_only';
+  latestBarAt: string | null;
+  dataAgeMinutes: number | null;
+  candidatePairs: number;
+  synchronizedPairs: number;
+  insufficientHistoryPairs: number;
+  liquidityFilteredPairs: number;
+  zScoreThresholdPassed: number;
+  costFilteredPairs: number;
+  researchCandidates: number;
+  estimatedRoundTripCostBpsPerLeg: number;
+  pairs: Array<{
+    secid: string;
+    pairSecid: string;
+    timestamp: string;
+    basisPct: number;
+    rollingMeanBasisPct: number;
+    basisDeviationBps: number;
+    zScore: number;
+    estimatedTwoLegRoundTripCostBps: number;
+    status: 'RESEARCH_CANDIDATE' | 'FILTERED_COSTS' | 'FILTERED_LIQUIDITY';
+  }>;
+  limitations: string[];
+}
+
 interface AutoSyncStatus {
   state: 'CHECKING' | 'SYNCING' | 'CURRENT' | 'ERROR';
   message: string;
@@ -116,6 +144,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
   const [cacheStatus, setCacheStatus] = useState<CacheStatusInfo | null>(null);
   const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatusRow | null>(null);
   const [autoSyncStatus, setAutoSyncStatus] = useState<AutoSyncStatus | null>(null);
+  const [hourlyH1Diagnostics, setHourlyH1Diagnostics] = useState<HourlyH1DiagnosticsResponse | null>(null);
   const [schedEnabled, setSchedEnabled] = useState(true);
   const [schedTimeMsk, setSchedTimeMsk] = useState('19:05');
   const [cacheRefreshing, setCacheRefreshing] = useState(false);
@@ -125,14 +154,16 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [res, cStat, sStat] = await Promise.all([
+      const [res, cStat, sStat, h1Diag] = await Promise.all([
         apiFetch<DataOverviewResponse>('/api/data/overview'),
         apiFetch<CacheStatusInfo>('/api/data/cache-status'),
         apiFetch<SchedulerStatusRow>('/api/scheduler/status'),
+        apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics'),
       ]);
       setData(res);
       setCacheStatus(cStat);
       setSchedulerStatus(sStat);
+      setHourlyH1Diagnostics(h1Diag);
       setSchedEnabled(sStat.enabled);
       setSchedTimeMsk(sStat.runTimeMsk);
       try {
@@ -153,6 +184,8 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
       try {
         const status = await apiFetch<AutoSyncStatus>('/api/data/auto-sync-status');
         setAutoSyncStatus(status);
+        const h1Diag = await apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics');
+        setHourlyH1Diagnostics(h1Diag);
       } catch {
         // Keep the last known state visible and retry on the next poll.
       }
@@ -336,6 +369,57 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
         <div className="p-3 bg-blue-50 border border-blue-200 text-blue-900 text-xs rounded-md">
           {syncMsg}
         </div>
+      )}
+
+      {hourlyH1Diagnostics && (
+        <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Часовая диагностика H1 · 1h</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Исследовательские кандидаты, не торговые сигналы. Обновление вместе с авто-проверкой.
+              </p>
+            </div>
+            <span className="text-xs font-medium px-2 py-1 rounded bg-amber-50 text-amber-800">RESEARCH ONLY</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3 text-xs">
+            <div><div className="text-slate-500">Пар в справочнике</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.candidatePairs}</div></div>
+            <div><div className="text-slate-500">Синхронных пар</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.synchronizedPairs}</div></div>
+            <div><div className="text-slate-500">Недостаточно истории</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.insufficientHistoryPairs}</div></div>
+            <div><div className="text-slate-500">Прошли Z-score</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.zScoreThresholdPassed}</div></div>
+            <div><div className="text-slate-500">Отсев по ликвидности</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.liquidityFilteredPairs}</div></div>
+            <div><div className="text-slate-500">Отсев по издержкам</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.costFilteredPairs}</div></div>
+            <div><div className="text-slate-500">Исследовательских кандидатов</div><div className="font-semibold tabular-nums text-emerald-700">{hourlyH1Diagnostics.researchCandidates}</div></div>
+          </div>
+          <div className="text-xs text-slate-600">
+            Последний часовой бар: <span className="font-mono">{hourlyH1Diagnostics.latestBarAt ?? 'нет данных'}</span>
+            {hourlyH1Diagnostics.dataAgeMinutes != null && <> · Возраст: {hourlyH1Diagnostics.dataAgeMinutes} мин.</>}
+            {' '}· Расчёт: {new Date(hourlyH1Diagnostics.generatedAt).toLocaleString('ru-RU')}
+          </div>
+          {hourlyH1Diagnostics.pairs.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-slate-500 border-b border-slate-200">
+                  <tr><th className="py-2 pr-3">Пара</th><th className="py-2 pr-3">Z-score</th><th className="py-2 pr-3">Отклонение, б.п.</th><th className="py-2 pr-3">Издержки, б.п.</th><th className="py-2">Статус</th></tr>
+                </thead>
+                <tbody>
+                  {hourlyH1Diagnostics.pairs.map((pair) => (
+                    <tr key={pair.secid + pair.pairSecid} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-medium">{pair.secid} / {pair.pairSecid}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.zScore.toFixed(2)}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.basisDeviationBps.toFixed(1)}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.estimatedTwoLegRoundTripCostBps.toFixed(1)}</td>
+                      <td className="py-2">{pair.status === 'RESEARCH_CANDIDATE' ? 'Кандидат' : pair.status === 'FILTERED_COSTS' ? 'Издержки' : 'Ликвидность'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <ul className="list-disc pl-5 text-xs text-slate-500 space-y-1">
+            {hourlyH1Diagnostics.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+          </ul>
+        </section>
       )}
 
       {/* In-Memory Cache & Daily Auto-Scheduler Strip */}
