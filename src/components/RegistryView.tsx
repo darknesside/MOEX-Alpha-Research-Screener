@@ -133,13 +133,15 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
         </div>
       </div>
 
-      {selectedExperiments.length > 0 && (
+      {true && (
         <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Сравнение гипотез · {selectedExperiments.length}/7</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Сравниваются сохранённые результаты TEST, а не утверждённые статусы стратегий.
+              <p className="text-xs text-slate-600 mt-1">
+                Отметьте флажки в колонке «Сравнить» у двух или более запусков в таблице ниже.
+                Можно сравнивать разные гипотезы H1–H7 и несколько вариантов одной гипотезы.
+                Сопоставляются сохранённые результаты TEST, а не текущие статусы стратегий.
               </p>
             </div>
             <button
@@ -150,8 +152,10 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
               Сбросить выбор
             </button>
           </div>
-          {selectedExperiments.length < 2 ? (
-            <p className="text-xs text-slate-600">Отметьте ещё один эксперимент в таблице ниже, чтобы увидеть сравнение.</p>
+          {selectedExperiments.length === 0 ? (
+            <p className="text-sm text-slate-700">Пока ничего не выбрано. Найдите в таблице ниже столбец «Сравнить» и отметьте минимум два запуска.</p>
+          ) : selectedExperiments.length === 1 ? (
+            <p className="text-sm text-slate-700">Выбран 1 запуск ({selectedExperiments[0].strategyCode}). Отметьте ещё один запуск в таблице ниже.</p>
           ) : (
             <>
               {!comparisonConditionsMatch && (
@@ -209,7 +213,7 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
-                <th className="py-2.5 px-3 font-medium">Сравнить</th>
+                <th className="py-2.5 px-3 font-semibold text-blue-800">Сравнить</th>
                 <th className="text-left py-2.5 px-3 font-medium">ID / Дата</th>
                 <th className="text-left py-2.5 px-3 font-medium">Стратегия</th>
                 <th className="text-left py-2.5 px-3 font-medium">Период TRAIN / TEST</th>
