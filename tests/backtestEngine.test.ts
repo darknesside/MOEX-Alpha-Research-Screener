@@ -362,8 +362,8 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.ok((h7Bt.testRawSignalsCount ?? 0) >= 0);
     assert.ok(h7Bt.yearlyBreakdown.every((year) => year.signalsCount >= 0 && year.signalsPerMonth >= 0));
     assert.deepEqual((h7Bt.testCostSensitivity ?? []).map((point) => point.commissionPerSideBps), [0, 2.5, 5, 7.5, 10, 12.5, 15]);
-    assert.ok((h7Bt.testCapacityScenarios ?? []).some((scenario) => scenario.participationPct === 5 && scenario.sampleTrades > 0));
-    assert.ok((h7Bt.testCapacityScenarios ?? []).every((scenario) => scenario.estimatedCapitalRub === null || scenario.estimatedCapitalRub > 0));
+    assert.ok((h7Bt.capacityScenarios ?? []).some((scenario) => scenario.participationPct === 5 && scenario.sampleTrades > 0));
+    assert.ok((h7Bt.capacityScenarios ?? []).every((scenario) => scenario.estimatedCapitalRub === null || scenario.estimatedCapitalRub > 0));
     assert.ok(h7Bt.sampleTrades.every((t) => t.direction === 'Pair / Spread' && t.fundingCostBps >= 0));
     assert.ok(
       (h7Bt.testTickerBreakdown ?? []).every((stat) => stat.secid.includes('/')),
