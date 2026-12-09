@@ -201,13 +201,13 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
           </div>
         </div>
         <div className="p-4">
-          <div className="text-xs text-slate-500">Ср. фактическое проскальзывание</div>
+          <div className="text-xs text-slate-500">Проскальзывание: факт входа + оценка выхода</div>
           <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
             {avgSlippageBps >= 0 ? '+' : ''}
             {avgSlippageBps.toFixed(1)} б.п.
           </div>
           <div className="text-xs text-slate-500 mt-1">
-            Факт входа vs ориентир открытия t+1
+            Вход — факт; выход — оценка 3 б.п./сторону
           </div>
         </div>
         <div className="p-4">
