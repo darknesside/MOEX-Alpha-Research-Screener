@@ -1138,12 +1138,13 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       const [updated] = await db.update(paperTrades).set({
         pairEntryPrice: requestedPairEntryPrice,
         pairEntryPriceSource: 'MANUAL_BACKFILL',
-        deviationValue: existing.deviationValue ?? resolvedDeviationValue,
-        hedgeRatio: existing.hedgeRatio ?? resolvedHedgeRatio,
         pnlQuality: 'EXACT',
         netPnlRub,
         netReturnPct: Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3)),
-      }).where(eq(paperTrades.id, id)).returning();
+      }).where(and(
+        eq(paperTrades.id, id),
+        or(eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace'))
+      )).returning();
       return res.json(updated);
     }
 
@@ -1244,8 +1245,6 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       pairEntryPriceSource: isPair && pairEntryPrice !== null
         ? (existing.pairEntryPriceSource ?? (requestedPairEntryPrice !== null ? 'MANUAL_BACKFILL' : 'ACTUAL_CAPTURED'))
         : existing.pairEntryPriceSource,
-      deviationValue: existing.deviationValue ?? (resolvedDeviationValue !== null ? resolvedDeviationValue : null),
-      hedgeRatio: existing.hedgeRatio ?? (resolvedHedgeRatio !== null ? resolvedHedgeRatio : null),
       plannedExitPrice: actualExitPrice,
       exitDate,
       commissionRub: totalCommissionRub,
