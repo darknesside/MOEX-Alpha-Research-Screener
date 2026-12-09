@@ -205,6 +205,19 @@ describe('Единая торговая бухгалтерия (tradeAccounting)
     assert.equal(computeTradeBorrowFraction('H7', 'Pair / Spread', -2, 1), 0.5);
   });
 
+  it('rejects zero exit prices instead of treating a zero quote as a valid -100% leg return', () => {
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 32.7, exitPrice: 33.41,
+      pairEntryPrice: 3278, pairExitPrice: 0,
+      deviationValue: 3.1,
+    }), 0);
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H2', direction: 'Long',
+      entryPrice: 100, exitPrice: 0,
+    }), 0);
+  });
+
   it('does not produce a pair return when the second leg mark is missing', () => {
     const result = computeTradeGrossReturnRatio({
       strategyCode: 'H1',
