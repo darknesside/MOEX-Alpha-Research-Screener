@@ -22,3 +22,8 @@ ALTER TABLE paper_trades
     CHECK (pair_exit_price IS NULL OR pair_exit_price > 0),
   ADD CONSTRAINT paper_trades_pnl_quality_valid
     CHECK (pnl_quality IN ('EXACT', 'INCOMPLETE'));
+
+-- Incomplete closed pairs must carry NULL PnL rather than a misleading numeric zero.
+ALTER TABLE paper_trades
+  ALTER COLUMN net_pnl_rub DROP NOT NULL,
+  ALTER COLUMN net_return_pct DROP NOT NULL;
