@@ -38,8 +38,9 @@ async function findLastSuccessfulSync(): Promise<Date | null> {
     .from(ingestionLogs)
     .where(inArray(ingestionLogs.runType, ['MANUAL_SYNC', 'INCREMENTAL_SYNC', 'FULL_HISTORICAL_SYNC']))
     .orderBy(desc(ingestionLogs.id))
-    .limit(1);
-  return latest?.status === 'SUCCESS' ? latest.finishedAt : null;
+    .limit(20);
+  const successful = latest.find((row) => row.status === 'SUCCESS' && row.finishedAt);
+  return successful?.finishedAt ?? null;
 }
 
 export function getAutoDataSyncStatus(): AutoDataSyncStatus {
