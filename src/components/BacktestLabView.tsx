@@ -3,7 +3,7 @@
  * и режима ставки ЦБ РФ, запуск OOS-тестирования, Walk-Forward валидации, 2D Grid-Search и анализ результатов.
  */
 import React, { useEffect, useState } from 'react';
-import { Play, AlertTriangle, CheckCircle2, XCircle, Lock, Grid3X3 } from 'lucide-react';
+import { Play, AlertTriangle, CheckCircle2, XCircle, Grid3X3 } from 'lucide-react';
 import { useApi } from '../context/ApiContext.tsx';
 import {
   BacktestOutput,
@@ -84,6 +84,10 @@ export function BacktestLabView({
   const [runWalkForward, setRunWalkForward] = useState(true);
   const [slippageModel, setSlippageModel] = useState<SlippageModel>('liquidity');
   const [slippageBps, setSlippageBps] = useState(3.0);
+  const [commissionStressMaxBps, setCommissionStressMaxBps] = useState(20);
+  const [commissionStressStepBps, setCommissionStressStepBps] = useState(2.5);
+  const [initialCapitalRub, setInitialCapitalRub] = useState(1000000);
+  const [marketImpactCoefficientBps, setMarketImpactCoefficientBps] = useState(10);
   const [notes, setNotes] = useState('');
 
   // 2D Grid-Search OOS Optimizer State
@@ -252,6 +256,10 @@ export function BacktestLabView({
       brokerBorrowSpreadPct,
       slippageModel,
       slippageBps,
+      commissionStressMaxBps,
+      commissionStressStepBps,
+      initialCapitalRub,
+      marketImpactCoefficientBps,
       runWalkForward,
       forceRerunClosed: forceRerun,
       ...(gridSearchTrials !== undefined ? { multipleTestingTrials: gridSearchTrials } : {}),
@@ -505,13 +513,13 @@ export function BacktestLabView({
               <h3 className="text-sm font-semibold text-slate-900">{currentStrat?.name}</h3>
               {currentStrat?.isClosed && (
                 <span className="inline-flex items-center gap-1 text-xs text-amber-800 font-medium">
-                  <Lock className="w-3.5 h-3.5" /> Закрытая гипотеза
+                  Историческая архивная оценка · повторное исследование доступно
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-600 mt-1">{currentStrat?.description}</p>
             {currentStrat?.closedReason && (
-              <p className="text-xs text-amber-800 mt-1.5">{currentStrat.closedReason}</p>
+              <p className="text-xs text-amber-800 mt-1.5">Причина прежней архивации: {currentStrat.closedReason}</p>
             )}
           </div>
 
@@ -562,6 +570,12 @@ export function BacktestLabView({
               onChange={(e) => setParams({ ...params, holdingDays: Number(e.target.value) })}
               className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono"
             />
+          </label>
+
+          <label>
+            <span className="text-slate-600 block mb-1">Пауза между сигналами (сессий)</span>
+            <input type="number" min={0} max={60} value={params.minDaysBetweenSignals ?? 0} onChange={(e) => setParams({ ...params, minDaysBetweenSignals: Math.max(0, Math.min(60, Number(e.target.value))) })} className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+            <span className="text-[10px] text-slate-500">0 — без дополнительной паузы; применяется отдельно к каждой ноге сделки.</span>
           </label>
 
           <label>
@@ -724,6 +738,22 @@ export function BacktestLabView({
               />
             </label>
 
+            <label>
+              <span className="text-slate-600 block mb-1">Начальный капитал для ₽ P&amp;L</span>
+              <input type="number" min={10000} step={100000} value={initialCapitalRub} onChange={(e) => setInitialCapitalRub(Math.max(10000, Number(e.target.value)))} className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+            </label>
+            <label>
+              <span className="text-slate-600 block mb-1">Макс. комиссия стресс-теста (б.п./сторону)</span>
+              <input type="number" min={0} max={100} step={0.5} value={commissionStressMaxBps} onChange={(e) => setCommissionStressMaxBps(Math.max(0, Math.min(100, Number(e.target.value))))} className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+            </label>
+            <label>
+              <span className="text-slate-600 block mb-1">Шаг стресс-теста (б.п.)</span>
+              <input type="number" min={0.25} max={25} step={0.25} value={commissionStressStepBps} onChange={(e) => setCommissionStressStepBps(Math.max(0.25, Math.min(25, Number(e.target.value))))} className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+            </label>
+            <label>
+              <span className="text-slate-600 block mb-1">Impact: коэффициент (б.п. при 1% ADV)</span>
+              <input type="number" min={0} max={100} step={1} value={marketImpactCoefficientBps} onChange={(e) => setMarketImpactCoefficientBps(Math.max(0, Math.min(100, Number(e.target.value))))} className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+            </label>
             <label>
               <span className="text-slate-600 block mb-1">Модель проскальзывания</span>
               <div className="flex gap-1.5">
@@ -1344,7 +1374,7 @@ export function BacktestLabView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {result.costSensitivity.map((c) => (
+                  {(result.testCostSensitivity ?? result.costSensitivity).map((c) => (
                     <tr key={c.commissionPerSideBps}>
                       <td className="py-1.5 font-sans text-slate-700">{c.label}</td>
                       <td
@@ -1359,6 +1389,8 @@ export function BacktestLabView({
                   ))}
                 </tbody>
               </table>
+              <p className="text-[11px] text-slate-500 mt-2">Показан TEST/OOS. Биржевые сборы, проскальзывание и фондирование сохранены.</p>
+              <p className="text-xs text-slate-700 mt-1">Безубыточная комиссия: <strong>{result.breakEvenCommissionBps == null ? 'не достигнута в диапазоне' : result.breakEvenCommissionBps.toFixed(2) + ' б.п./сторону'}</strong></p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-md p-4">
@@ -1602,6 +1634,20 @@ export function BacktestLabView({
             </div>
           )}
 
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="bg-white border border-slate-200 rounded-md p-4 md:col-span-2">
+              <h4 className="text-sm font-semibold text-slate-900 mb-2">Ёмкость стратегии — TEST/OOS</h4>
+              <p className="text-[11px] text-slate-500 mb-3">Капитал рассчитан по 10-му перцентилю доступного оборота: ориентир, при котором 90% исторических сделок укладываются в заданную долю ADV. Для пар используется минимальный оборот ног.</p>
+              <div className="overflow-x-auto"><table className="w-full text-xs font-mono tabular-nums">
+                <thead><tr className="border-b border-slate-200 text-slate-500 font-sans"><th className="text-left py-1.5">Участие в ADV</th><th className="text-right">Оценка капитала</th><th className="text-right">Минимум</th><th className="text-right">Медиана</th><th className="text-right">Impact / сторону</th><th className="text-right">Сделок</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">{(result.testCapacityScenarios ?? result.capacityScenarios ?? []).map((capacity) => (
+                  <tr key={capacity.participationPct}><td className="py-1.5">{capacity.participationPct.toFixed(0)}%</td><td className="text-right font-semibold">{capacity.estimatedCapitalRub == null ? 'Нет данных' : (capacity.estimatedCapitalRub / 1e6).toFixed(2) + ' млн ₽'}</td><td className="text-right">{capacity.minimumCapitalRub == null ? '—' : (capacity.minimumCapitalRub / 1e6).toFixed(2) + ' млн ₽'}</td><td className="text-right">{capacity.medianCapitalRub == null ? '—' : (capacity.medianCapitalRub / 1e6).toFixed(2) + ' млн ₽'}</td><td className="text-right">{capacity.estimatedImpactBps == null ? '—' : capacity.estimatedImpactBps.toFixed(1) + ' б.п.'}</td><td className="text-right">{capacity.sampleTrades}</td></tr>
+                ))}</tbody>
+              </table></div>
+              <p className="text-[10px] text-slate-500 mt-2">Impact — упрощённая square-root модель. Коэффициент задаётся пользователем (по умолчанию 10 б.п. при 1% ADV); это сценарное допущение, не измеренный исторический market impact. Для калибровки нужны стакан и сделки.</p>
+            </div>
+          </div>
+
           {/* Yearly & Top Tickers */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="bg-white border border-slate-200 rounded-md p-4">
@@ -1610,7 +1656,9 @@ export function BacktestLabView({
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500 font-sans">
                     <th className="text-left py-1.5">Год</th>
+                    <th className="text-right py-1.5">Сигналов</th>
                     <th className="text-right py-1.5">Сделок</th>
+                    <th className="text-right py-1.5">Прибыль ₽*</th>
                     <th className="text-right py-1.5">Валовая</th>
                     <th className="text-right py-1.5">Чистая</th>
                     <th className="text-right py-1.5">Win Rate</th>
@@ -1620,7 +1668,9 @@ export function BacktestLabView({
                   {result.yearlyBreakdown.map((y) => (
                     <tr key={y.year}>
                       <td className="py-1.5">{y.year}</td>
+                      <td className="text-right">{y.signalsCount}</td>
                       <td className="text-right">{y.tradesCount}</td>
+                      <td className="text-right">{y.estimatedProfitRub == null ? '—' : Math.round(y.estimatedProfitRub).toLocaleString('ru-RU') + ' ₽'}</td>
                       <td className="text-right">{y.grossReturnPct.toFixed(2)}%</td>
                       <td
                         className={`text-right font-semibold ${
@@ -1634,6 +1684,8 @@ export function BacktestLabView({
                   ))}
                 </tbody>
               </table>
+              <p className="text-[10px] text-slate-500 mt-2">Сигналы — все валидные сгенерированные сигналы; сделки — смоделированные позиции. ₽ P&amp;L оценён на фиксированном капитале {initialCapitalRub.toLocaleString('ru-RU')} ₽.</p>
+              <p className="text-xs text-slate-600 mt-1">Сигналов всего: {result.rawSignalsCount ?? '—'} · TEST/OOS: {result.testRawSignalsCount ?? '—'} · Сделок: {result.tradesCount}</p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-md p-4">
