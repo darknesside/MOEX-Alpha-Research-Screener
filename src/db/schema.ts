@@ -221,6 +221,7 @@ export const researchExperiments = pgTable('research_experiments', {
   yearlyBreakdown: jsonb('yearly_breakdown').notNull(),
   tickerBreakdown: jsonb('ticker_breakdown').notNull(),
   costSensitivity: jsonb('cost_sensitivity').notNull(),
+  researchDiagnostics: jsonb('research_diagnostics').notNull().default({}),
   withoutBestTrades: jsonb('without_best_trades').notNull(),
   status: text('status').notNull(),
   confirmationChecklist: jsonb('confirmation_checklist').notNull().default({}),
