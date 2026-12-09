@@ -60,7 +60,7 @@ export function parseMoexTqbrEquities(payload: MoexSecuritiesResponse): MoexTqbr
     const currencyId = value(row, 'CURRENCYID').toUpperCase();
     const secName = value(row, 'SECNAME') || value(row, 'SHORTNAME') || secid;
     const shortName = value(row, 'SHORTNAME') || secid;
-    const isPreferred = secid.endsWith('P') || /(?:\\sап\\b|\\-п\\b)/i.test(secName) || /(?:\\sап\\b|\\-п\\b)/i.test(shortName);
+    const isPreferred = secid.endsWith('P') || /(?:\sап\b|\-п\b)/i.test(secName) || /(?:\sап\b|\-п\b)/i.test(shortName);
     const spec: MoexTqbrEquitySpec = {
       secid,
       name: secName,
