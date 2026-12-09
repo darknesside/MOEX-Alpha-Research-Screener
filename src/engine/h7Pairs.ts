@@ -19,3 +19,31 @@ export const H7_PAIR_DEFINITIONS: PairDefinition[] = [
   { legA: 'PLZL', legB: 'SELG', kind: 'sector_peers', label: 'Полюс / Селигдар' },
   { legA: 'OZON', legB: 'YDEX', kind: 'sector_peers', label: 'Ozon / Яндекс' },
 ];
+
+/**
+ * Adds ordinary/preferred pairs discovered from the instrument registry.
+ * MOEX preferred tickers conventionally append P to the ordinary ticker (e.g. SNGS/SNGSP,
+ * RTKM/RTKMP). Only pairs with both registered legs and a stock/preferred type match are added.
+ */
+export function getH7PairDefinitions(
+  instruments: Iterable<{ secid: string; assetType: string; shortName?: string | null }>
+): PairDefinition[] {
+  const bySecid = new Map(Array.from(instruments, (instrument) => [instrument.secid, instrument]));
+  const pairs = new Map(H7_PAIR_DEFINITIONS.map((pair) => [`${pair.legA}|${pair.legB}`, pair]));
+  for (const preferred of bySecid.values()) {
+    if (preferred.assetType !== 'pref' || !preferred.secid.endsWith('P')) continue;
+    const ordinarySecid = preferred.secid.slice(0, -1);
+    const ordinary = bySecid.get(ordinarySecid);
+    if (!ordinary || ordinary.assetType !== 'stock') continue;
+    const key = `${ordinarySecid}|${preferred.secid}`;
+    if (!pairs.has(key)) {
+      pairs.set(key, {
+        legA: ordinarySecid,
+        legB: preferred.secid,
+        kind: 'ord_pref',
+        label: `${ordinary.shortName ?? ordinarySecid} / ${preferred.shortName ?? preferred.secid}`,
+      });
+    }
+  }
+  return Array.from(pairs.values());
+}
