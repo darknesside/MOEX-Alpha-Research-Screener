@@ -1126,6 +1126,124 @@ async function fetchHourlyIntradayCandles(
   return out;
 }
 
+/**
+ * Loads hourly candles for the continuous single-stock futures universe.
+ * Each timestamp is stitched from the most liquid quarterly contract, matching
+ * the daily continuous-futures convention used by H1.
+ */
+async function fetchHourlySingleStockFuturesCandles(
+  futSpecs: InstrumentUniverseSpec[]
+): Promise<Array<typeof marketBars.$inferInsert>> {
+  const fromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
+  const tillDate = new Date().toISOString().slice(0, 10);
+  const quarterCodes = [
+    { month: 3, code: 'H' },
+    { month: 6, code: 'M' },
+    { month: 9, code: 'U' },
+    { month: 12, code: 'Z' },
+  ];
+  const contractJobs: Array<{ fut: InstrumentUniverseSpec; code: string }> = [];
+
+  for (const fut of futSpecs) {
+    if (!fut.futPrefix) continue;
+    const firstYear = new Date(`${fromDate}T00:00:00Z`).getUTCFullYear() - 1;
+    const lastYear = new Date(`${tillDate}T00:00:00Z`).getUTCFullYear() + 1;
+    for (let year = firstYear; year <= lastYear; year++) {
+      for (const quarter of quarterCodes) {
+        const expiry = new Date(Date.UTC(year, quarter.month - 1, 20));
+        const activeFrom = new Date(expiry.getTime() - 100 * 86400_000).toISOString().slice(0, 10);
+        const activeTill = expiry.toISOString().slice(0, 10);
+        if (activeTill < fromDate || activeFrom > tillDate) continue;
+        contractJobs.push({ fut, code: `${fut.futPrefix}${quarter.code}${String(year).slice(-1)}` });
+      }
+    }
+  }
+
+  const bestByInstrumentTime = new Map<string, {
+    fut: InstrumentUniverseSpec;
+    tradeDate: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+    turnoverRub: number;
+  }>();
+
+  await runPool(contractJobs, 6, async ({ fut, code }) => {
+    try {
+      const baseUrl = `https://iss.moex.com/iss/engines/futures/markets/forts/boards/RFUD/securities/${encodeURIComponent(code)}/candles.json`;
+      const pageSize = 500;
+      for (let page = 0, start = 0; page < 20; page++) {
+        const url = new URL(baseUrl);
+        url.searchParams.set('from', fromDate);
+        url.searchParams.set('till', tillDate);
+        url.searchParams.set('interval', '60');
+        url.searchParams.set('start', String(start));
+        url.searchParams.set('iss.meta', 'off');
+        url.searchParams.set('iss.only', 'candles');
+        const json = await fetchAllowlistedJson<{
+          candles?: { columns?: string[]; data?: Array<Array<string | number | null>> };
+        }>(url.toString(), 12000);
+        const cols = json.candles?.columns ?? [];
+        const data = json.candles?.data ?? [];
+        if (data.length === 0) break;
+
+        const idxOpen = cols.indexOf('open');
+        const idxClose = cols.indexOf('close');
+        const idxHigh = cols.indexOf('high');
+        const idxLow = cols.indexOf('low');
+        const idxValue = cols.indexOf('value');
+        const idxVol = cols.indexOf('volume');
+        const idxBegin = cols.indexOf('begin');
+        if ([idxOpen, idxClose, idxHigh, idxLow, idxValue, idxVol, idxBegin].some((i) => i < 0)) {
+          throw new Error(`Unexpected MOEX FORTS hourly candle columns for ${code}`);
+        }
+
+        for (const row of data) {
+          const begin = String(row[idxBegin] ?? '');
+          const open = Number(row[idxOpen] ?? 0);
+          const close = Number(row[idxClose] ?? 0);
+          const high = Number(row[idxHigh] ?? 0);
+          const low = Number(row[idxLow] ?? 0);
+          const turnoverRub = Number(row[idxValue] ?? 0);
+          const volume = Number(row[idxVol] ?? 0);
+          if (!begin || open <= 0 || close <= 0 || high < low || (turnoverRub <= 0 && volume <= 0)) continue;
+          const tradeDate = begin.slice(0, 16);
+          const key = `${fut.secid}|${tradeDate}`;
+          const previous = bestByInstrumentTime.get(key);
+          if (!previous || turnoverRub > previous.turnoverRub ||
+            (turnoverRub === previous.turnoverRub && volume > previous.volume)) {
+            bestByInstrumentTime.set(key, {
+              fut, tradeDate, open, high, low, close, volume, turnoverRub,
+            });
+          }
+        }
+        start += data.length;
+        if (data.length < pageSize) break;
+      }
+    } catch (error) {
+      console.warn(`[MOEX] Hourly FORTS candles failed for ${code} (${fut.secid}):`, error);
+    }
+  });
+
+  return Array.from(bestByInstrumentTime.values()).map((bar) => ({
+    secid: bar.fut.secid,
+    tradeDate: bar.tradeDate,
+    timeframe: '1h',
+    open: bar.open,
+    high: bar.high,
+    low: bar.low,
+    close: bar.close,
+    adjClose: bar.close,
+    volume: bar.volume,
+    turnoverRub: bar.turnoverRub,
+    openInterest: null,
+    isValid: true,
+    qualityFlag: 'OK',
+  }));
+}
+
 async function seedStaticMetadata() {
   const sourcesSeed = [
     {
@@ -1585,7 +1703,9 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   const activeStockSecids = UNIVERSE_SPECS.filter(
     (s) => (s.assetType === 'stock' || s.assetType === 'pref') && s.isActive
   ).map((s) => s.secid);
-  const hourlyBars = await fetchHourlyIntradayCandles(activeStockSecids);
+  const hourlyEquityBars = await fetchHourlyIntradayCandles(activeStockSecids);
+  const hourlyFutureBars = await fetchHourlySingleStockFuturesCandles(futSpecs);
+  const hourlyBars = [...hourlyEquityBars, ...hourlyFutureBars];
   fetched += hourlyBars.length;
 
   // Insert 1d and 1h bars in batches
@@ -1844,7 +1964,9 @@ export async function syncLatestFromMoexIss(): Promise<{
   // Also refresh recent hourly candles + CBR USD/RUB + commodities
   try {
     const activeEquities = equitySpecs.map((s) => s.secid);
-    const hourly = await fetchHourlyIntradayCandles(activeEquities);
+    const hourlyEquities = await fetchHourlyIntradayCandles(activeEquities);
+    const hourlyFutures = await fetchHourlySingleStockFuturesCandles(futSpecs);
+    const hourly = [...hourlyEquities, ...hourlyFutures];
     fetched += hourly.length;
     for (let i = 0; i < hourly.length; i += 500) {
       const res = await db.insert(marketBars).values(hourly.slice(i, i + 500)).onConflictDoNothing().returning({ id: marketBars.id });
