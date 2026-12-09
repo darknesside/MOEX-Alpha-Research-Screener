@@ -415,7 +415,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="text-slate-500 border-b border-slate-200">
-                  <tr><th className="py-2 pr-3">Пара</th><th className="py-2 pr-3">Z-score</th><th className="py-2 pr-3">Отклонение, б.п.</th><th className="py-2 pr-3">Издержки, б.п.</th><th className="py-2">Статус</th></tr>
+                  <tr><th className="py-2 pr-3">Пара</th><th className="py-2 pr-3">Z-score</th><th className="py-2 pr-3">Отклонение, б.п.</th><th className="py-2 pr-3">Fair basis, %</th><th className="py-2 pr-3">PIT див.</th><th className="py-2 pr-3">Издержки, б.п.</th><th className="py-2">Статус</th></tr>
                 </thead>
                 <tbody>
                   {hourlyH1Diagnostics.pairs.map((pair) => (
@@ -423,6 +423,8 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
                       <td className="py-2 pr-3 font-medium">{pair.secid} / {pair.pairSecid}</td>
                       <td className="py-2 pr-3 font-mono">{pair.zScore.toFixed(2)}</td>
                       <td className="py-2 pr-3 font-mono">{pair.basisDeviationBps.toFixed(1)}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.fairBasisPct.toFixed(3)}</td>
+                      <td className="py-2 pr-3">{pair.knownDividendCount}{pair.rateFallbackUsed ? ' · fallback ставки' : ''}</td>
                       <td className="py-2 pr-3 font-mono">{pair.estimatedTwoLegRoundTripCostBps.toFixed(1)}</td>
                       <td className="py-2">{pair.status === 'RESEARCH_CANDIDATE' ? 'Кандидат' : pair.status === 'FILTERED_COSTS' ? 'Издержки' : 'Ликвидность'}</td>
                     </tr>
