@@ -79,7 +79,8 @@ describe('Движок бэктестинга и оптимизатор сетк
       'семь остальных критериев не могут компенсировать недостаток сделок');
     assert.equal(recommendBacktestStatus(false, 40, { ...checklist, sufficientTrades: true }), 'Promising');
     assert.equal(recommendBacktestStatus(false, 14, { ...checklist, sufficientTrades: true }), 'Data Blocked');
-    assert.equal(recommendBacktestStatus(true, 100, { ...checklist, sufficientTrades: true }), 'Archived');
+    assert.equal(recommendBacktestStatus(true, 100, { ...checklist, sufficientTrades: true }), 'Promising',
+      'legacy archive status must not override the evidence from a new experiment');
   });
 
   it('выбирает Grid Search только по TRAIN и не зависит от TEST/OOS-метрик', () => {
