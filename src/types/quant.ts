@@ -448,9 +448,11 @@ export interface PaperTradeRow {
   pairMarkDate?: string | null;
   markAgeDays?: number | null;
   pairMarkAgeDays?: number | null;
+  estimatedPairEntryPrice?: number | null;
+  pairEntryPriceSource?: 'ACTUAL' | 'DAILY_OPEN_ESTIMATE' | null;
   unrealizedPnlRub?: number | null;
   totalPnlRub?: number | null;
-  markStatus?: 'CURRENT' | 'STALE' | 'UNPRICED' | 'CLOSED';
+  markStatus?: 'CURRENT' | 'ESTIMATED_ENTRY' | 'STALE' | 'UNPRICED' | 'CLOSED';
 }
 
 export interface AlertConfigRow {
