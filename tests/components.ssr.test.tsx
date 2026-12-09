@@ -198,6 +198,7 @@ describe('SSR-рендеринг UI-компонентов на русском �
             },
           ]}
           onExperimentSaved={() => {}}
+          onNavigateToRegistry={() => {}}
         />
         <PortfolioView />
         <PaperTradingView brokerTariffId="bcs_trader" />
@@ -208,6 +209,7 @@ describe('SSR-рендеринг UI-компонентов на русском �
     );
 
     assert.ok(html.includes('Секторная реверсия'));
+    assert.ok(html.includes('Сравнить результаты гипотез'));
     assert.ok(html.includes('2D Grid-Search'));
     assert.ok(html.includes('Моделирование капитала и ограничений'));
     assert.ok(html.includes('Telegram') || html.includes('Загрузка'));
