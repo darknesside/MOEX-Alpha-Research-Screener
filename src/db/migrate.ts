@@ -178,14 +178,19 @@ export async function runDatabaseMigrations(): Promise<void> {
     }
 
     const nullablePnlColumns = await client.query<{ nullable_count: number }>(
-      `SELECT COUNT(*) FILTER (WHERE is_nullable = 'YES')::int AS nullable_count
-       FROM information_schema.columns
-       WHERE table_schema = 'public'
-         AND table_name = 'paper_trades'
-         AND column_name = ANY($1::text[])`,
+      `SELECT
+         (SELECT COUNT(*) FILTER (WHERE is_nullable = 'YES')::int
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'paper_trades'
+            AND column_name = ANY($1::text[])) AS nullable_count,
+         (SELECT COUNT(*)::int FROM paper_trades
+          WHERE status = 'CLOSED' AND direction = 'Pair / Spread'
+            AND (pair_entry_price IS NULL OR pair_exit_price IS NULL)
+            AND (pnl_quality <> 'INCOMPLETE' OR net_pnl_rub IS NOT NULL OR net_return_pct IS NOT NULL)) AS incomplete_legacy_count`,
       [['net_pnl_rub', 'net_return_pct']],
     );
-    if ((nullablePnlColumns.rows[0]?.nullable_count ?? 0) !== 2) {
+    if ((nullablePnlColumns.rows[0]?.nullable_count ?? 0) !== 2 ||
+      (nullablePnlColumns.rows[0]?.incomplete_legacy_count ?? 0) > 0) {
       const nullablePnlSql = await readFile(
         new URL('./migrations/0006_nullable_incomplete_trade_pnl.sql', import.meta.url),
         'utf8',
