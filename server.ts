@@ -36,6 +36,7 @@ import {
   calcTradeExecutionCosts,
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
+  getPairPrimaryLegDirection,
   validatePairTradeEntry,
   resolveTradePnlQuality,
   validateH1PairPriceMovement,
@@ -1036,8 +1037,11 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     const commissionRub = Number((notionalRub * (entryCosts.entryAllCommissionBps / 10000)).toFixed(2));
 
     // Entry slippage vs planned open price (positive means worse fill)
+    const primaryLegDirection = direction === 'Pair / Spread'
+      ? getPairPrimaryLegDirection(strategyCode, resolvedDeviationValue ?? 0)
+      : direction;
     const rawSlipRatio =
-      direction === 'Short'
+      primaryLegDirection === 'Short'
         ? (plannedEntryPrice - actualEntryPrice) / plannedEntryPrice
         : (actualEntryPrice - plannedEntryPrice) / plannedEntryPrice;
     const slippageRub = Number((notionalRub * rawSlipRatio).toFixed(2));
