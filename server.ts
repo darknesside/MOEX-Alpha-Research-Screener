@@ -1763,10 +1763,10 @@ async function startServer() {
       );
     }
     startDailyScheduler();
-    startAutoDataSync();
     // ╨Р╤Б╨╕╨╜╤Е╤А╨╛╨╜╨╜╤Л╨╣ ╨┐╤А╨╛╨│╤А╨╡╨▓ in-memory ╨║╤Н╤И╨░ ╨┤╨░╤В╨░╤Б╨╡╤В╨░ ╨┐╨╛╤Б╨╗╨╡ ╤Б╤В╨░╤А╤В╨░ HTTP-╤Б╨╡╤А╨▓╨╡╤А╨░
     ensureMarketRepositorySeeded()
       .then(() => loadMarketDataset())
+      .then(() => startAutoDataSync())
       .catch((err) => console.error('Initial background cache warm-up warning:', err));
   });
 }
