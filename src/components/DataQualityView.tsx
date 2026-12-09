@@ -150,10 +150,6 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
       try {
         const status = await apiFetch<AutoSyncStatus>('/api/data/auto-sync-status');
         setAutoSyncStatus(status);
-        if (status.state === 'CURRENT' || status.state === 'ERROR') {
-          // Refresh counters and ingestion history after a background run finishes.
-          await loadData();
-        }
       } catch {
         // Keep the last known status visible; the next poll retries.
       }
