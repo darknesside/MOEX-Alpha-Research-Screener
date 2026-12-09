@@ -159,7 +159,7 @@ export function computeTradeGrossReturnRatio(params: {
     referenceNotionalRub,
   } = params;
 
-  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice < 0) {
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice <= 0) {
     return 0;
   }
 
@@ -178,7 +178,7 @@ export function computeTradeGrossReturnRatio(params: {
       pairExitPrice === null ||
       pairExitPrice === undefined ||
       pairEntryPrice <= 0 ||
-      pairExitPrice < 0
+      pairExitPrice <= 0
     ) {
       return 0;
     }
