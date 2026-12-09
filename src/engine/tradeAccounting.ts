@@ -72,6 +72,26 @@ export function validatePairTradeEntry(params: {
   return null;
 }
 
+/** Whether a pair trade has enough actual execution inputs for a realized PnL. */
+export type TradePnlQuality = 'EXACT' | 'INCOMPLETE';
+
+export function resolveTradePnlQuality(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  pairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+  deviationValue?: number | null;
+  hedgeRatio?: number | null;
+}): TradePnlQuality {
+  if (params.direction !== 'Pair / Spread') return 'EXACT';
+  if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.pairExitPrice) || (params.pairExitPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.deviationValue)) return 'INCOMPLETE';
+  if (params.strategyCode === 'H7' &&
+    (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)) return 'INCOMPLETE';
+  return 'EXACT';
+}
+
 /**
  * Единая формула валовой доходности позиции (в долях от начального номинала, 0.05 = +5%):
  * - Long: (exit - entry) / entry
