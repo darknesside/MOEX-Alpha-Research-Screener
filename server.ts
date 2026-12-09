@@ -1764,13 +1764,14 @@ async function startServer() {
       );
     }
     startDailyScheduler();
-    // ╨Р╤Б╨╕╨╜╤Е╤А╨╛╨╜╨╜╤Л╨╣ ╨┐╤А╨╛╨│╤А╨╡╨▓ in-memory ╨║╤Н╤И╨░ ╨┤╨░╤В╨░╤Б╨╡╤В╨░ ╨┐╨╛╤Б╨╗╨╡ ╤Б╤В╨░╤А╤В╨░ HTTP-╤Б╨╡╤А╨▓╨╡╤А╨░
+    // Arm the hourly timer as soon as the HTTP server is up. Run its first check
+    // after repository seeding so it cannot race the initial historical load.
+    startAutoDataSync(false);
     ensureMarketRepositorySeeded()
       .then(() => loadMarketDataset())
       .catch((err) => console.error('Initial background cache warm-up warning:', err))
       .finally(() => {
-        // Start the hourly checker even if the optional cache warm-up fails.
-        startAutoDataSync();
+        void runAutoDataSyncCheck();
       });
   });
 }
