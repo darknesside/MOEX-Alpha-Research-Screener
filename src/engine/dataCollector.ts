@@ -1269,9 +1269,19 @@ async function fetchHourlyFuturesCandles(
 async function getResearchUniverseSpecs(): Promise<InstrumentUniverseSpec[]> {
   try {
     const discovered = await discoverMoexTqbrEquities();
+    const storedMetadata = await db
+      .select({ secid: instruments.secid, listingStartDate: instruments.listingStartDate })
+      .from(instruments)
+      .where(inArray(instruments.secid, discovered.map((spec) => spec.secid)));
+    const storedStartBySecid = new Map(storedMetadata.map((row) => [row.secid, row.listingStartDate]));
     const configured = new Map(UNIVERSE_SPECS.map((spec) => [spec.secid, spec]));
     for (const spec of discovered) {
-      if (!configured.has(spec.secid)) configured.set(spec.secid, spec);
+      if (!configured.has(spec.secid)) {
+        configured.set(spec.secid, {
+          ...spec,
+          listingStartDate: storedStartBySecid.get(spec.secid) ?? spec.listingStartDate,
+        });
+      }
     }
     return Array.from(configured.values());
   } catch (error) {
@@ -1591,7 +1601,6 @@ async function seedStaticMetadata() {
           sector: spec.sector,
           lotSize: spec.lotSize,
           underlyingSecid: spec.underlyingSecid ?? null,
-          listingStartDate: spec.listingStartDate,
           delistingDate: spec.delistingDate ?? null,
           isActive: spec.isActive,
         },
@@ -1928,6 +1937,19 @@ export async function syncLatestFromMoexIss(): Promise<{
         spec.secid,
         specFromDate
       );
+      // Persist the first observed trade date for dynamically discovered instruments.
+      // This prevents repeating a multi-year backfill on every subsequent daily sync.
+      if (!firstStoredDate && spec.sector === 'Не классифицирован') {
+        const firstObservedDate = rows
+          .map((row) => String(row.TRADEDATE ?? ''))
+          .filter((date) => /^\\d{4}-\\d{2}-\\d{2}$/.test(date))
+          .sort()[0];
+        if (firstObservedDate) {
+          await db.update(instruments)
+            .set({ listingStartDate: firstObservedDate })
+            .where(eq(instruments.secid, spec.secid));
+        }
+      }
       sourceReached = true;
       const closeMap = new Map<string, number>();
 
