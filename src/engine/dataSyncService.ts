@@ -111,9 +111,11 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
   }
 }
 
-export function startAutoDataSync(): void {
+export function startAutoDataSync(runImmediately = true): void {
   if (timer) return;
-  void runAutoDataSyncCheck();
+  if (runImmediately) void runAutoDataSyncCheck();
+  // Arm the hourly timer immediately; the caller may defer the first check
+  // until repository seeding is complete to avoid racing the initial load.
   timer = setInterval(() => void runAutoDataSyncCheck(), CHECK_INTERVAL_MS);
   timer.unref?.();
 }
