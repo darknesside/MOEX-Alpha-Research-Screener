@@ -831,8 +831,13 @@ app.get('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res)
     }
 
     const today = new Date().toISOString().slice(0, 10);
-    const dataset = await loadMarketDataset();
-    const keyRate = getKeyRateForDate(dataset, today);
+    let keyRate: number | null = null;
+    try {
+      const dataset = await loadMarketDataset();
+      keyRate = getKeyRateForDate(dataset, today);
+    } catch (marketDataError) {
+      console.warn('Could not load current key rate for paper-trade mark-to-market; using conservative fallback.', marketDataError);
+    }
     const fundingRateAnnualPct = keyRate !== null ? keyRate + 2.5 : 18.5;
     const maxMarkAgeDays = 5;
 
@@ -955,7 +960,9 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     const entryCosts = calcTradeExecutionCosts({
       strategyCode,
       direction,
-      contractNotionalRub: pairSecid && strategyCode === 'H1' ? actualEntryPrice : null,
+      deviationValue: resolvedDeviationValue ?? 0,
+      hedgeRatio,
+      contractNotionalRub: pairSecid && strategyCode === 'H1' ? pairEntryPrice : null,
       commissionBuyBps: tariff.commissionBuyBps,
       commissionSellBps: tariff.commissionSellBps,
       exchangeFeeBps: tariff.exchangeFeeBps,
@@ -968,7 +975,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       direction === 'Short'
         ? (plannedEntryPrice - actualEntryPrice) / plannedEntryPrice
         : (actualEntryPrice - plannedEntryPrice) / plannedEntryPrice;
-    const slippageRub = Number((notionalRub * rawSlipRatio * entryCosts.slippageLegsMultiplier).toFixed(2));
+    const slippageRub = Number((notionalRub * rawSlipRatio).toFixed(2));
 
     const [created] = await db
       .insert(paperTrades)
@@ -1028,6 +1035,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     }
 
     const actualExitPrice = Number(req.body?.actualExitPrice);
+    const isPair = existing.direction === 'Pair / Spread';
     const pairExitPrice = req.body?.pairExitPrice ? Number(req.body.pairExitPrice) : null;
     const requestedPairEntryPrice = req.body?.pairEntryPrice != null ? Number(req.body.pairEntryPrice) : null;
     const pairEntryPrice = requestedPairEntryPrice ?? existing.pairEntryPrice ?? null;
@@ -1056,7 +1064,6 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         : defaultDynamicRepo;
 
     const tariff = getBrokerTariff(existing.brokerTariffId);
-    const isPair = existing.direction === 'Pair / Spread';
     const exitCosts = calcTradeExecutionCosts({
       strategyCode: existing.strategyCode,
       direction: existing.direction,
