@@ -139,6 +139,26 @@ export function areConsecutiveMarketSessions(dataset: MarketDataset, previousDat
 export function getMarketCacheStatus(): CacheStatusInfo {
   const keySeries = cachedDataset?.keyRateSeries ?? [];
   const latestKey = keySeries.length > 0 ? keySeries[keySeries.length - 1] : null;
+  let hourlyH1PairsCount = 0;
+  let hourlyH1MatchedBarsCount = 0;
+  if (cachedDataset?.hourlyBarBySecidTime) {
+    for (const future of cachedDataset.instrumentsBySecid.values()) {
+      if (future.assetType !== 'future' || !future.underlyingSecid) continue;
+      const futureTimes = cachedDataset.hourlyBarBySecidTime.get(future.secid);
+      const spotTimes = cachedDataset.hourlyBarBySecidTime.get(future.underlyingSecid);
+      if (!futureTimes || !spotTimes) continue;
+      let matched = 0;
+      const [smaller, larger] = futureTimes.size <= spotTimes.size
+        ? [futureTimes, spotTimes]
+        : [spotTimes, futureTimes];
+      for (const timestamp of smaller.keys()) {
+        if (larger.has(timestamp)) matched++;
+      }
+      if (matched > 0) hourlyH1PairsCount++;
+      hourlyH1MatchedBarsCount += matched;
+    }
+  }
+
   return {
     warm: cachedDataset !== null,
     version: cacheVersion,
@@ -147,6 +167,8 @@ export function getMarketCacheStatus(): CacheStatusInfo {
     instrumentsCount: cachedDataset ? cachedDataset.instrumentsBySecid.size : 0,
     dailyBarsCount: cachedDataset ? cacheDailyBarsCount : 0,
     hourlyBarsCount: cachedDataset ? cacheHourlyBarsCount : 0,
+    hourlyH1PairsCount,
+    hourlyH1MatchedBarsCount,
     latestHourlyBarAt: cachedDataset ? cacheLatestHourlyBarAt : null,
     keyRatePointsCount: keySeries.length,
     latestKeyRatePct: latestKey ? latestKey.ratePct : null,
