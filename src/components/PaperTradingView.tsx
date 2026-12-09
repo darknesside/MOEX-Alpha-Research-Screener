@@ -517,7 +517,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               <select value={editDraft.brokerTariffId ?? tr.brokerTariffId}
                                 onChange={(e) => setEditDraft((draft) => ({ ...draft, brokerTariffId: e.target.value }))}
                                 className="min-w-0 border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-900">
-                                {(['bcs_trader','bcs_investor','vtb_online','vtb_pro','tinvest_trader','tinvest_premium','finam','tz_base_345'] as const).map((id) => (
+                                {(['bcs_trader','bcs_investor','vtb_online','vtb_pro','tinvest_trader','tinvest_premium','tinvest_investor','finam_strateg','finam_long','tz_base_345'] as const).map((id) => (
                                   <option key={id} value={id}>{getBrokerTariff(id).label}</option>
                                 ))}
                               </select>
