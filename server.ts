@@ -1042,7 +1042,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
 
-    if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\\d{4}-\\d{2}-\\d{2}$/.test(exitDate)) {
+    if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) {
       return res.status(400).json({ error: 'Укажите корректную фактическую цену выхода и дату закрытия.' });
     }
     if (isPair && (!pairEntryPrice || pairEntryPrice <= 0 || !pairExitPrice || pairExitPrice <= 0)) {
