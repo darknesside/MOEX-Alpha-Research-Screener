@@ -374,7 +374,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               Закрыть
                             </button>
                           )}
-                          {tr.status === 'CLOSED' && tr.pnlQuality === 'INCOMPLETE' && tr.direction === 'Pair / Spread' && (
+                          {tr.status === 'CLOSED' && tr.pnlQuality === 'INCOMPLETE' && tr.direction === 'Pair / Spread' &&
+                            (tr.pairEntryPrice == null || tr.pairExitPrice == null) && (
                             <button
                               type="button"
                               onClick={() => {
