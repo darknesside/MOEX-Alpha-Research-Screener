@@ -36,7 +36,7 @@ async function findLastSuccessfulSync(): Promise<Date | null> {
   const [latest] = await db
     .select({ status: ingestionLogs.status, finishedAt: ingestionLogs.finishedAt })
     .from(ingestionLogs)
-    .where(inArray(ingestionLogs.runType, ['MANUAL_SYNC', 'INCREMENTAL_SYNC']))
+    .where(inArray(ingestionLogs.runType, ['MANUAL_SYNC', 'INCREMENTAL_SYNC', 'FULL_HISTORICAL_SYNC']))
     .orderBy(desc(ingestionLogs.id))
     .limit(1);
   return latest?.status === 'SUCCESS' ? latest.finishedAt : null;
