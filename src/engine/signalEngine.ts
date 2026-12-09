@@ -457,13 +457,17 @@ export function evaluateSignalsWithStats(
           const dCur = stockPoint.tradeDate;
           const fCur = factorMap.get(dCur);
           const fxPoint = fxMap.get(dCur);
-          if (!stockPoint?.isValid || !fCur?.isValid || fCur.close <= 0 || !fxPoint?.isValid || fxPoint.close <= 0 || stockPoint.adjClose <= 0) {
+          // CBR USD/RUB observations are not guaranteed on every MOEX trading date.
+          // Carry forward the latest valid fixing for at most four calendar days (weekends/holidays),
+          // rather than discarding an otherwise valid multi-year stock/factor history.
+          const fxClose = getFxCloseForDate(fxMap, dCur);
+          if (!stockPoint?.isValid || !fCur?.isValid || fCur.close <= 0 || fxClose === null || fxClose <= 0 || stockPoint.adjClose <= 0) {
             if (alignedPoints.length > 0) temporalGapFilteredCount++;
-            if (!fxPoint?.isValid && getFxCloseForDate(fxMap, dCur) !== null) staleFxObservationCount++;
             alignedPoints.length = 0;
             modelDataFilteredCount++;
             continue;
           }
+          if (!fxPoint?.isValid) staleFxObservationCount++;
           const previous = alignedPoints[alignedPoints.length - 1];
           if (previous && !areConsecutiveMarketSessions(dataset, previous.date, dCur)) {
             temporalGapFilteredCount++;
@@ -473,7 +477,7 @@ export function evaluateSignalsWithStats(
             date: dCur,
             stockAdj: stockPoint.adjClose,
             factorClose: fCur.close,
-            fxClose: fxPoint.close,
+            fxClose,
           });
         }
 
