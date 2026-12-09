@@ -1372,7 +1372,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       : String(req.body.pairExitAt);
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
 
-    const executionTimePattern = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/;
+    const executionTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/;
     if ([primaryExitAt, pairExitAt].some((value) =>
       value !== null && (!executionTimePattern.test(value) || !Number.isFinite(Date.parse(value)))
     )) {
