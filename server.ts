@@ -1193,7 +1193,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         next.netPnlRub = netPnlRub;
         next.netReturnPct = netReturnPct;
       }
-      const [updated] = await db.update(paperTrades).set(next)
+      const [updated] = await db.update(paperTrades).set(next as Partial<typeof paperTrades.$inferInsert>)
         .where(and(eq(paperTrades.id, id), or(
           eq(paperTrades.userUid, req.user!.uid), eq(paperTrades.userUid, 'default-workspace')
         ))).returning();
