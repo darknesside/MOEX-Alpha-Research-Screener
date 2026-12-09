@@ -426,7 +426,7 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
                                       </tr>
                                     </thead>
                                     <tbody>
-                                      {coverageDiagnostics.instrumentCoverage.slice(0, 20).map((item) => (
+                                      {coverageDiagnostics.instrumentCoverage?.slice(0, 20).map((item) => (
                                         <tr key={item.secid} className="border-b border-slate-100">
                                           <td className="py-1.5 font-mono">{item.secid}</td>
                                           <td className="py-1.5 text-right font-mono">{item.barsInRange}</td>
@@ -442,7 +442,7 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
                               )}
                               {(coverageDiagnostics.limitations?.length ?? 0) > 0 && (
                                 <ul className="list-disc pl-5 text-[11px] text-amber-800 space-y-1">
-                                  {coverageDiagnostics.limitations.map((item) => <li key={item}>{item}</li>)}
+                                  {coverageDiagnostics.limitations?.map((item) => <li key={item}>{item}</li>)}
                                 </ul>
                               )}
                             </div>
