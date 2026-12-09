@@ -1292,7 +1292,7 @@ async function seedStaticMetadata() {
       updateFrequency: 'Ежедневно после 19:05 МСК и часовые свечи в течение сессии',
       qualityRating: 'Эталонное (официальный биржевой фид MOEX ISS)',
       termsOfUse: 'Публичный API iss.moex.com (TLS Russian Trusted Root CA)',
-      knownLimitations: 'Приостановка торгов 25.02–23.03.2022; учтены архивные тикеры POLY, YNDX, FIVE, TCSG, HHRU и сплиты GMKN, TRNFP, VTBR, BELU, PLZL, T',
+      knownLimitations: 'Дневные акции автоматически обнаруживаются по активному списку TQBR; бумаги без классифицированного сектора сравниваются H2 с IMOEX. Часовые свечи и Smart-Lab PIT пока ограничены курируемым списком; приостановка торгов 25.02–23.03.2022; учтены архивные тикеры POLY, YNDX, FIVE, TCSG, HHRU и сплиты GMKN, TRNFP, VTBR, BELU, PLZL, T',
       lastSyncAt: new Date(),
       status: 'Active',
     },
