@@ -941,6 +941,16 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╨┤╨╡╨╗╨║╨╕ ╨┤╨╗╤П ╨┤╨╜╨╡╨▓╨╜╨╕╨║╨░.' });
     }
 
+    const [sourceSignal] = Number.isInteger(signalId) && signalId! > 0
+      ? await db.select().from(screenerSignals).where(eq(screenerSignals.id, signalId!)).limit(1)
+      : [];
+    const signalMatchesTrade = sourceSignal &&
+      sourceSignal.secid === secid &&
+      sourceSignal.strategyCode === strategyCode &&
+      sourceSignal.direction === direction &&
+      (sourceSignal.pairSecid ?? null) === pairSecid;
+    const resolvedDeviationValue = deviationValue ?? (signalMatchesTrade ? sourceSignal.deviationValue : null);
+
     const tariff = getBrokerTariff(brokerTariffId);
     const entryCosts = calcTradeExecutionCosts({
       strategyCode,
@@ -974,7 +984,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
         plannedEntryPrice,
         actualEntryPrice,
         pairEntryPrice,
-        deviationValue,
+        deviationValue: resolvedDeviationValue,
         hedgeRatio,
         notionalRub,
         commissionRub,
