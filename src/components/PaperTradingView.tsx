@@ -92,19 +92,27 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
   };
 
   const handleBackfillPairEntry = async (id: number) => {
-    const px = Number(pairEntryInput);
-    if (!Number.isFinite(px) || px <= 0) {
-      setTradeMsg('Укажите фактическую историческую цену входа второй ноги > 0.');
+    const trade = trades.find((row) => row.id === id);
+    const entryPx = pairEntryInput ? Number(pairEntryInput) : undefined;
+    const exitPx = pairExitInput ? Number(pairExitInput) : undefined;
+    if ((trade?.pairEntryPrice == null && (!entryPx || !Number.isFinite(entryPx) || entryPx <= 0)) ||
+      (trade?.pairExitPrice == null && (!exitPx || !Number.isFinite(exitPx) || exitPx <= 0))) {
+      setTradeMsg('Укажите фактические цены всех недостающих исполнений второй ноги.');
       return;
     }
     setTradeMsg(null);
     try {
       await apiFetch(`/api/paper-trades/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: 'CLOSED', pairEntryPrice: px }),
+        body: JSON.stringify({
+          status: 'CLOSED',
+          ...(entryPx !== undefined ? { pairEntryPrice: entryPx } : {}),
+          ...(exitPx !== undefined ? { pairExitPrice: exitPx } : {}),
+        }),
       });
       setClosingId(null);
       setPairEntryInput('');
+      setPairExitInput('');
       await loadAll();
     } catch (err) {
       setTradeMsg(err instanceof Error ? err.message : 'Не удалось восстановить PnL сделки');
@@ -471,12 +479,20 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                       <tr className="bg-amber-50/60">
                         <td colSpan={9} className="px-4 py-3 font-sans">
                           <div className="flex flex-wrap items-center gap-3 text-xs">
-                            <span className="font-medium text-slate-800">Восстановление исторического входа {tr.pairSecid}:</span>
-                            <span className="text-amber-800">Укажите только фактическую цену исполнения. Оценку по дневной свече вводить нельзя.</span>
-                            <input type="number" step="0.01" value={pairEntryInput}
-                              onChange={(e) => setPairEntryInput(e.target.value)}
-                              placeholder="Факт. вход"
-                              className="w-28 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+                            <span className="font-medium text-slate-800">Восстановление фактических исполнений {tr.pairSecid}:</span>
+                            <span className="text-amber-800">Укажите только фактические цены. Оценки по дневным свечам не подходят.</span>
+                            {tr.pairEntryPrice == null && (
+                              <input type="number" step="0.01" value={pairEntryInput}
+                                onChange={(e) => setPairEntryInput(e.target.value)}
+                                placeholder="Факт. вход"
+                                className="w-28 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+                            )}
+                            {tr.pairExitPrice == null && (
+                              <input type="number" step="0.01" value={pairExitInput}
+                                onChange={(e) => setPairExitInput(e.target.value)}
+                                placeholder="Факт. выход"
+                                className="w-28 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+                            )}
                             <button type="button" onClick={() => handleBackfillPairEntry(tr.id)}
                               className="px-3 py-1 bg-emerald-700 text-white rounded font-medium hover:bg-emerald-800">
                               Пересчитать PnL
