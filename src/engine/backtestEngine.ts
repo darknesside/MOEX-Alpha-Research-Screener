@@ -1543,8 +1543,7 @@ export function runBacktestOnDataset(
     ? Math.max(...positiveTestTickerReturns) / positiveTickerReturnTotal
     : 1;
   const positiveTestYears = testYearlyBreakdown.filter((year) => year.netReturnPct > 0).length;
-  const fiveBpsStressPoint = testCostSensitivity.find((point) => point.commissionPerSideBps >= 5)
-    ?? testCostSensitivity[testCostSensitivity.length - 1];
+  const fiveBpsStressPoint = testCostSensitivity.find((point) => point.commissionPerSideBps >= 5);
 
   const confirmationChecklist: ConfirmationChecklist = {
     positiveNetExpectancy: trainMetrics.meanTradeReturnPct > 0 && testMetrics.meanTradeReturnPct > 0,
