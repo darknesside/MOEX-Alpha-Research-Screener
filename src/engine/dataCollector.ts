@@ -1943,7 +1943,7 @@ export async function syncLatestFromMoexIss(): Promise<{
       if (spec.sector === 'Не классифицирован') {
         const firstObservedDate = rows
           .map((row) => String(row.TRADEDATE ?? ''))
-          .filter((date) => /^\\d{4}-\\d{2}-\\d{2}$/.test(date))
+          .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))
           .sort()[0];
         if (firstObservedDate && (!firstStoredDate || firstStoredDate > spec.listingStartDate)) {
           await db.update(instruments)
