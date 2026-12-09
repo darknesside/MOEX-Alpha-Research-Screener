@@ -143,6 +143,10 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
   const openCount = trades.filter((t) => t.status === 'OPEN').length;
   const closedTrades = trades.filter((t) => t.status === 'CLOSED');
   const realizedPnlRub = closedTrades.reduce((s, t) => s + t.netPnlRub, 0);
+  const markedOpenTrades = trades.filter((t) => t.status === 'OPEN' && typeof t.unrealizedPnlRub === 'number');
+  const unrealizedPnlRub = markedOpenTrades.reduce((sum, trade) => sum + (trade.unrealizedPnlRub ?? 0), 0);
+  const unpricedOpenCount = openCount - markedOpenTrades.length;
+  const totalPnlRub = realizedPnlRub + unrealizedPnlRub;
   const totalFeesRub = trades.reduce((s, t) => s + t.commissionRub + t.fundingCostRub, 0);
   const avgSlippageBps =
     trades.length > 0
@@ -153,7 +157,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
   return (
     <div className="space-y-6">
       {/* KPI Strip */}
-      <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+      <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
         <div className="p-4">
           <div className="text-xs text-slate-500">Открытых бумажных позиций</div>
           <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
@@ -176,6 +180,22 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
           <div className="text-xs text-slate-500 mt-1">
             Закрытых сделок: {closedTrades.length}
           </div>
+        </div>
+        <div className="p-4">
+          <div className="text-xs text-slate-500">Нереализованный PnL</div>
+          <div className={`mt-1 font-mono tabular-nums text-2xl font-semibold ${unrealizedPnlRub >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+            {unrealizedPnlRub >= 0 ? '+' : ''}{Math.round(unrealizedPnlRub).toLocaleString('ru-RU')} ₽
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            Оценено: {markedOpenTrades.length} · без оценки: {unpricedOpenCount}
+          </div>
+        </div>
+        <div className="p-4">
+          <div className="text-xs text-slate-500">Общий PnL</div>
+          <div className={`mt-1 font-mono tabular-nums text-2xl font-semibold ${totalPnlRub >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+            {totalPnlRub >= 0 ? '+' : ''}{Math.round(totalPnlRub).toLocaleString('ru-RU')} ₽
+          </div>
+          <div className="text-xs text-slate-500 mt-1">Реализованный + оценённый открытых позиций</div>
         </div>
         <div className="p-4">
           <div className="text-xs text-slate-500">Ср. фактическое проскальзывание</div>
@@ -264,6 +284,11 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                         <div className="text-[11px] text-slate-500 font-sans">
                           {tr.strategyCode} · {getBrokerTariff(tr.brokerTariffId).broker}
                         </div>
+                        {tr.status === 'OPEN' && (
+                          <div className="text-[10px] text-slate-400 font-sans">
+                            {tr.markStatus === 'CURRENT' ? `Котировка: ${tr.markDate ?? '—'}` : tr.markStatus === 'STALE' ? `Устарела: ${tr.markDate ?? '—'}` : 'Нет надёжной оценки'}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 font-sans">{tr.direction}</td>
                       <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
@@ -280,11 +305,18 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right font-semibold ${
-                          tr.netPnlRub >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          (tr.status === 'OPEN' ? tr.unrealizedPnlRub : tr.netPnlRub) != null &&
+                          (tr.status === 'OPEN' ? tr.unrealizedPnlRub! : tr.netPnlRub) >= 0
+                            ? 'text-emerald-700' : 'text-rose-700'
                         }`}
                       >
-                        {tr.netPnlRub >= 0 ? '+' : ''}
-                        {Math.round(tr.netPnlRub).toLocaleString('ru-RU')} ₽ ({tr.netReturnPct.toFixed(2)}%)
+                        {tr.status === 'OPEN' ? (
+                          typeof tr.unrealizedPnlRub === 'number'
+                            ? `${tr.unrealizedPnlRub >= 0 ? '+' : ''}${Math.round(tr.unrealizedPnlRub).toLocaleString('ru-RU')} ₽`
+                            : tr.markStatus === 'STALE' ? 'Устаревшая цена' : 'Нет оценки'
+                        ) : (
+                          `${tr.netPnlRub >= 0 ? '+' : ''}${Math.round(tr.netPnlRub).toLocaleString('ru-RU')} ₽ (${tr.netReturnPct.toFixed(2)}%)`
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right font-sans whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
@@ -294,7 +326,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               onClick={() => {
                                 setClosingId(closingId === tr.id ? null : tr.id);
                                 setExitPriceInput(String(tr.actualEntryPrice));
-                                setPairEntryInput('');
+                                setPairEntryInput(tr.pairEntryPrice != null ? String(tr.pairEntryPrice) : '');
                                 setPairExitInput('');
                               }}
                               className="text-blue-700 hover:text-blue-900 font-medium"
