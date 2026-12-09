@@ -480,6 +480,7 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
       researchDiagnostics: {
         rawSignalsCount: result.rawSignalsCount ?? 0,
         testRawSignalsCount: result.testRawSignalsCount ?? 0,
+        universeDiagnostics: result.researchDiagnostics ?? null,
         testYearlyBreakdown: result.testYearlyBreakdown ?? [],
         testCostSensitivity: result.testCostSensitivity ?? [],
         breakEvenCommissionBps: result.breakEvenCommissionBps ?? null,
