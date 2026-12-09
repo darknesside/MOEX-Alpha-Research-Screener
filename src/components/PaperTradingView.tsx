@@ -420,7 +420,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                   />
                                 </label>
                                 <label className="inline-flex items-center gap-1.5">
-                                  <span>Выход {tr.pairSecid}:</span>
+                                  <span>Выход {tr.pairSecid} (обяз.):</span>
                                   <input
                                     type="number"
                                     step="0.01"
@@ -444,6 +444,11 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                             <span className="text-[11px] text-slate-500">
                               РЕПО по ставке ЦБ РФ + 2.5%
                             </span>
+                            {tr.direction === 'Pair / Spread' && tr.pairEntryPrice == null && (
+                              <span className="text-[11px] text-amber-800">
+                                Если фактический вход второй ноги неизвестен, оставьте поле пустым: сделка закроется без рассчитанного PnL.
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleCloseTrade(tr.id)}
@@ -481,7 +486,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                           </div>
                         </td>
                       </tr>
-                    )}}
+                    )}
                   </React.Fragment>
                 ))}
               </tbody>
