@@ -25,6 +25,7 @@ import {
 import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
 import { getNextQuarterlyFortsExpiry } from './moexCalendar.ts';
 import { evaluateSignalsWithStats } from './signalEngine.ts';
+import { getH7PairDefinitions } from './h7Pairs.ts';
 import { BROKER_TARIFFS, calcBrokerRoundTripCommissionBps } from './brokerTariffs.ts';
 import {
   calcTradeExecutionCosts,
@@ -602,7 +603,27 @@ function executeTradeCore(
   atrFilteredCount: number;
   signalCountsByYear: Record<string, number>;
   testSignalCountsByYear: Record<string, number>;
-} {
+  funnel: {
+    candidateObservations: number;
+    validDataObservations: number;
+    insufficientHistoryObservations: number;
+    liquidityFilteredObservations: number;
+    modelDataFilteredObservations: number;
+    correlationFilteredObservations: number;
+    temporalGapFilteredObservations: number;
+    dividendFilteredObservations: number;
+    atrFilteredObservations: number;
+    regimeFilteredObservations: number;
+    zScoreEvaluations: number;
+    thresholdPassedObservations: number;
+    generatedSignals: number;
+    signalInstruments: Set<string>;
+    signalPairs: Set<string>;
+    blockedByPositionOrCooldown: number;
+    missingEntryBars: number;
+    missingPairEntryBars: number;
+  };
+}
   const holdingDays = Math.max(1, req.params.holdingDays);
   const fixedRateAnnualPct = Math.max(0, req.fundingRateAnnualPct ?? 18.0);
   const fundingMode = req.fundingMode ?? 'cbr_dynamic';
@@ -618,6 +639,26 @@ function executeTradeCore(
   let regimeFilteredCount = 0;
   let dividendFilteredCount = 0;
   let atrFilteredCount = 0;
+  const funnel = {
+    candidateObservations: 0,
+    validDataObservations: 0,
+    insufficientHistoryObservations: 0,
+    liquidityFilteredObservations: 0,
+    modelDataFilteredObservations: 0,
+    correlationFilteredObservations: 0,
+    temporalGapFilteredObservations: 0,
+    dividendFilteredObservations: 0,
+    atrFilteredObservations: 0,
+    regimeFilteredObservations: 0,
+    zScoreEvaluations: 0,
+    thresholdPassedObservations: 0,
+    generatedSignals: 0,
+    signalInstruments: new Set<string>(),
+    signalPairs: new Set<string>(),
+    blockedByPositionOrCooldown: 0,
+    missingEntryBars: 0,
+    missingPairEntryBars: 0,
+  };
 
   for (let i = 0; i < relevantDates.length - holdingDays - 1; i++) {
     const signalDate = relevantDates[i];
@@ -634,8 +675,25 @@ function executeTradeCore(
     regimeFilteredCount += evalRes.regimeFilteredCount;
     dividendFilteredCount += evalRes.dividendFilteredCount;
     atrFilteredCount += evalRes.atrFilteredCount;
+    funnel.candidateObservations += evalRes.candidateCount;
+    funnel.validDataObservations += evalRes.validDataCount;
+    funnel.insufficientHistoryObservations += evalRes.insufficientHistoryCount;
+    funnel.liquidityFilteredObservations += evalRes.liquidityFilteredCount;
+    funnel.modelDataFilteredObservations += evalRes.modelDataFilteredCount;
+    funnel.correlationFilteredObservations += evalRes.correlationFilteredCount;
+    funnel.temporalGapFilteredObservations += evalRes.temporalGapFilteredCount;
+    funnel.dividendFilteredObservations += evalRes.dividendFilteredCount;
+    funnel.atrFilteredObservations += evalRes.atrFilteredCount;
+    funnel.regimeFilteredObservations += evalRes.regimeFilteredCount;
+    funnel.zScoreEvaluations += evalRes.zScoreEvaluatedCount;
+    funnel.thresholdPassedObservations += evalRes.thresholdPassedCount;
+    funnel.generatedSignals += evalRes.signals.length;
 
     for (const sig of evalRes.signals) {
+      funnel.signalInstruments.add(sig.secid);
+      if (sig.pairSecid) funnel.signalPairs.add(
+        req.strategyCode === 'H7' ? [sig.secid, sig.pairSecid].sort().join('/') : sig.pairSecid
+      );
       const signalYear = signalDate.slice(0, 4);
       signalCountsByYear[signalYear] = (signalCountsByYear[signalYear] ?? 0) + 1;
       if (signalDate > req.trainEndDate) {
@@ -647,11 +705,17 @@ function executeTradeCore(
         const lastSignalIndex = lastAcceptedSignalIndex.get(key);
         return lastSignalIndex !== undefined && i - lastSignalIndex < minDaysBetweenSignals;
       });
-      if (hasBusyLeg || isCoolingDown) continue;
+      if (hasBusyLeg || isCoolingDown) {
+        funnel.blockedByPositionOrCooldown++;
+        continue;
+      }
 
       const spotMap = dataset.barBySecidDate.get(sig.secid);
       const entryBar = spotMap?.get(entryDate);
-      if (!entryBar || entryBar.open <= 0) continue;
+      if (!entryBar || entryBar.open <= 0) {
+        funnel.missingEntryBars++;
+        continue;
+      }
 
       const entryAdjFactor = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
       const entryPrice = entryBar.open * entryAdjFactor;
@@ -690,7 +754,10 @@ function executeTradeCore(
         const pairMap = dataset.barBySecidDate.get(sig.pairSecid);
         const pairMeta = dataset.instrumentsBySecid.get(sig.pairSecid);
         const pairEntryBar = pairMap?.get(entryDate);
-        if (!pairEntryBar || !pairMeta || pairEntryBar.open <= 0) continue;
+        if (!pairEntryBar || !pairMeta || pairEntryBar.open <= 0) {
+          funnel.missingPairEntryBars++;
+          continue;
+        }
 
         const pairInAdj = pairEntryBar.close > 0 ? pairEntryBar.adjClose / pairEntryBar.close : 1;
         pairEntryPrice = pairEntryBar.open * pairInAdj;
@@ -1017,6 +1084,7 @@ function executeTradeCore(
     atrFilteredCount,
     signalCountsByYear,
     testSignalCountsByYear,
+    funnel,
   };
 }
 
@@ -1081,11 +1149,10 @@ export function runBacktestOnDataset(
   const paramsHash = hashBacktestParams(req);
 
   const relevantDates = dataset.allDates.filter((d) => d >= req.dateFrom && d <= req.dateTo);
-  const { trades, regimeFilteredCount, dividendFilteredCount, atrFilteredCount, signalCountsByYear, testSignalCountsByYear } = executeTradeCore(
-    dataset,
-    req,
-    relevantDates
-  );
+  const {
+    trades, regimeFilteredCount, dividendFilteredCount, atrFilteredCount,
+    signalCountsByYear, testSignalCountsByYear, funnel,
+  } = executeTradeCore(dataset, req, relevantDates);
 
   const totalDates = relevantDates.length;
   let trainEndIdx = -1;
@@ -1579,6 +1646,105 @@ export function runBacktestOnDataset(
 
   const cleanedTrades: TradeRecord[] = trades.slice(-40).reverse().map(stripInternalFields);
 
+  const rangeBars = (secid: string) =>
+    (dataset.barsBySecid.get(secid) ?? []).filter((bar) => bar.tradeDate >= req.dateFrom && bar.tradeDate <= req.dateTo);
+  const equityMetas = Array.from(dataset.instrumentsBySecid.values()).filter(
+    (instrument) => instrument.assetType === 'stock' || instrument.assetType === 'pref'
+  );
+  const equityCoverage = equityMetas.map((instrument) => {
+    const allBars = dataset.barsBySecid.get(instrument.secid) ?? [];
+    const inRange = allBars.filter((bar) => bar.tradeDate >= req.dateFrom && bar.tradeDate <= req.dateTo);
+    const validInRange = inRange.filter((bar) => bar.isValid);
+    const turnoverSample = inRange.slice(-20).map((bar) => bar.turnoverRub).filter((value) => value > 0);
+    const averageTurnoverRub = turnoverSample.length
+      ? turnoverSample.reduce((sum, value) => sum + value, 0) / turnoverSample.length
+      : 0;
+    return {
+      secid: instrument.secid,
+      assetType: instrument.assetType,
+      sector: instrument.sector,
+      barsInRange: inRange.length,
+      validBarsInRange: validInRange.length,
+      firstDate: inRange[0]?.tradeDate ?? null,
+      lastDate: inRange[inRange.length - 1]?.tradeDate ?? null,
+      averageTurnoverRub: Math.round(averageTurnoverRub),
+      pitSnapshots: (dataset.pitBySecid.get(instrument.secid) ?? []).filter(
+        (snapshot) => snapshot.effectiveTradeDate <= req.dateTo
+      ).length,
+      totalBarsBeforeEnd: allBars.filter((bar) => bar.tradeDate <= req.dateTo).length,
+    };
+  });
+  const futureMetas = Array.from(dataset.instrumentsBySecid.values()).filter(
+    (instrument) => instrument.assetType === 'future'
+  );
+  const mappedFutures = futureMetas.filter(
+    (future) => future.underlyingSecid && dataset.instrumentsBySecid.has(future.underlyingSecid)
+  );
+  const h7Pairs = getH7PairDefinitions(dataset.instrumentsBySecid.values());
+  const h7PairsWithBars = h7Pairs.filter((pair) => {
+    const a = rangeBars(pair.legA);
+    const b = rangeBars(pair.legB);
+    return a.length > 0 && b.length > 0;
+  });
+  const tradedInstrumentSet = new Set<string>();
+  const tradedPairSet = new Set<string>();
+  for (const trade of trades) {
+    tradedInstrumentSet.add(trade.secid);
+    if (trade.pairSecid && (req.strategyCode === 'H1' || req.strategyCode === 'H7')) {
+      tradedInstrumentSet.add(trade.pairSecid);
+      tradedPairSet.add(
+        req.strategyCode === 'H7' ? [trade.secid, trade.pairSecid].sort().join('/') : trade.pairSecid
+      );
+    }
+  }
+  const researchDiagnostics = {
+    universe: {
+      equityInstruments: equityMetas.length,
+      equitiesWithBarsInRange: equityCoverage.filter((item) => item.barsInRange > 0).length,
+      equitiesWithValidBarsInRange: equityCoverage.filter((item) => item.validBarsInRange > 0).length,
+      equitiesWithAtLeastLookbackHistory: equityCoverage.filter((item) => item.totalBarsBeforeEnd >= req.params.lookbackDays + 3).length,
+      futuresInstruments: futureMetas.length,
+      mappedFuturesWithSpot: mappedFutures.length,
+      h7PairCandidates: h7Pairs.length,
+      h7PairsWithBothLegsInRange: h7PairsWithBars.length,
+      pitCoveredEquities: equityCoverage.filter((item) => item.pitSnapshots >= 2).length,
+    },
+    funnel: {
+      candidateObservations: funnel.candidateObservations,
+      validDataObservations: funnel.validDataObservations,
+      insufficientHistoryObservations: funnel.insufficientHistoryObservations,
+      liquidityFilteredObservations: funnel.liquidityFilteredObservations,
+      modelDataFilteredObservations: funnel.modelDataFilteredObservations,
+      correlationFilteredObservations: funnel.correlationFilteredObservations,
+      temporalGapFilteredObservations: funnel.temporalGapFilteredObservations,
+      dividendFilteredObservations: funnel.dividendFilteredObservations,
+      atrFilteredObservations: funnel.atrFilteredObservations,
+      regimeFilteredObservations: funnel.regimeFilteredObservations,
+      zScoreEvaluations: funnel.zScoreEvaluations,
+      thresholdPassedObservations: funnel.thresholdPassedObservations,
+      generatedSignals: funnel.generatedSignals,
+      uniqueSignalInstruments: funnel.signalInstruments.size,
+      uniqueSignalPairs: funnel.signalPairs.size,
+      blockedByPositionOrCooldown: funnel.blockedByPositionOrCooldown,
+      missingEntryBars: funnel.missingEntryBars,
+      missingPairEntryBars: funnel.missingPairEntryBars,
+      executedTrades: trades.length,
+      tradedInstruments: tradedInstrumentSet.size,
+      tradedPairs: tradedPairSet.size,
+    },
+    instrumentCoverage: equityCoverage
+      .sort((a, b) => b.barsInRange - a.barsInRange || b.averageTurnoverRub - a.averageTurnoverRub)
+      .slice(0, 250)
+      .map(({ totalBarsBeforeEnd: _totalBarsBeforeEnd, ...item }) => item),
+    limitations: [
+      'Текущий динамический список TQBR не является историческим point-in-time составом рынка и не восстанавливает все делистингованные бумаги.',
+      'Числа candidateObservations и фильтров — сумма наблюдений инструмент-дата, а не количество уникальных бумаг.',
+      'Для H4 доступность PIT snapshots не гарантирует полноту всех обязательных метрик на каждую дату.',
+      'H1 учитывает только фьючерсы, уже присутствующие в справочнике и имеющие underlyingSecid.',
+      'H7 включает курируемые пары и автоматически найденные пары обыкновенных/привилегированных акций; статистический поиск новых sector pairs пока не выполняется.',
+    ],
+  };
+
   return {
     experimentCode,
     strategyCode: req.strategyCode,
@@ -1590,6 +1756,7 @@ export function runBacktestOnDataset(
     trainEndDate: req.trainEndDate,
     instrumentsCount: new Set(trades.map((t) => t.secid)).size,
     tradesCount: trades.length,
+    researchDiagnostics,
     trainMetrics,
     testMetrics,
     yearlyBreakdown,
