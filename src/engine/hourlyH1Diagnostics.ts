@@ -62,7 +62,7 @@ function standardDeviation(values: number[], center: number): number {
 }
 
 function averageTurnover(bars: BarPoint[]): number {
-  return mean(bars.map((bar) => bar.turnoverRub).filter((value) => Number.isFinite(value) && value > 0));
+  return mean(bars.map((bar) => Number.isFinite(bar.turnoverRub) ? Math.max(0, bar.turnoverRub) : 0));
 }
 
 export function evaluateHourlyH1Diagnostics(
@@ -164,7 +164,10 @@ export function evaluateHourlyH1Diagnostics(
       // Two legs, each opened and closed: four commission/slippage sides in total.
       const estimatedCostBps = 4 * (commission + slippage) + 2 * futureFeeBpsPerSide;
       const basisDeviationBps = Math.abs(deviationPct) * 100;
-      const liquidityOk = recentSpotTurn >= minTurnover && recentFutureTurn >= minTurnover;
+      const latestSpotTurn = spotHistory[spotHistory.length - 1].turnoverRub;
+      const latestFutureTurn = futureHistory[futureHistory.length - 1].turnoverRub;
+      const liquidityOk = latestSpotTurn > 0 && latestFutureTurn > 0 &&
+        recentSpotTurn >= minTurnover && recentFutureTurn >= minTurnover;
       let status: HourlyH1PairDiagnostic['status'];
       if (!liquidityOk) {
         liquidityFilteredPairs++;
