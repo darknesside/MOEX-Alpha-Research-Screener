@@ -1057,11 +1057,12 @@ export function runCanonicalBacktestTrades(
  * Sufficient sample size is a hard gate for Promising, not one of seven interchangeable votes.
  */
 export function recommendBacktestStatus(
-  isClosed: boolean,
+  _isClosed: boolean,
   totalTrades: number,
   checklist: ConfirmationChecklist
 ): StrategyStatus {
-  if (isClosed) return 'Archived';
+  // Archived is a historical lifecycle decision, not an outcome of the current experiment.
+  // New runs must be evaluated on their own evidence while the approved strategy status remains unchanged.
   if (totalTrades < 15) return 'Data Blocked';
   if (!checklist.positiveNetExpectancy || !checklist.positiveOosResult) return 'Failed';
 
