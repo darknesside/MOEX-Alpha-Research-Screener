@@ -16,5 +16,10 @@ describe('H7 discovered ordinary/preferred pairs', () => {
     assert.equal(ordPref.filter((pair) => pair.legA === 'SBER' && pair.legB === 'SBERP').length, 1);
     assert.ok(ordPref.some((pair) => pair.legA === 'SNGS' && pair.legB === 'SNGSP'));
     assert.ok(!ordPref.some((pair) => pair.legB === 'ONLYP'));
+    const sectorPairs = pairs.filter((pair) => pair.kind === 'sector_peers');
+    assert.ok(sectorPairs.some((pair) => pair.legA === 'PHOR' && pair.legB === 'AKRN'));
+    assert.ok(sectorPairs.some((pair) => pair.legA === 'POSI' && pair.legB === 'ASTR'));
+    assert.ok(sectorPairs.some((pair) => pair.legA === 'LENT' && pair.legB === 'X5'));
+    assert.equal(new Set(pairs.map((pair) => `${pair.legA}|${pair.legB}`)).size, pairs.length);
   });
 });
