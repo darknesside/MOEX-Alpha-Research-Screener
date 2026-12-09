@@ -319,8 +319,9 @@ export const paperTrades = pgTable('paper_trades', {
   commissionRub: doublePrecision('commission_rub').notNull().default(0),
   fundingCostRub: doublePrecision('funding_cost_rub').notNull().default(0),
   slippageRub: doublePrecision('slippage_rub').notNull().default(0),
-  netPnlRub: doublePrecision('net_pnl_rub').notNull().default(0),
-  netReturnPct: doublePrecision('net_return_pct').notNull().default(0),
+  /** Null only when a closed pair has insufficient actual fills for realized PnL. */
+  netPnlRub: doublePrecision('net_pnl_rub').default(0),
+  netReturnPct: doublePrecision('net_return_pct').default(0),
   status: text('status').notNull().default('OPEN'), // OPEN | CLOSED | CANCELLED
   notes: text('notes').notNull().default(''),
   userUid: text('user_uid').notNull().default('workspace'),
