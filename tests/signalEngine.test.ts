@@ -229,7 +229,7 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     // remains usable for a short weekend/holiday gap.
     const fxBars = ds.barsBySecid.get('USDRUB')!;
     const missingFxDate = ds.allDates[54];
-    ds.barBySecidDate.delete(`USDRUB|${missingFxDate}`);
+    ds.barBySecidDate.get('USDRUB')?.delete(missingFxDate);
     const fxIndex = fxBars.findIndex((bar) => bar.tradeDate === missingFxDate);
     if (fxIndex >= 0) fxBars.splice(fxIndex, 1);
 
