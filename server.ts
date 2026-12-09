@@ -1364,7 +1364,20 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     const pairExitPrice = req.body?.pairExitPrice != null ? Number(req.body.pairExitPrice) : null;
     const pairEntryPrice = requestedPairEntryPrice ?? existing.pairEntryPrice ?? null;
     const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
+    const primaryExitAt = req.body?.primaryExitAt == null || req.body.primaryExitAt === ''
+      ? existing.primaryExitAt
+      : String(req.body.primaryExitAt);
+    const pairExitAt = req.body?.pairExitAt == null || req.body.pairExitAt === ''
+      ? existing.pairExitAt
+      : String(req.body.pairExitAt);
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
+
+    const executionTimePattern = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/;
+    if ([primaryExitAt, pairExitAt].some((value) =>
+      value !== null && (!executionTimePattern.test(value) || !Number.isFinite(Date.parse(value)))
+    )) {
+      return res.status(400).json({ error: 'Время выхода должно быть ISO-8601 с часовым поясом.' });
+    }
 
     if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) {
       return res.status(400).json({ error: 'Укажите корректную фактическую цену выхода и дату закрытия.' });
@@ -1485,6 +1498,8 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         : existing.pairEntryPriceSource,
       plannedExitPrice: actualExitPrice,
       exitDate,
+      primaryExitAt,
+      pairExitAt,
       commissionRub: totalCommissionRub,
       fundingCostRub,
       slippageRub: totalSlippageRub,
