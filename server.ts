@@ -38,6 +38,7 @@ import {
   computeTradeGrossReturnRatio,
   validatePairTradeEntry,
   resolveTradePnlQuality,
+  validateH1PairPriceMovement,
 } from './src/engine/tradeAccounting.ts';
 import {
   getKeyRateForDate,
@@ -1166,6 +1167,14 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
           deviationValue: resolvedDeviationValue,
           hedgeRatio: resolvedHedgeRatio,
         });
+        if (pnlQuality === 'EXACT' && validateH1PairPriceMovement({
+          strategyCode: merged.strategyCode,
+          direction: merged.direction,
+          entryPrice: merged.actualEntryPrice,
+          exitPrice: merged.actualExitPrice,
+          pairEntryPrice: merged.pairEntryPrice,
+          pairExitPrice: merged.pairExitPrice,
+        })) pnlQuality = 'INCOMPLETE';
         if (pnlQuality === 'EXACT' && merged.actualExitPrice !== null) {
           const grossReturnRatio = computeTradeGrossReturnRatio({
             strategyCode: merged.strategyCode,
@@ -1239,7 +1248,15 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       const resolvedHedgeRatio = existing.hedgeRatio ??
         (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
       if (existing.actualExitPrice === null || resolvedDeviationValue === null ||
-        (existing.strategyCode === 'H7' && (!resolvedHedgeRatio || resolvedHedgeRatio <= 0))) {
+        (existing.strategyCode === 'H7' && (!resolvedHedgeRatio || resolvedHedgeRatio <= 0)) ||
+        validateH1PairPriceMovement({
+          strategyCode: existing.strategyCode,
+          direction: existing.direction,
+          entryPrice: existing.actualEntryPrice,
+          exitPrice: existing.actualExitPrice,
+          pairEntryPrice,
+          pairExitPrice,
+        })) {
         return res.status(422).json({ error: 'Для восстановления PnL не хватает фактических цен обеих ног, исходного отклонения или hedge ratio. Запись не изменена.' });
       }
       const grossReturnRatio = computeTradeGrossReturnRatio({
@@ -1301,7 +1318,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     const resolvedHedgeRatio = existing.hedgeRatio ??
       (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
 
-    const pnlQuality = resolveTradePnlQuality({
+    let pnlQuality = resolveTradePnlQuality({
       strategyCode: existing.strategyCode,
       direction: existing.direction,
       pairEntryPrice,
@@ -1309,6 +1326,14 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       deviationValue: resolvedDeviationValue,
       hedgeRatio: resolvedHedgeRatio,
     });
+    if (pnlQuality === 'EXACT' && validateH1PairPriceMovement({
+      strategyCode: existing.strategyCode,
+      direction: existing.direction,
+      entryPrice: existing.actualEntryPrice,
+      exitPrice: actualExitPrice,
+      pairEntryPrice,
+      pairExitPrice,
+    })) pnlQuality = 'INCOMPLETE';
     const hasCompletePairInputs = pnlQuality === 'EXACT';
 
     const dataset = await loadMarketDataset();
