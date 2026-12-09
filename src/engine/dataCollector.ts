@@ -1616,7 +1616,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   const universeSpecs = await getResearchUniverseSpecs();
 
   if (options?.purgeExisting) {
-    // Purge all legacy bars/events/PIT/experiments and stale instruments outside UNIVERSE_SPECS
+    // Purge all legacy bars/events/PIT/experiments and stale instruments outside the expanded universe.
     await db.delete(marketBars);
     await db.delete(corporateEvents);
     await db.delete(pitFinancials);
