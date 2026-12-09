@@ -88,6 +88,47 @@ describe('Единая торговая бухгалтерия (tradeAccounting)
   });
 
 
+  it('calculates H7 pair returns with the persisted deviation and hedge ratio', () => {
+    const positiveSpread = computeTradeGrossReturnRatio({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 110,
+      pairEntryPrice: 100,
+      pairExitPrice: 95,
+      deviationValue: 2,
+      hedgeRatio: 1,
+    });
+    assert.ok(Math.abs(positiveSpread - -0.075) < 1e-12);
+
+    const negativeSpread = computeTradeGrossReturnRatio({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 90,
+      pairEntryPrice: 100,
+      pairExitPrice: 105,
+      deviationValue: -2,
+      hedgeRatio: 1,
+    });
+    assert.ok(Math.abs(negativeSpread - -0.075) < 1e-12);
+    assert.equal(computeTradeBorrowFraction('H7', 'Pair / Spread', 2, 1), 0.5);
+    assert.equal(computeTradeBorrowFraction('H7', 'Pair / Spread', -2, 1), 0.5);
+  });
+
+  it('does not produce a pair return when the second leg mark is missing', () => {
+    const result = computeTradeGrossReturnRatio({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 105,
+      pairEntryPrice: 10000,
+      pairExitPrice: null,
+      deviationValue: 1.5,
+    });
+    assert.equal(result, 0);
+  });
+
   it('quantizes H1 stock and futures legs to whole exchange lots and contracts', () => {
     const exact = resolveH1DiscreteExecution(1_000_000, 100, 10_000, 10, 100);
     assert.deepEqual(exact, {
