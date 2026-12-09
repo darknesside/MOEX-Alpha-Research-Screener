@@ -18,6 +18,10 @@ function withHourlyH1History(lowTurnover = false, zeroLatestTurnover = false) {
       turnoverRub: lowTurnover ? 1_000_000 : 100_000_000,
     }));
   }
+  dataset.eventsBySecid.set('SBER', [{
+    eventType: 'dividend', exDate: '2026-12-15', announcementDate: '2026-12-08',
+    valueNumeric: 1, currency: 'RUB', description: 'PIT dividend fixture',
+  }]);
   dataset.hourlyBarBySecidTime = new Map([
     ['SBER', spotMap],
     ['SBRF-FUT', futureMap],
@@ -39,6 +43,8 @@ describe('hourly H1 research diagnostics', () => {
     assert.equal(result.zScoreThresholdPassed, 1);
     assert.equal(result.researchCandidates, 1);
     assert.equal(result.pairs[0].status, 'RESEARCH_CANDIDATE');
+    assert.equal(result.pairs[0].knownDividendCount, 1);
+    assert.equal(result.pairs[0].rateFallbackUsed, false);
     assert.ok(result.pairs[0].estimatedTwoLegRoundTripCostBps > 25);
     assert.ok(result.pairs[0].basisDeviationBps > result.pairs[0].estimatedTwoLegRoundTripCostBps);
     assert.ok(result.limitations.some((item) => item.includes('PIT-дивиденды')));
