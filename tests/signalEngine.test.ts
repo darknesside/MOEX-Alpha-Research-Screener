@@ -166,6 +166,27 @@ describe('Движок сигналов H1–H7 и защитные фильтр
       ds.allDates[28]
     );
     assert.equal(shortBlocked.some((s) => s.secid === 'SBER' && s.direction === 'Short'), false);
+
+    const sberMeta = ds.instrumentsBySecid.get('SBER');
+    assert.ok(sberMeta);
+    ds.instrumentsBySecid.set('SBER', { ...sberMeta, sector: 'Не классифицирован' });
+    const unclassifiedSignals = evaluateSignalsForDate(
+      ds,
+      'H2',
+      {
+        lookbackDays: 20,
+        zScoreThreshold: 1.5,
+        holdingDays: 5,
+        minTurnoverRub: 300_000_000,
+        benchmarkMode: 'equal_weight_basket',
+        allowShort: true,
+      },
+      ds.allDates[55]
+    );
+    const unclassifiedSber = unclassifiedSignals.find((s) => s.secid === 'SBER');
+    assert.ok(unclassifiedSber);
+    assert.equal(unclassifiedSber.pairSecid, 'IMOEX');
+    assert.ok(unclassifiedSber.reasonSummary.includes('IMOEX'));
   });
 
   it('генерирует сигнал H3 (сырьевой фактор BRENT+USDRUB) и H4 (PIT P/E без look-ahead)', () => {
