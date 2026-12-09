@@ -963,6 +963,10 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     const signalId = body.signalId ? Number(body.signalId) : null;
     const pairSecid = body.pairSecid ? String(body.pairSecid).trim().slice(0, 40) : null;
     const pairEntryPrice = body.pairEntryPrice != null ? Number(body.pairEntryPrice) : null;
+    const executionFields = ['primaryEntryAt', 'pairEntryAt', 'primaryExitAt', 'pairExitAt'] as const;
+    const executionTimes = Object.fromEntries(executionFields.map((field) => [field, body[field] ? String(body[field]) : null]));
+    const primaryQuantity = body.primaryQuantity != null ? Number(body.primaryQuantity) : null;
+    const pairQuantity = body.pairQuantity != null ? Number(body.pairQuantity) : null;
     const deviationValue = body.deviationValue != null ? Number(body.deviationValue) : null;
     const hedgeRatio = body.hedgeRatio != null ? Number(body.hedgeRatio) : null;
     const notes = String(body.notes ?? '').slice(0, 500);
@@ -982,6 +986,9 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       (pairEntryPrice !== null && (!Number.isFinite(pairEntryPrice) || pairEntryPrice <= 0)) ||
       (deviationValue !== null && !Number.isFinite(deviationValue)) ||
       (hedgeRatio !== null && (!Number.isFinite(hedgeRatio) || hedgeRatio <= 0)) ||
+      (primaryQuantity !== null && (!Number.isFinite(primaryQuantity) || primaryQuantity <= 0)) ||
+      (pairQuantity !== null && (!Number.isFinite(pairQuantity) || pairQuantity <= 0)) ||
+      executionFields.some((field) => executionTimes[field] !== null && (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(executionTimes[field]!) || !Number.isFinite(Date.parse(executionTimes[field]!)))) ||
       (direction === 'Pair / Spread' && !pairSecid)
     ) {
       return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╨┤╨╡╨╗╨║╨╕ ╨┤╨╗╤П ╨┤╨╜╨╡╨▓╨╜╨╕╨║╨░.' });
@@ -1049,6 +1056,9 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
         plannedEntryPrice,
         actualEntryPrice,
         pairEntryPrice,
+        ...executionTimes,
+        primaryQuantity,
+        pairQuantity,
         pairEntryPriceSource: pairEntryPrice !== null ? 'ACTUAL_CAPTURED' : null,
         deviationValue: resolvedDeviationValue,
         hedgeRatio: resolvedHedgeRatio,
@@ -1091,13 +1101,15 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         'plannedEntryPrice', 'actualEntryPrice', 'pairEntryPrice', 'deviationValue',
         'hedgeRatio', 'plannedExitPrice', 'actualExitPrice', 'pairExitPrice',
         'notionalRub', 'commissionRub', 'fundingCostRub', 'slippageRub',
+        'primaryQuantity', 'pairQuantity',
       ] as const;
       const next: Record<string, unknown> = {};
       for (const field of numericFields) {
         if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
         const raw = body[field];
         if ((field === 'pairEntryPrice' || field === 'deviationValue' || field === 'hedgeRatio' ||
-          field === 'plannedExitPrice' || field === 'actualExitPrice' || field === 'pairExitPrice') &&
+          field === 'plannedExitPrice' || field === 'actualExitPrice' || field === 'pairExitPrice' ||
+          field === 'primaryQuantity' || field === 'pairQuantity') &&
           (raw === null || raw === '')) {
           next[field] = null;
           continue;
@@ -1117,6 +1129,14 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         (merged.plannedExitPrice !== null && merged.plannedExitPrice <= 0) ||
         (merged.actualExitPrice !== null && merged.actualExitPrice <= 0)) {
         return res.status(400).json({ error: 'Проверьте цены, номинал и расходы: значения должны быть положительными (кроме проскальзывания, которое может быть отрицательным).' });
+      }
+      for (const field of ['primaryEntryAt', 'pairEntryAt', 'primaryExitAt', 'pairExitAt'] as const) {
+        if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
+        const value = body[field] == null || body[field] === '' ? null : String(body[field]);
+        if (value !== null && (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value) || !Number.isFinite(Date.parse(value)))) {
+          return res.status(400).json({ error: `Некорректное время исполнения: ${field}. Используйте ISO-8601 с часовым поясом.` });
+        }
+        next[field] = value;
       }
       for (const field of ['signalDate', 'entryDate', 'exitDate'] as const) {
         if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
