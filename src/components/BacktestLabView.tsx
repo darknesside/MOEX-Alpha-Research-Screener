@@ -222,6 +222,7 @@ export function BacktestLabView({
         takeProfitValue: currentStrat.defaultParams.takeProfitValue ?? 3.0,
         maxAtrPct: currentStrat.defaultParams.maxAtrPct,
         volatilitySizing: currentStrat.defaultParams.volatilitySizing ?? false,
+        minDaysBetweenSignals: currentStrat.defaultParams.minDaysBetweenSignals ?? 0,
       });
       setWarningPrompt(null);
       setError(null);
@@ -1390,7 +1391,7 @@ export function BacktestLabView({
                 </tbody>
               </table>
               <p className="text-[11px] text-slate-500 mt-2">Показан TEST/OOS. Биржевые сборы, проскальзывание и фондирование сохранены.</p>
-              <p className="text-xs text-slate-700 mt-1">Безубыточная комиссия: <strong>{result.breakEvenCommissionBps == null ? 'не достигнута в диапазоне' : result.breakEvenCommissionBps.toFixed(2) + ' б.п./сторону'}</strong></p>
+              <p className="text-xs text-slate-700 mt-1">Безубыточная комиссия: <strong>{result.breakEvenCommissionBps == null ? ((result.testCostSensitivity ?? [])[0]?.profitable ? 'выше заданного диапазона' : 'стратегия убыточна уже при 0 б.п.') : result.breakEvenCommissionBps.toFixed(2) + ' б.п./сторону'}</strong></p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-md p-4">
@@ -1657,6 +1658,7 @@ export function BacktestLabView({
                   <tr className="border-b border-slate-200 text-slate-500 font-sans">
                     <th className="text-left py-1.5">Год</th>
                     <th className="text-right py-1.5">Сигналов</th>
+                    <th className="text-right py-1.5">Сигн./мес.</th>
                     <th className="text-right py-1.5">Сделок</th>
                     <th className="text-right py-1.5">Прибыль ₽*</th>
                     <th className="text-right py-1.5">Валовая</th>
@@ -1669,6 +1671,7 @@ export function BacktestLabView({
                     <tr key={y.year}>
                       <td className="py-1.5">{y.year}</td>
                       <td className="text-right">{y.signalsCount}</td>
+                      <td className="text-right">{y.signalsPerMonth.toFixed(1)}</td>
                       <td className="text-right">{y.tradesCount}</td>
                       <td className="text-right">{y.estimatedProfitRub == null ? '—' : Math.round(y.estimatedProfitRub).toLocaleString('ru-RU') + ' ₽'}</td>
                       <td className="text-right">{y.grossReturnPct.toFixed(2)}%</td>
