@@ -2061,6 +2061,71 @@ export async function syncLatestFromMoexIss(): Promise<{
     }
   });
 
+  // Refresh MOEX CNY/RUB daily history (the full-history loader also includes this series).
+  try {
+    const cnyRows = await fetchMoexHistoryPaginated('currency', 'selt', 'CETS', 'CNYRUB_TOM', fromDate);
+    sourceReached = true;
+    for (const row of cnyRows) {
+      const tradeDate = String(row.TRADEDATE ?? '');
+      const close = Number(row.CLOSE ?? 0);
+      if (!tradeDate || !Number.isFinite(close) || close <= 0) continue;
+      const open = Number(row.OPEN ?? close) || close;
+      const high = Math.max(open, close, Number(row.HIGH ?? close) || close);
+      const low = Math.min(open, close, Number(row.LOW ?? close) || close);
+      const turnoverRub = Number(row.VOLRUR ?? row.VALUE ?? 0) || 0;
+      const volume = turnoverRub > 0 ? Math.round(turnoverRub / close) : 0;
+      const validation = validateMarketBar(
+        { secid: 'CNYRUB', tradeDate, open, high, low, close, volume, turnoverRub },
+        null
+      );
+      if (!validation.isValid) {
+        errors++;
+        errorDetails.push(`CNYRUB ${tradeDate}: ${validation.errors.join('; ')}`);
+        continue;
+      }
+      fetched++;
+      const res = await db.insert(marketBars).values({
+        secid: 'CNYRUB',
+        tradeDate,
+        timeframe: '1d',
+        open,
+        high,
+        low,
+        close,
+        adjClose: close,
+        volume,
+        turnoverRub,
+        openInterest: null,
+        isValid: true,
+        qualityFlag: validation.qualityFlag,
+      }).onConflictDoNothing().returning({ id: marketBars.id });
+      if (res.length > 0) inserted++;
+      else duplicates++;
+      if (validation.qualityFlag === 'DATA_WARNING') warnings++;
+    }
+  } catch (err) {
+    errors++;
+    errorDetails.push(`CNYRUB: ${err instanceof Error ? err.message : 'MOEX FX fetch failed'}`);
+  }
+
+  // Refresh global commodity futures from Yahoo Finance on the same rolling window.
+  const commoditySpecs = universeSpecs.filter((spec) => spec.yahooSymbol);
+  await runPool(commoditySpecs, 4, async (commodity) => {
+    try {
+      const bars = await fetchYahooCommodity(commodity.secid, commodity.yahooSymbol!, fromDate);
+      fetched += bars.length;
+      for (let i = 0; i < bars.length; i += 500) {
+        const chunk = bars.slice(i, i + 500);
+        const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
+        inserted += res.length;
+        duplicates += chunk.length - res.length;
+      }
+    } catch (err) {
+      errors++;
+      errorDetails.push(`${commodity.secid}: ${err instanceof Error ? err.message : 'Commodity fetch failed'}`);
+    }
+  });
+
   // Refresh recent FORTS single-stock futures (RFUD) so H1 basis stays aligned with TQBR equities
   const futSpecs = UNIVERSE_SPECS.filter((s) => s.assetType === 'future' && s.futPrefix);
   await runPool(futSpecs, 4, async (fut) => {
@@ -2204,8 +2269,9 @@ export async function syncLatestFromMoexIss(): Promise<{
         await db.insert(corporateEvents).values(toInsert);
       }
     }
-  } catch {
-    // non-fatal incremental supplement
+  } catch (err) {
+    errors++;
+    errorDetails.push(`Hourly / CBR / Smart-Lab supplement: ${err instanceof Error ? err.message : 'Supplemental data refresh failed'}`);
   }
 
   await db.update(dataSources).set({ lastSyncAt: new Date() });
