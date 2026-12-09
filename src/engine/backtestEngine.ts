@@ -691,9 +691,12 @@ function executeTradeCore(
 
     for (const sig of evalRes.signals) {
       funnel.signalInstruments.add(sig.secid);
-      if (sig.pairSecid) funnel.signalPairs.add(
-        req.strategyCode === 'H7' ? [sig.secid, sig.pairSecid].sort().join('/') : sig.pairSecid
-      );
+      if (sig.pairSecid && (req.strategyCode === 'H1' || req.strategyCode === 'H7')) {
+        funnel.signalInstruments.add(sig.pairSecid);
+        funnel.signalPairs.add([sig.secid, sig.pairSecid].sort().join('/'));
+      } else if (sig.pairSecid) {
+        funnel.signalPairs.add(sig.pairSecid);
+      }
       const signalYear = signalDate.slice(0, 4);
       signalCountsByYear[signalYear] = (signalCountsByYear[signalYear] ?? 0) + 1;
       if (signalDate > req.trainEndDate) {
