@@ -355,7 +355,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
               {cacheRefreshing ? 'Загрузка...' : 'Обновить кэш'}
             </button>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3 text-xs pt-1">
             <div>
               <div className="text-slate-500">Статус / Версия</div>
               <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
@@ -379,6 +379,15 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
               </div>
               <div className="text-slate-500 mt-0.5">
                 Последний: {cacheStatus?.latestHourlyBarAt ?? 'нет данных'}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Синхронные пары H1 (акция + фьючерс)</div>
+              <div className="font-mono tabular-nums text-slate-900 mt-0.5">
+                {cacheStatus ? cacheStatus.hourlyH1PairsCount.toLocaleString('ru-RU') : '—'}
+              </div>
+              <div className="text-slate-500 mt-0.5">
+                Совпавших часовых точек: {cacheStatus ? cacheStatus.hourlyH1MatchedBarsCount.toLocaleString('ru-RU') : '—'}
               </div>
             </div>
             <div>
