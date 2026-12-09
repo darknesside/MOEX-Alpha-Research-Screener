@@ -1853,6 +1853,46 @@ export async function ensureMarketRepositorySeeded(): Promise<void> {
       .where(eq(marketBars.secid, 'KEYRATE'));
 
     if (existingBars > 1000 && existingStrategies >= 7 && keyRateBars > 100) {
+      // A populated database can still be missing securities discovered after the
+      // initial seed. Discover and backfill them automatically on startup; otherwise
+      // new TQBR listings never enter the dataset unless the user remembers to run
+      // a manual market sync.
+      await seedStaticMetadata();
+      const discoveredEquities = (await getResearchUniverseSpecs()).filter(
+        (spec) =>
+          (spec.assetType === 'stock' || spec.assetType === 'pref') &&
+          spec.isActive &&
+          spec.sector === 'Не классифицирован' &&
+          Boolean(spec.moexEngine && spec.moexMarket && spec.moexBoard),
+      );
+
+      if (discoveredEquities.length > 0) {
+        const coverage = await db
+          .select({
+            secid: marketBars.secid,
+            firstDate: sql<string>`MIN(${marketBars.tradeDate})`,
+          })
+          .from(marketBars)
+          .where(and(
+            eq(marketBars.timeframe, '1d'),
+            inArray(marketBars.secid, discoveredEquities.map((spec) => spec.secid)),
+          ))
+          .groupBy(marketBars.secid);
+        const firstDateBySecid = new Map(coverage.map((row) => [row.secid, row.firstDate]));
+        const missingHistory = discoveredEquities.filter((spec) => {
+          const firstStoredDate = firstDateBySecid.get(spec.secid);
+          return !firstStoredDate || firstStoredDate > spec.listingStartDate;
+        });
+
+        if (missingHistory.length > 0) {
+          console.info(
+            `[universe] Backfilling full daily history for ${missingHistory.length} newly discovered TQBR equities.`,
+          );
+          // syncLatestFromMoexIss detects these missing/partial histories and
+          // fetches from listingStartDate, while keeping existing instruments incremental.
+          await syncLatestFromMoexIss();
+        }
+      }
       return;
     }
 
