@@ -303,6 +303,11 @@ export const paperTrades = pgTable('paper_trades', {
   actualEntryPrice: doublePrecision('actual_entry_price').notNull(),
   /** Actual entry price of the second leg for H1/H7 pair positions. */
   pairEntryPrice: doublePrecision('pair_entry_price'),
+  /** Actual second-leg exit price; null only for open or legacy incomplete trades. */
+  pairExitPrice: doublePrecision('pair_exit_price'),
+  pairEntryPriceSource: text('pair_entry_price_source'),
+  /** EXACT or INCOMPLETE: incomplete closed trades are excluded from realized PnL. */
+  pnlQuality: text('pnl_quality').notNull().default('EXACT'),
   /** Signal deviation determines the direction of H1/H7 legs and borrow side. */
   deviationValue: doublePrecision('deviation_value'),
   /** H7 hedge ratio used for leg weights; null for legacy rows without this data. */
