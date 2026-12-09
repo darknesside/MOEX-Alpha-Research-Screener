@@ -97,7 +97,11 @@ interface HourlyH1DiagnosticsResponse {
     pairSecid: string;
     timestamp: string;
     basisPct: number;
-    rollingMeanBasisPct: number;
+    fairBasisPct: number;
+    excessBasisPct: number;
+    rollingMeanExcessBasisPct: number;
+    knownDividendCount: number;
+    rateFallbackUsed: boolean;
     basisDeviationBps: number;
     zScore: number;
     estimatedTwoLegRoundTripCostBps: number;
