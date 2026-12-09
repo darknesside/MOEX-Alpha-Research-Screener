@@ -1216,6 +1216,7 @@ async function fetchHourlySingleStockFuturesCandles(
           if (!begin || open <= 0 || close <= 0 || high < low || (turnoverRub <= 0 && volume <= 0)) continue;
           const tradeDate = begin.slice(0, 16);
           const tradeDay = tradeDate.slice(0, 10);
+          if (tradeDay < fut.listingStartDate || (fut.delistingDate && tradeDay > fut.delistingDate)) continue;
 
           // Keep the hourly continuous-futures series on the same post-split
           // share basis as fetchQuarterlyFuturesSeries() daily bars.
