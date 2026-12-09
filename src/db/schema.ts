@@ -305,6 +305,14 @@ export const paperTrades = pgTable('paper_trades', {
   pairEntryPrice: doublePrecision('pair_entry_price'),
   /** Actual second-leg exit price; null only for open or legacy incomplete trades. */
   pairExitPrice: doublePrecision('pair_exit_price'),
+  /** Actual execution timestamps in ISO-8601 with explicit +03:00 Moscow offset. */
+  primaryEntryAt: text('primary_entry_at'),
+  pairEntryAt: text('pair_entry_at'),
+  primaryExitAt: text('primary_exit_at'),
+  pairExitAt: text('pair_exit_at'),
+  /** Executed units: shares for equities, contracts for FORTS futures. */
+  primaryQuantity: doublePrecision('primary_quantity'),
+  pairQuantity: doublePrecision('pair_quantity'),
   pairEntryPriceSource: text('pair_entry_price_source'),
   /** EXACT or INCOMPLETE: incomplete closed trades are excluded from realized PnL. */
   pnlQuality: text('pnl_quality').notNull().default('EXACT'),
