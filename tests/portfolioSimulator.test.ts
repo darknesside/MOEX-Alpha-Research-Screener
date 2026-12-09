@@ -65,6 +65,8 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
         },
       },
     });
+    // Архивный статус не должен блокировать исследовательскую портфельную симуляцию.
+    ds.strategiesList.find((strategy) => strategy.code === 'H2')!.isClosed = true;
 
     const out = runPortfolioSimulation(ds, {
       name: 'Тестовый портфель',
@@ -82,7 +84,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       fundingRateAnnualPct: 18.0,
       brokerBorrowSpreadPct: 2.5,
       slippageBps: 3.0,
-      strategyCodes: ['H2', 'H7', 'H5'], // H5 должна быть проигнорирована, т.к. isClosed=true
+      strategyCodes: ['H2', 'H7', 'H5'], // H2 архивирована, но должна участвовать в исследовательском прогоне
       dateFrom: ds.allDates[0],
       dateTo: ds.allDates[ds.allDates.length - 1],
     });
@@ -116,9 +118,9 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       assert.ok(tr.status === 'CLOSED' || tr.status === 'OPEN');
     }
 
-    // Закрытая гипотеза H5 не должна иметь исполненных сделок
-    const h5Attr = out.strategyAttribution.find((s) => s.strategyCode === 'H5');
-    assert.equal(h5Attr?.tradesCount ?? 0, 0);
+    // Архивная H2 должна генерировать сделки в исследовательской симуляции.
+    const h2Attr = out.strategyAttribution.find((s) => s.strategyCode === 'H2');
+    assert.ok((h2Attr?.tradesCount ?? 0) > 0, 'Архивная гипотеза H2 должна быть доступна для тестирования');
 
     // Проверка срабатывания лимита ликвидности ADV при крошечном maxAdvParticipationPct
     const illiquidOut = runPortfolioSimulation(ds, {
