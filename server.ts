@@ -988,7 +988,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       (hedgeRatio !== null && (!Number.isFinite(hedgeRatio) || hedgeRatio <= 0)) ||
       (primaryQuantity !== null && (!Number.isFinite(primaryQuantity) || primaryQuantity <= 0)) ||
       (pairQuantity !== null && (!Number.isFinite(pairQuantity) || pairQuantity <= 0)) ||
-      executionFields.some((field) => executionTimes[field] !== null && (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(executionTimes[field]!) || !Number.isFinite(Date.parse(executionTimes[field]!)))) ||
+      executionFields.some((field) => executionTimes[field] !== null && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(executionTimes[field]!) || !Number.isFinite(Date.parse(executionTimes[field]!)))) ||
       (direction === 'Pair / Spread' && !pairSecid)
     ) {
       return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╨┤╨╡╨╗╨║╨╕ ╨┤╨╗╤П ╨┤╨╜╨╡╨▓╨╜╨╕╨║╨░.' });
@@ -1133,7 +1133,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       for (const field of ['primaryEntryAt', 'pairEntryAt', 'primaryExitAt', 'pairExitAt'] as const) {
         if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
         const value = body[field] == null || body[field] === '' ? null : String(body[field]);
-        if (value !== null && (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value) || !Number.isFinite(Date.parse(value)))) {
+        if (value !== null && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value)))) {
           return res.status(400).json({ error: `Некорректное время исполнения: ${field}. Используйте ISO-8601 с часовым поясом.` });
         }
         next[field] = value;
