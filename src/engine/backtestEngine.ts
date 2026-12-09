@@ -1219,10 +1219,11 @@ export function runBacktestOnDataset(
           ? calcMetrics(overlappingTrades, totalDates, yearStartIdx, yearEndIdx)
           : calcMetrics([], totalDates, 0, 0);
         const signalsCount = signalCounts[year] ?? 0;
+        const monthsObserved = new Set(relevantDates.slice(yearStartIdx, yearEndIdx + 1).map((date) => date.slice(0, 7))).size;
         return {
           year,
           signalsCount,
-          signalsPerMonth: Number((signalsCount / 12).toFixed(1)),
+          signalsPerMonth: Number((signalsCount / Math.max(1, monthsObserved)).toFixed(1)),
           tradesCount: entryYearTrades.length,
           estimatedProfitRub: req.initialCapitalRub && req.initialCapitalRub > 0
             ? Number((req.initialCapitalRub * metrics.netReturnPct / 100).toFixed(0))
@@ -1376,9 +1377,7 @@ export function runBacktestOnDataset(
         return Number((previous.commissionPerSideBps + span * fraction).toFixed(2));
       }
     }
-    return testCostSensitivity.length > 0 && testCostSensitivity.every((point) => point.profitable)
-      ? null
-      : testCostSensitivity[0]?.commissionPerSideBps ?? null;
+    return null;
   })();
 
   const avgH1ContractNotional = (() => {
