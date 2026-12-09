@@ -43,6 +43,7 @@ import {
   loadMarketDataset,
   updateCachedStrategyLifecycle,
 } from './src/engine/marketCache.ts';
+import { evaluateHourlyH1Diagnostics } from './src/engine/hourlyH1Diagnostics.ts';
 import {
   hashBacktestParams,
   runBacktestOnDataset,
@@ -179,6 +180,17 @@ app.get('/api/screener/signals', attachWorkspace, async (_req: WorkspaceRequest,
   } catch (error) {
     console.error('Failed to fetch screener signals:', error);
     res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╤Б╨╕╨│╨╜╨░╨╗╨╛╨▓ ╤Б╨║╤А╨╕╨╜╨╡╤А╨░.' });
+  }
+});
+
+app.get('/api/screener/hourly-h1-diagnostics', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    res.json(evaluateHourlyH1Diagnostics(dataset));
+  } catch (error) {
+    console.error('Failed to calculate hourly H1 diagnostics:', error);
+    res.status(500).json({ error: 'Не удалось рассчитать часовую диагностику H1.' });
   }
 });
 
