@@ -231,6 +231,25 @@ export async function runDatabaseMigrations(): Promise<void> {
     } else {
       console.info('Database migration already applied: 0007_flag_anomalous_h1_trade_prices.sql');
     }
+    const executionDetailColumns = await client.query<{ column_count: number }>(
+      `SELECT COUNT(*)::int AS column_count
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'paper_trades'
+         AND column_name = ANY($1::text[])`,
+      [['primary_entry_at', 'pair_entry_at', 'primary_exit_at', 'pair_exit_at', 'primary_quantity', 'pair_quantity']],
+    );
+    if ((executionDetailColumns.rows[0]?.column_count ?? 0) !== 6) {
+      const executionDetailsSql = await readFile(
+        new URL('./migrations/0008_paper_trade_execution_details.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(executionDetailsSql);
+      console.info('Applied database migration: 0008_paper_trade_execution_details.sql');
+    } else {
+      console.info('Database migration already applied: 0008_paper_trade_execution_details.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
