@@ -66,6 +66,7 @@ import { getBrokerTariff } from './src/engine/brokerTariffs.ts';
 import { nextMoexTradingDay } from './src/engine/moexCalendar.ts';
 import { fetchAllowlistedText } from './src/engine/moexClient.ts';
 import { BacktestRequest, GridSearchRequest, PortfolioSimRequest } from './src/types/quant.ts';
+import { getAutoDataSyncStatus, runAutoDataSyncCheck, startAutoDataSync } from './src/engine/dataSyncService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -749,6 +750,15 @@ app.post('/api/data/audit', attachWorkspace, async (_req: WorkspaceRequest, res)
 });
 
 // In-Memory Cache & Daily Scheduler Endpoints
+app.get('/api/data/auto-sync-status', attachWorkspace, (_req: WorkspaceRequest, res) => {
+  res.json(getAutoDataSyncStatus());
+});
+
+app.post('/api/data/auto-sync-run', attachWorkspace, (_req: WorkspaceRequest, res) => {
+  void runAutoDataSyncCheck();
+  res.json(getAutoDataSyncStatus());
+});
+
 app.get('/api/data/cache-status', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     res.json(getMarketCacheStatus());
@@ -1235,9 +1245,14 @@ async function startServer() {
     }
     startDailyScheduler();
     // ╨Р╤Б╨╕╨╜╤Е╤А╨╛╨╜╨╜╤Л╨╣ ╨┐╤А╨╛╨│╤А╨╡╨▓ in-memory ╨║╤Н╤И╨░ ╨┤╨░╤В╨░╤Б╨╡╤В╨░ ╨┐╨╛╤Б╨╗╨╡ ╤Б╤В╨░╤А╤В╨░ HTTP-╤Б╨╡╤А╨▓╨╡╤А╨░
+    // Arm the hourly timer immediately; run the first check after cache warm-up.
+    startAutoDataSync(false);
     ensureMarketRepositorySeeded()
       .then(() => loadMarketDataset())
-      .catch((err) => console.error('Initial background cache warm-up warning:', err));
+      .catch((err) => console.error('Initial background cache warm-up warning:', err))
+      .finally(() => {
+        void runAutoDataSyncCheck();
+      });
   });
 }
 
