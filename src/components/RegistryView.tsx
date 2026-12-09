@@ -26,6 +26,7 @@ export interface ExperimentRow {
   testMetrics: BacktestMetrics;
   yearlyBreakdown: YearlyStat[];
   costSensitivity: CostStressPoint[];
+  researchDiagnostics?: Record<string, unknown>;
   status: string;
   isNegativeResult: boolean;
   notes: string;
@@ -43,15 +44,28 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
     () => experiments.filter((experiment) => selectedExperimentIds.includes(experiment.id)),
     [experiments, selectedExperimentIds]
   );
-  const comparisonConditionsMatch = selectedExperiments.length < 2 || selectedExperiments.every((experiment) => {
-    const first = selectedExperiments[0];
-    return experiment.dateFrom === first.dateFrom &&
-      experiment.dateTo === first.dateTo &&
-      experiment.trainEndDate === first.trainEndDate &&
-      experiment.commissionBps === first.commissionBps &&
-      experiment.slippageModel === first.slippageModel &&
-      experiment.slippageBps === first.slippageBps;
-  });
+  const comparisonAssumptionKeys = [
+    'fundingMode', 'fundingRateAnnualPct', 'brokerBorrowSpreadPct',
+    'commissionBuyBps', 'commissionSellBps', 'exchangeFeeBps',
+    'futuresContractFeeRub', 'initialCapitalRub', 'marketImpactCoefficientBps',
+  ];
+  const comparisonAssumptionsKnown = selectedExperiments.length < 2 || selectedExperiments.every((experiment) =>
+    comparisonAssumptionKeys.every((key) => experiment.researchDiagnostics?.[key] !== undefined)
+  );
+  const comparisonConditionsMatch = selectedExperiments.length < 2 || (
+    comparisonAssumptionsKnown && selectedExperiments.every((experiment) => {
+      const first = selectedExperiments[0];
+      return experiment.dateFrom === first.dateFrom &&
+        experiment.dateTo === first.dateTo &&
+        experiment.trainEndDate === first.trainEndDate &&
+        experiment.commissionBps === first.commissionBps &&
+        experiment.slippageModel === first.slippageModel &&
+        experiment.slippageBps === first.slippageBps &&
+        comparisonAssumptionKeys.every((key) =>
+          experiment.researchDiagnostics?.[key] === first.researchDiagnostics?.[key]
+        );
+    })
+  );
 
   const toggleExperimentSelection = (id: number) => {
     setSelectedExperimentIds((current) => {
@@ -142,7 +156,9 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
             <>
               {!comparisonConditionsMatch && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
-                  Условия запусков различаются по периоду TRAIN/TEST или издержкам. Метрики показаны рядом, но прямое ранжирование некорректно. Для честного сравнения запустите гипотезы на одинаковом периоде и с одинаковыми комиссиями и проскальзыванием.
+                  {!comparisonAssumptionsKnown
+                    ? 'Для части старых экспериментов не сохранены все параметры издержек и фондирования. Сравнение ориентировочное; для строгого вывода перезапустите гипотезы на одинаковом периоде, тарифе, проскальзывании и ставке фондирования.'
+                    : 'Условия запусков различаются по периоду TRAIN/TEST, комиссиям, проскальзыванию, фондированию или модели ёмкости. Метрики показаны рядом, но прямое ранжирование некорректно. Повторите тесты с одинаковыми условиями.'}
                 </p>
               )}
               <div className="overflow-x-auto">
@@ -181,7 +197,7 @@ export function RegistryView({ experiments }: { experiments: ExperimentRow[] }) 
                 </table>
               </div>
               <div className="text-[11px] text-slate-500">
-                Период: {selectedExperiments[0].dateFrom} — {selectedExperiments[0].dateTo}; граница TRAIN: {selectedExperiments[0].trainEndDate}. Сравнение включает только сохранённые параметры каждого запуска.
+                Период первого запуска: {selectedExperiments[0].dateFrom} — {selectedExperiments[0].dateTo}; граница TRAIN: {selectedExperiments[0].trainEndDate}. В расчёт сопоставимости входят комиссия, проскальзывание, фондирование, начальный капитал и модель рыночного воздействия.
               </div>
             </>
           )}
