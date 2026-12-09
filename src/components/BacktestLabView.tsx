@@ -3,7 +3,7 @@
  * и режима ставки ЦБ РФ, запуск OOS-тестирования, Walk-Forward валидации, 2D Grid-Search и анализ результатов.
  */
 import React, { useEffect, useState } from 'react';
-import { Play, AlertTriangle, CheckCircle2, XCircle, Grid3X3 } from 'lucide-react';
+import { Play, AlertTriangle, CheckCircle2, XCircle, Grid3X3, FileSpreadsheet } from 'lucide-react';
 import { useApi } from '../context/ApiContext.tsx';
 import {
   BacktestOutput,
@@ -53,9 +53,11 @@ export interface StrategyMeta {
 export function BacktestLabView({
   strategies,
   onExperimentSaved,
+  onNavigateToRegistry,
 }: {
   strategies: StrategyMeta[];
   onExperimentSaved: () => void;
+  onNavigateToRegistry: () => void;
 }) {
   const { apiFetch } = useApi();
   const [selectedCode, setSelectedCode] = useState<string>('H2');
@@ -399,6 +401,14 @@ export function BacktestLabView({
               Единая логика с дневным скринером: расчёт сигнала после закрытия сессии t, вход на открытии t+1, purge/embargo между TRAIN и TEST.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={onNavigateToRegistry}
+            className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold border border-blue-300 bg-blue-50 text-blue-800 rounded-md hover:bg-blue-100"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Сравнить результаты гипотез
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
