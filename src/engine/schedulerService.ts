@@ -16,6 +16,7 @@ const DEFAULT_RUN_TIME_MSK = '19:05';
 
 let schedulerStarted = false;
 let schedulerRunningNow = false;
+let schedulerTickInFlight = false;
 let schedulerTimer: ReturnType<typeof setInterval> | null = null;
 
 /** Возвращает текущие дату, время и признак буднего дня в часовом поясе Москвы (Europe/Moscow). */
@@ -55,7 +56,7 @@ function getMskClock(): { dateStr: string; timeStr: string; weekdayShort: string
   };
 }
 
-async function ensureSchedulerRow() {
+async function ensureSchedulerRowOnce() {
   const [existing] = await db
     .select()
     .from(alertSettings)
@@ -87,6 +88,39 @@ async function ensureSchedulerRow() {
     .where(eq(alertSettings.channelType, SCHEDULER_CHANNEL))
     .limit(1);
   return retry;
+}
+
+function isTransientDatabaseError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current; depth++) {
+    if (current instanceof Error) {
+      const code = (current as Error & { code?: string }).code;
+      if (
+        /^(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|57P01|57P02|57P03|53300|08000|08003|08006|08001|08004)$/.test(code ?? '') ||
+        /timeout|connection terminated|connection reset|connection refused|too many clients|server closed the connection/i.test(current.message)
+      ) {
+        return true;
+      }
+      current = (current as Error & { cause?: unknown }).cause;
+    } else {
+      break;
+    }
+  }
+  return false;
+}
+
+/** Повторяет только временные ошибки соединения; постоянные SQL/схемные ошибки не маскируются. */
+async function ensureSchedulerRow() {
+  const delaysMs = [1000, 3000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ensureSchedulerRowOnce();
+    } catch (error) {
+      if (!isTransientDatabaseError(error) || attempt >= delaysMs.length) throw error;
+      console.warn(`[DAILY_SCHEDULER] PostgreSQL connection failed; retrying (${attempt + 1}/${delaysMs.length})...`);
+      await new Promise((resolve) => setTimeout(resolve, delaysMs[attempt]));
+    }
+  }
 }
 
 /** Возвращает текущее состояние планировщика и московское время. */
@@ -261,13 +295,18 @@ export async function runSchedulerCycleNow(sendTelegram = true): Promise<{
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'Неизвестная ошибка планировщика';
-    await db
-      .update(alertSettings)
-      .set({
-        lastStatus: `Ошибка (${clock.dateStr} ${clock.timeStr} МСК): ${errMsg.slice(0, 180)}`,
-        updatedAt: new Date(),
-      })
-      .where(eq(alertSettings.channelType, SCHEDULER_CHANNEL));
+    try {
+      await db
+        .update(alertSettings)
+        .set({
+          lastStatus: `Ошибка (${clock.dateStr} ${clock.timeStr} МСК): ${errMsg.slice(0, 180)}`,
+          updatedAt: new Date(),
+        })
+        .where(eq(alertSettings.channelType, SCHEDULER_CHANNEL));
+    } catch (statusErr) {
+      // Do not hide the original scheduler error when PostgreSQL is unavailable.
+      console.error('[DAILY_SCHEDULER] Failed to persist error status:', statusErr);
+    }
     throw err;
   } finally {
     schedulerRunningNow = false;
@@ -275,7 +314,8 @@ export async function runSchedulerCycleNow(sendTelegram = true): Promise<{
 }
 
 async function tickScheduler() {
-  if (schedulerRunningNow) return;
+  if (schedulerRunningNow || schedulerTickInFlight) return;
+  schedulerTickInFlight = true;
   try {
     const row = await ensureSchedulerRow();
     if (!row?.enabled) return;
@@ -293,7 +333,9 @@ async function tickScheduler() {
     console.log(`[DAILY_SCHEDULER] Triggering scheduled EOD cycle for ${clock.dateStr} (${clock.timeStr} MSK >= ${targetTime})`);
     await runSchedulerCycleNow(true);
   } catch (err) {
-    console.error('[DAILY_SCHEDULER] Tick error:', err);
+    console.error('[DAILY_SCHEDULER] Tick error (will retry on the next minute):', err);
+  } finally {
+    schedulerTickInFlight = false;
   }
 }
 
@@ -301,8 +343,9 @@ async function tickScheduler() {
 export function startDailyScheduler(): void {
   if (schedulerStarted) return;
   schedulerStarted = true;
-  ensureSchedulerRow().catch(() => {
-    // Игнорируем гонку при старте до первичной инициализации БД
+  ensureSchedulerRow().catch((err) => {
+    // The minute tick retries after transient PostgreSQL startup/connection failures.
+    console.warn('[DAILY_SCHEDULER] Initial state unavailable; the scheduler will retry:', err);
   });
   schedulerTimer = setInterval(() => {
     void tickScheduler();
