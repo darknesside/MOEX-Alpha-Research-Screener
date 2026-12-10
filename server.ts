@@ -1374,6 +1374,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         actualExitPrice,
         pairEntryPrice,
         plannedPairEntryPrice,
+        pairEntryPriceSource: pairEntryPrice !== null ? 'ACTUAL_CAPTURED' : existing.pairEntryPriceSource,
         primaryQuantity,
         pairQuantity,
         deviationValue,
