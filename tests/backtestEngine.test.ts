@@ -378,6 +378,61 @@ describe('Движок бэктестинга и оптимизатор сетк
 
     const h7Bt = runBacktestOnDataset(ds, baseReq);
     assert.ok(h7Bt.tradesCount > 0);
+
+    // Compare the same H7 execution in BacktestLab and portfolio simulation:
+    // both engines must use the same leg weights, transaction costs and short-leg funding.
+    const h7Portfolio = runPortfolioSimulation(ds, {
+      name: 'H7 Backtest parity',
+      initialCapitalRub: 10_000_000,
+      positionSizePct: 10,
+      maxSingleStockPct: 80,
+      maxStrategyPct: 80,
+      maxConcurrentPositions: 10,
+      maxAdvParticipationPct: 5,
+      commissionBps: 3.0,
+      commissionBuyBps: 3.0,
+      commissionSellBps: 3.0,
+      exchangeFeeBps: 3.0,
+      fundingMode: 'cbr_dynamic',
+      brokerBorrowSpreadPct: 2.5,
+      skipDividendCutoffDays: 2,
+      slippageBps: 3.0,
+      strategyCodes: ['H7'],
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+    });
+    const h7ParityTrade = h7Bt.sampleTrades.find((trade) =>
+      h7Portfolio.trades.some((portfolioTrade) =>
+        portfolioTrade.status === 'CLOSED' &&
+        portfolioTrade.signalDate === trade.signalDate &&
+        portfolioTrade.entryDate === trade.entryDate &&
+        portfolioTrade.secid === trade.secid &&
+        portfolioTrade.pairSecid === trade.pairSecid &&
+        portfolioTrade.direction === 'Pair / Spread'
+      )
+    );
+    assert.ok(h7ParityTrade, 'At least one H7 backtest trade must have a matching portfolio execution');
+    const h7PortfolioTrade = h7Portfolio.trades.find((trade) =>
+      trade.status === 'CLOSED' &&
+      trade.signalDate === h7ParityTrade!.signalDate &&
+      trade.entryDate === h7ParityTrade!.entryDate &&
+      trade.secid === h7ParityTrade!.secid &&
+      trade.pairSecid === h7ParityTrade!.pairSecid
+    )!;
+    assert.equal(Math.sign(h7PortfolioTrade.grossPnlRub), Math.sign(h7ParityTrade.grossReturnPct));
+    assert.ok(
+      Math.abs((h7PortfolioTrade.grossPnlRub / h7PortfolioTrade.notionalRub) * 100 - h7ParityTrade.grossReturnPct) < 0.05,
+      'H7 gross PnL must use matching hedge weights in BacktestLab and portfolio execution'
+    );
+    assert.ok(
+      Math.abs(
+        (h7PortfolioTrade.commissionRub / h7PortfolioTrade.notionalRub) * 10000 -
+        h7ParityTrade.commissionBpsTotal
+      ) < 0.1,
+      'H7 commissions must be normalized on the same two leg notionals'
+    );
+    assert.ok(h7PortfolioTrade.fundingCostRub > 0);
+    assert.ok(h7ParityTrade.fundingCostBps > 0);
     assert.ok((h7Bt.rawSignalsCount ?? 0) >= h7Bt.tradesCount, 'Сгенерированные сигналы должны считаться отдельно от исполненных сделок');
     assert.ok((h7Bt.testRawSignalsCount ?? 0) >= 0);
     assert.ok(h7Bt.yearlyBreakdown.every((year) => year.signalsCount >= 0 && year.signalsPerMonth >= 0));
