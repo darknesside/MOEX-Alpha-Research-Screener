@@ -84,7 +84,7 @@ async function backfillFuturesContractProvenance(
       CAST(${bar.adjClose} AS double precision), CAST(${bar.volume} AS double precision),
       CAST(${bar.turnoverRub} AS double precision),
       CAST(${bar.openInterest ?? null} AS double precision),
-      ${bar.isValid ?? true}, ${bar.qualityFlag ?? 'OK'}
+      CAST(${bar.isValid ?? true} AS boolean), ${bar.qualityFlag ?? 'OK'}
     )`);
     const result = await db.execute(sql`
       UPDATE market_bars AS target
