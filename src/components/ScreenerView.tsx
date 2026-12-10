@@ -631,10 +631,10 @@ export function ScreenerView({
         <div className="p-4">
           <div className="text-xs text-slate-500">Активных сигналов</div>
           <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
-            {signals.length}
+            {operationalSignals.length}
           </div>
           <div className="text-xs text-slate-500 mt-1">
-            Отфильтровано: {filtered.length} · Закрытие {signalDate}
+            Исследовательских: {adjustedSignals.length - operationalSignals.length} · Отфильтровано: {filtered.length} · Закрытие {signalDate}
           </div>
         </div>
 
