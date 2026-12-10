@@ -1215,9 +1215,9 @@ async function startServer() {
   await runDatabaseMigrations();
 
   const port = Number(process.env.PORT ?? 3000);
-  // Hosted preview environments provide PORT and need access through their reverse proxy.
-  // Local runs without PORT remain loopback-only.
-  const host = process.env.HOST ?? (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
+  // Bind local installations to loopback even when PORT is set.
+  // Hosted deployments must explicitly set HOST=0.0.0.0 behind their trusted proxy.
+  const host = process.env.HOST?.trim() || '127.0.0.1';
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
