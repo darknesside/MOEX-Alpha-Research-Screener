@@ -979,6 +979,11 @@ export function ScreenerView({
                       <div className="text-[11px] text-slate-500 truncate max-w-[150px]">
                         {s.strategyName.replace(/^H\d\.\s*/, '')}
                       </div>
+                      {s.researchOnly && (
+                        <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Исследовательский сигнал
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 font-medium whitespace-nowrap">
                       <span
