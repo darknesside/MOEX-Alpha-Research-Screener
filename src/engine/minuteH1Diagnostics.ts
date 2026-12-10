@@ -1,10 +1,10 @@
 /**
  * Minute H1 research diagnostics.
  *
- * This deliberately does NOT emit executable trading signals: dividend PV,
- * order-book execution and contract-level roll identity are not yet available
- * in the minute dataset. It measures synchronized basis dislocations and
- * applies a conservative indicative two-leg cost hurdle only.
+ * This deliberately does NOT emit executable trading signals: order-book
+ * execution and market impact are not modeled. It measures synchronized basis
+ * dislocations only within a verified quarterly contract and applies an
+ * indicative two-leg cost hurdle.
  */
 import { getKeyRateForDate } from './marketCache.ts';
 import type { MarketDataset, BarPoint } from './marketCache.ts';
