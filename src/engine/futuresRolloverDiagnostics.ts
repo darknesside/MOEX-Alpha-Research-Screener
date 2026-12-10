@@ -36,10 +36,7 @@ export function evaluateFuturesRolloverDiagnostics(
   let barsMissingContract = 0;
 
   for (const row of rows) {
-    if (!row.contractSecid) {
-      barsMissingContract++;
-      continue;
-    }
+    if (!row.contractSecid) barsMissingContract++;
     const key = `${row.secid}|${row.timeframe}`;
     const group = groups.get(key) ?? [];
     group.push(row);
@@ -47,7 +44,7 @@ export function evaluateFuturesRolloverDiagnostics(
   }
 
   const rollovers: FuturesRolloverEvent[] = [];
-  for (const [key, bars] of groups) {
+  for (const bars of groups.values()) {
     bars.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
     let previous: FuturesRolloverBar | null = null;
     for (const current of bars) {
