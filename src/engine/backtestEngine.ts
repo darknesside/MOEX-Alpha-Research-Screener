@@ -727,7 +727,6 @@ function executeTradeCore(
               break;
             }
           }
-          if (stoppedAtContractBoundary) contractRollExitCount++;
           if (effectiveMaxExitIdx < i + 1) continue;
           actualExitIdx = effectiveMaxExitIdx;
           exitDate = relevantDates[effectiveMaxExitIdx];
@@ -791,11 +790,12 @@ function executeTradeCore(
             exitPrice = sPrice;
             pairExitPrice = pPrice;
             grossReturnPct = stepGross;
-            exitReason = 'HOLDING_EXPIRY';
+            exitReason = stoppedAtContractBoundary ? 'CONTRACT_ROLL' : 'HOLDING_EXPIRY';
             resolved = true;
           }
         }
         if (!resolved) continue;
+        if (exitReason === 'CONTRACT_ROLL') contractRollExitCount++;
       } else if (sig.direction === 'Long' || sig.direction === 'Short') {
         const isLong = sig.direction === 'Long';
         const stopPrice =
