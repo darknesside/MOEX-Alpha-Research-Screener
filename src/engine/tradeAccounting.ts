@@ -237,16 +237,34 @@ export function computeTradeBorrowFraction(
   strategyCode: string,
   direction: SignalDirection | string,
   deviationValue: number,
-  hedgeRatio?: number | null
+  hedgeRatio?: number | null,
+  actualLegNotionals?: {
+    primaryLegNotionalRub: number;
+    pairLegNotionalRub: number;
+    referenceNotionalRub: number;
+  }
 ): number {
   if (direction === 'Short') return 1.0;
   if (direction === 'Pair / Spread') {
+    const hasActualNotionals = actualLegNotionals &&
+      Number.isFinite(actualLegNotionals.primaryLegNotionalRub) && actualLegNotionals.primaryLegNotionalRub > 0 &&
+      Number.isFinite(actualLegNotionals.pairLegNotionalRub) && actualLegNotionals.pairLegNotionalRub > 0 &&
+      Number.isFinite(actualLegNotionals.referenceNotionalRub) && actualLegNotionals.referenceNotionalRub > 0;
     if (strategyCode === 'H7') {
+      if (hasActualNotionals) {
+        const shortLegNotional = deviationValue > 0
+          ? actualLegNotionals!.primaryLegNotionalRub
+          : actualLegNotionals!.pairLegNotionalRub;
+        return shortLegNotional / actualLegNotionals!.referenceNotionalRub;
+      }
       const h = hedgeRatio && hedgeRatio > 0 ? hedgeRatio : 1;
       return deviationValue > 0 ? 1 / (1 + h) : h / (1 + h);
     }
     if (strategyCode === 'H1') {
-      return getH1LegDirections(deviationValue).spotDirection === 'Short' ? 1.0 : 0;
+      if (getH1LegDirections(deviationValue).spotDirection !== 'Short') return 0;
+      return hasActualNotionals
+        ? actualLegNotionals!.primaryLegNotionalRub / actualLegNotionals!.referenceNotionalRub
+        : 1.0;
     }
   }
   return 0;
