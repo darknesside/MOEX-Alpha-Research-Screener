@@ -694,6 +694,9 @@ app.get('/api/data/overview', attachWorkspace, async (_req: WorkspaceRequest, re
         SELECT
           COUNT(*) FILTER (WHERE timeframe = '1d')::int AS total_bars,
           COUNT(*) FILTER (WHERE timeframe = '1h')::int AS hourly_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1m')::int AS minute_bars,
+          COUNT(DISTINCT secid) FILTER (WHERE timeframe = '1m')::int AS minute_instruments,
+          MAX(trade_date) FILTER (WHERE timeframe = '1m') AS latest_minute_at,
           COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'OK')::int AS ok_bars,
           COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'DATA_WARNING')::int AS warning_bars,
           COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'EXCLUDED')::int AS excluded_bars,
