@@ -242,6 +242,7 @@ app.get('/api/screener/minute-h1-diagnostics', attachWorkspace, async (_req: Wor
         volume: row.volume,
         turnoverRub: row.turnoverRub,
         openInterest: row.openInterest,
+        contractSecid: row.contractSecid ?? null,
         isValid: row.isValid,
         qualityFlag: row.qualityFlag,
       });
