@@ -78,7 +78,9 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
         await refreshDailyScreener(dataset);
       }
       if (!result.sourceReached || result.errors > 0) {
-        throw new Error(result.summary || 'Источник данных недоступен или синхронизация завершилась с ошибками');
+        const details = result.errorDetails.slice(0, 5);
+        const suffix = details.length > 0 ? ` Причины: ${details.join(' | ')}` : '';
+        throw new Error(`${result.summary}${suffix}`);
       }
       const completedAt = new Date();
       state = {
