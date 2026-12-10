@@ -1074,6 +1074,13 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
             futuresContractsCount: pairQuantity,
           }
         : {}),
+      ...(strategyCode === 'H7' && direction === 'Pair / Spread' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub,
+            primaryLegNotionalRub: primaryQuantity * actualEntryPrice,
+            pairLegNotionalRub: pairQuantity * (pairEntryPrice ?? 0),
+          }
+        : {}),
       commissionBuyBps: tariff.commissionBuyBps,
       commissionSellBps: tariff.commissionSellBps,
       exchangeFeeBps: tariff.exchangeFeeBps,
@@ -1200,6 +1207,13 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
             spotNotionalRub: existing.primaryQuantity * actualExitPrice,
             futuresNotionalRub: existing.pairQuantity * (pairExitPrice ?? 0),
             futuresContractsCount: existing.pairQuantity,
+          }
+        : {}),
+      ...(existing.strategyCode === 'H7' && existing.primaryQuantity !== null && existing.pairQuantity !== null
+        ? {
+            notionalRub: existing.notionalRub,
+            primaryLegNotionalRub: existing.primaryQuantity * actualExitPrice,
+            pairLegNotionalRub: existing.pairQuantity * (pairExitPrice ?? 0),
           }
         : {}),
       commissionBuyBps: tariff.commissionBuyBps,
