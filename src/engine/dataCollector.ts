@@ -1278,9 +1278,10 @@ const MINUTE_PAIR_UNDERLYINGS = [
 ] as const;
 
 async function fetchMinuteIntradayCandles(
-  secids: string[]
+  secids: string[],
+  lookbackDays = 2
 ): Promise<Array<typeof marketBars.$inferInsert>> {
-  const fromDate = new Date(Date.now() - 5 * 86400_000).toISOString().slice(0, 10);
+  const fromDate = new Date(Date.now() - lookbackDays * 86400_000).toISOString().slice(0, 10);
   const out: Array<typeof marketBars.$inferInsert> = [];
   const pageSize = 500;
   const maxPages = 20;
@@ -1362,9 +1363,10 @@ async function fetchMinuteIntradayCandles(
  */
 
 async function fetchMinuteSingleStockFuturesCandles(
-  futSpecs: InstrumentUniverseSpec[]
+  futSpecs: InstrumentUniverseSpec[],
+  lookbackDays = 2
 ): Promise<Array<typeof marketBars.$inferInsert>> {
-  const fromDate = new Date(Date.now() - 5 * 86400_000).toISOString().slice(0, 10);
+  const fromDate = new Date(Date.now() - lookbackDays * 86400_000).toISOString().slice(0, 10);
   const tillDate = new Date().toISOString().slice(0, 10);
   const quarterCodes = [
     { month: 3, code: 'H' },
@@ -1497,6 +1499,66 @@ async function fetchMinuteSingleStockFuturesCandles(
   }));
 }
 
+
+/**
+ * Incremental one-minute sync, isolated from the heavier daily/hourly ingestion.
+ * The first run backfills five calendar days; subsequent runs re-read two days
+ * to repair recent gaps without repeatedly downloading the full minute window.
+ */
+export async function syncMinuteCandlesFromMoexIss(): Promise<{
+  fetched: number;
+  inserted: number;
+  duplicates: number;
+  summary: string;
+}> {
+  const startedAt = new Date();
+  const [existing] = await db
+    .select({ total: count() })
+    .from(marketBars)
+    .where(eq(marketBars.timeframe, '1m'));
+  const lookbackDays = Number(existing?.total ?? 0) > 0 ? 2 : 5;
+  const minuteUnderlyings = new Set<string>(MINUTE_PAIR_UNDERLYINGS);
+  const equitySpecs = UNIVERSE_SPECS.filter(
+    (spec) => (spec.assetType === 'stock' || spec.assetType === 'pref') && spec.isActive && minuteUnderlyings.has(spec.secid)
+  );
+  const futSpecs = UNIVERSE_SPECS.filter(
+    (spec) => spec.assetType === 'future' && spec.futPrefix && spec.underlyingSecid && minuteUnderlyings.has(spec.underlyingSecid)
+  );
+  const [spotBars, futureBars] = await Promise.all([
+    fetchMinuteIntradayCandles(equitySpecs.map((spec) => spec.secid), lookbackDays),
+    fetchMinuteSingleStockFuturesCandles(futSpecs, lookbackDays),
+  ]);
+  const bars = [...spotBars, ...futureBars];
+  let inserted = 0;
+  let duplicates = 0;
+  for (let i = 0; i < bars.length; i += 500) {
+    const chunk = bars.slice(i, i + 500);
+    const result = await db
+      .insert(marketBars)
+      .values(chunk)
+      .onConflictDoNothing()
+      .returning({ id: marketBars.id });
+    inserted += result.length;
+    duplicates += chunk.length - result.length;
+  }
+  invalidateMarketCache();
+  const summary = `MOEX ISS 1m: получено ${bars.length}, новых ${inserted}, дублей ${duplicates}; окно ${lookbackDays} дн., пар ${futSpecs.length}.`;
+  await db.insert(ingestionLogs).values({
+    sourceCode: 'MOEX_ISS_TQBR',
+    runType: 'MINUTE_SYNC',
+    startedAt,
+    finishedAt: new Date(),
+    recordsFetched: bars.length,
+    recordsInserted: inserted,
+    duplicatesSkipped: duplicates,
+    warningsCount: 0,
+    errorsCount: 0,
+    status: 'SUCCESS',
+    summary,
+    errorDetails: [],
+  });
+  return { fetched: bars.length, inserted, duplicates, summary };
+}
 
 async function seedStaticMetadata() {
   const sourcesSeed = [
@@ -2226,27 +2288,6 @@ export async function syncLatestFromMoexIss(): Promise<{
       const res = await db.insert(marketBars).values(hourly.slice(i, i + 500)).onConflictDoNothing().returning({ id: marketBars.id });
       inserted += res.length;
       duplicates += hourly.slice(i, i + 500).length - res.length;
-    }
-
-    // Limited minute universe: paired spot + continuous single-stock futures.
-    const minuteUnderlyings = new Set<string>(MINUTE_PAIR_UNDERLYINGS);
-    const minuteEquities = equitySpecs
-      .filter((spec) => minuteUnderlyings.has(spec.secid))
-      .map((spec) => spec.secid);
-    const minuteFuturesSpecs = futSpecs.filter(
-      (spec) => spec.underlyingSecid && minuteUnderlyings.has(spec.underlyingSecid)
-    );
-    const [minuteSpotBars, minuteFutureBars] = await Promise.all([
-      fetchMinuteIntradayCandles(minuteEquities),
-      fetchMinuteSingleStockFuturesCandles(minuteFuturesSpecs),
-    ]);
-    const minuteBars = [...minuteSpotBars, ...minuteFutureBars];
-    fetched += minuteBars.length;
-    for (let i = 0; i < minuteBars.length; i += 500) {
-      const chunk = minuteBars.slice(i, i + 500);
-      const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
-      inserted += res.length;
-      duplicates += chunk.length - res.length;
     }
 
     const todayIso = new Date().toISOString().slice(0, 10);
