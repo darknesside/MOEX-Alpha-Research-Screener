@@ -717,10 +717,11 @@ export function parseSmartLabFinancialTable(
 
   const findPrevMetricValue = (row: string[] | undefined, col: number): number | null => {
     if (!row) return null;
+    // Compare only with the immediately preceding reported period. Skipping a missing
+    // value silently changes the comparison horizon and can manufacture misleading growth.
     for (let p = col - 1; p >= 1; p--) {
       if (!normalizeSmartLabPeriodLabel(headerRow[p] ?? '')) continue;
-      const val = parseRuNum(row[p] ?? '');
-      if (val !== null) return val;
+      return parseRuNum(row[p] ?? '');
     }
     return null;
   };
