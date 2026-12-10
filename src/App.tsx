@@ -24,6 +24,7 @@ import { ExperimentRow, RegistryView } from './components/RegistryView.tsx';
 import { DataQualityView } from './components/DataQualityView.tsx';
 import { PaperTradingView } from './components/PaperTradingView.tsx';
 import { HelpGuideView } from './components/HelpGuideView.tsx';
+import { BuildVersion } from './components/BuildVersion.tsx';
 
 type NavTab = 'screener' | 'backtest' | 'portfolio' | 'registry' | 'paper' | 'data' | 'help';
 
@@ -161,6 +162,7 @@ function WorkspaceShell() {
 
         <div className="p-4 border-t border-slate-200 text-xs text-slate-500">
           Московская биржа · Дневной режим
+          <BuildVersion />
         </div>
       </aside>
 
@@ -208,6 +210,7 @@ function WorkspaceShell() {
             </nav>
             <div className="p-4 border-t border-slate-200 text-xs text-slate-500">
               Московская биржа · Дневной режим
+              <BuildVersion />
             </div>
           </aside>
         </div>
@@ -251,7 +254,9 @@ function WorkspaceShell() {
               title={autoSyncStatus?.message ?? 'Загружаем статус автоматической синхронизации'}
               className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
-              <span className={`inline-block w-2 h-2 rounded-full ${autoSyncStatus?.state === 'CURRENT' ? 'bg-emerald-500' : autoSyncStatus?.state === 'ERROR' ? 'bg-red-500' : 'bg-amber-500'}`} />
+              <span className={`inline-block w-2 h-2 rounded-full ${
+                autoSyncStatus?.state === 'CURRENT' ? 'bg-emerald-500' : autoSyncStatus?.state === 'ERROR' ? 'bg-red-500' : 'bg-amber-500'
+              }`} />
               {autoSyncStatus?.state === 'CURRENT' ? 'Автообновление: актуально' : autoSyncStatus?.state === 'SYNCING' ? 'Автообновление: загрузка' : autoSyncStatus?.state === 'ERROR' ? 'Автообновление: ошибка' : 'Автообновление: проверка'}
             </button>
           </div>
