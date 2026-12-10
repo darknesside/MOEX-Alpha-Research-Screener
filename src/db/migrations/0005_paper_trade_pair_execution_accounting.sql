@@ -1,5 +1,6 @@
 -- Store auditable execution details for both legs of H1/H7 paper trades.
 ALTER TABLE public.paper_trades
+  ADD COLUMN IF NOT EXISTS planned_pair_entry_price DOUBLE PRECISION,
   ADD COLUMN IF NOT EXISTS pair_entry_price DOUBLE PRECISION,
   ADD COLUMN IF NOT EXISTS pair_exit_price DOUBLE PRECISION,
   ADD COLUMN IF NOT EXISTS primary_entry_at TEXT,
@@ -61,6 +62,7 @@ BEGIN
     ALTER TABLE public.paper_trades
       ADD CONSTRAINT paper_trades_pair_prices_positive_check
       CHECK (
+        (planned_pair_entry_price IS NULL OR planned_pair_entry_price > 0) AND
         (pair_entry_price IS NULL OR pair_entry_price > 0) AND
         (pair_exit_price IS NULL OR pair_exit_price > 0)
       );
