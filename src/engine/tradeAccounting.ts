@@ -33,6 +33,7 @@ export function validatePairTradeEntry(params: {
   direction: SignalDirection | string;
   pairSecid?: string | null;
   pairEntryPrice?: number | null;
+  plannedPairEntryPrice?: number | null;
   deviationValue?: number | null;
   hedgeRatio?: number | null;
   primaryQuantity?: number | null;
@@ -42,6 +43,9 @@ export function validatePairTradeEntry(params: {
   if (!params.pairSecid) return 'Для парной сделки не указан инструмент второй ноги.';
   if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) {
     return 'Для новой парной сделки обязательна фактическая цена входа второй ноги.';
+  }
+  if (!Number.isFinite(params.plannedPairEntryPrice) || (params.plannedPairEntryPrice ?? 0) <= 0) {
+    return 'Для расчёта проскальзывания укажите плановую цену входа второй ноги.';
   }
   if (!Number.isFinite(params.deviationValue)) {
     return 'Для новой парной сделки обязательно исходное отклонение сигнала.';
