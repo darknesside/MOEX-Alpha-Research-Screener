@@ -559,7 +559,13 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
       .where(and(
         or(
           eq(researchExperiments.requestParamsHash, requestParamsHash),
-          and(isNull(researchExperiments.requestParamsHash), eq(researchExperiments.paramsHash, legacyParamsHash)),
+          and(
+            isNull(researchExperiments.requestParamsHash),
+            or(
+              eq(researchExperiments.paramsHash, legacyParamsHash),
+              eq(researchExperiments.paramsHash, requestParamsHash),
+            ),
+          ),
         ),
         or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
       ))
