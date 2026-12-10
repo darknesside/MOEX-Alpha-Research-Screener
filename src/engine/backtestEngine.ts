@@ -554,6 +554,28 @@ function calcMetrics(
 }
 
 /** Вычисляет детерминированный SHA-256 хэш конфигурации бэктеста для защиты от повторных прогонов. */
+/** Legacy hash used by experiments saved before request/result hashes were separated. */
+export function hashBacktestParamsLegacy(req: BacktestRequest): string {
+  const canonical = JSON.stringify({
+    strategyCode: req.strategyCode,
+    params: req.params,
+    dateFrom: req.dateFrom,
+    dateTo: req.dateTo,
+    trainEndDate: req.trainEndDate,
+    commissionBuyBps: req.commissionBuyBps,
+    commissionSellBps: req.commissionSellBps,
+    exchangeFeeBps: req.exchangeFeeBps,
+    futuresContractFeeRub: req.futuresContractFeeRub,
+    fundingMode: req.fundingMode ?? 'cbr_dynamic',
+    fundingRateAnnualPct: req.fundingRateAnnualPct ?? 18.0,
+    brokerBorrowSpreadPct: req.brokerBorrowSpreadPct ?? 2.5,
+    slippageModel: req.slippageModel,
+    slippageBps: req.slippageBps,
+    runWalkForward: req.runWalkForward !== false,
+  });
+  return crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 14);
+}
+
 export function hashBacktestParams(req: BacktestRequest): string {
   const canonical = JSON.stringify({
     strategyCode: req.strategyCode,
