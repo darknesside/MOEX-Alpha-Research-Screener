@@ -2636,7 +2636,7 @@ export async function syncLatestFromMoexIss(): Promise<{
   invalidateMarketCache();
 
   const summary = sourceReached
-    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, предупреждений ${warnings}.`
+    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, восстановлено contract ID ${provenanceUpdated}, предупреждений ${warnings}.`
     : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи.`;
 
   await db.insert(ingestionLogs).values({
