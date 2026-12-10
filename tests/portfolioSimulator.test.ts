@@ -146,7 +146,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     const h4 = ds.strategiesList.find((strategy) => strategy.code === 'H4');
     assert.ok(h4);
     h4.defaultParams = {
-      ...h4.defaultParams,
+      ...(h4.defaultParams as Record<string, unknown>),
       allowUnverifiedPitResearch: true,
     };
 
