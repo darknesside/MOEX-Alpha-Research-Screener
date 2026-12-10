@@ -218,6 +218,8 @@ export interface ExecutionCostInput {
   exchangeFeeBps: number;
   futuresContractFeeRub: number;
   slippageBpsPerSide?: number;
+  /** Separate exit-side estimate; defaults to the entry estimate for legacy callers. */
+  exitSlippageBpsPerSide?: number;
   notionalRub?: number;
   /** Actual H1 leg notionals for discrete portfolio execution. */
   spotNotionalRub?: number;
@@ -263,6 +265,7 @@ export function calcTradeExecutionCosts(input: ExecutionCostInput): ExecutionCos
   const tradeClass = resolveTradeClass(input.strategyCode, input.direction);
   const deviationValue = input.deviationValue ?? 0;
   const slippagePerSide = input.slippageBpsPerSide ?? 0;
+  const exitSlippagePerSide = input.exitSlippageBpsPerSide ?? slippagePerSide;
   const buyBps = Math.max(0, input.commissionBuyBps);
   const sellBps = Math.max(0, input.commissionSellBps);
   const exchBps = Math.max(0, input.exchangeFeeBps);
@@ -359,7 +362,7 @@ export function calcTradeExecutionCosts(input: ExecutionCostInput): ExecutionCos
   const exitAllCommissionBps = r2(xComm + exitOtherBps);
   const commissionBpsTotal = r2(entryAllCommissionBps + exitAllCommissionBps);
   const entrySlippageBps = r2(slippagePerSide * slippageLegsMultiplier);
-  const exitSlippageBps = r2(slippagePerSide * slippageLegsMultiplier);
+  const exitSlippageBps = r2(exitSlippagePerSide * slippageLegsMultiplier);
   const slippageBpsTotal = r2(entrySlippageBps + exitSlippageBps);
 
   return {
