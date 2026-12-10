@@ -1,0 +1,62 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  isSmartLabPageUnavailable,
+  recordSmartLabFetchIssue,
+  shouldRetrySmartLabFetch,
+} from '../src/engine/smartLabDiagnostics.ts';
+
+describe('Smart-Lab fetch diagnostics', () => {
+  it('classifies a Smart-Lab HTTP 404 as an unavailable page, not an outage', () => {
+    const error = new Error('HTTP 404 from smart-lab.ru/q/SBERP/dividend/');
+    assert.equal(isSmartLabPageUnavailable(error), true);
+    assert.equal(shouldRetrySmartLabFetch(error), false);
+  });
+
+  it('keeps network and server failures as operational warnings eligible for retry', () => {
+    for (const message of [
+      'HTTP 500 from smart-lab.ru/q/SBER/dividend/',
+      'Request timeout (15000ms) for smart-lab.ru',
+      'socket hang up',
+    ]) {
+      const error = new Error(message);
+      assert.equal(isSmartLabPageUnavailable(error), false);
+      assert.equal(shouldRetrySmartLabFetch(error), true);
+    }
+  });
+
+  it('routes expected 404 diagnostics to unavailable and other failures to warnings', () => {
+    const warnings: string[] = [];
+    const unavailable: string[] = [];
+    recordSmartLabFetchIssue(
+      'Smart-Lab dividends SBERP',
+      new Error('HTTP 404 from smart-lab.ru/q/SBERP/dividend/'),
+      warnings,
+      unavailable,
+    );
+    recordSmartLabFetchIssue(
+      'Smart-Lab dividends SBER',
+      new Error('HTTP 503 from smart-lab.ru/q/SBER/dividend/'),
+      warnings,
+      unavailable,
+    );
+
+    assert.deepEqual(warnings, [
+      'Smart-Lab dividends SBER: HTTP 503 from smart-lab.ru/q/SBER/dividend/',
+    ]);
+    assert.deepEqual(unavailable, [
+      'Smart-Lab dividends SBERP: HTTP 404 from smart-lab.ru/q/SBERP/dividend/',
+    ]);
+  });
+
+  it('caps each diagnostic category to 30 entries', () => {
+    const warnings: string[] = [];
+    const unavailable: string[] = [];
+    for (let index = 0; index < 35; index++) {
+      recordSmartLabFetchIssue('page', new Error('HTTP 404 from smart-lab.ru/page/'), warnings, unavailable);
+      recordSmartLabFetchIssue('page', new Error('HTTP 503 from smart-lab.ru/page/'), warnings, unavailable);
+    }
+    assert.equal(unavailable.length, 30);
+    assert.equal(warnings.length, 30);
+  });
+});
