@@ -53,6 +53,8 @@ export interface StrategyParamSchema {
   turnoverRatioThreshold?: number;
   consecutiveDays?: number;
   allowShort?: boolean;
+  /** Explicit research-only opt-in for H4 while Smart-Lab history is not revision-versioned. Defaults to false. */
+  allowUnverifiedPitResearch?: boolean;
   skipDividendCutoffDays?: number;
   useRegimeFilter?: boolean;
   maxRviThreshold?: number;
