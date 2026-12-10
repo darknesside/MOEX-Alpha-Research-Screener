@@ -1,4 +1,4 @@
-const SMARTLAB_HTTP_404 = /HTTP 404 from smart-lab\\.ru(?:\\/|\\b)/i;
+const SMARTLAB_HTTP_404 = /HTTP 404 from smart-lab\.ru(?:\/|\b)/i;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
