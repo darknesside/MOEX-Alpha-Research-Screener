@@ -61,11 +61,13 @@ describe('Smart-Lab fetch diagnostics', () => {
   it('caps warning details but preserves the full unavailable-page count', () => {
     const warnings: string[] = [];
     const unavailable: string[] = [];
+    const warningCount = { value: 0 };
     for (let index = 0; index < 35; index++) {
-      recordSmartLabFetchIssue('page', new Error('HTTP 404 from smart-lab.ru/page/'), warnings, unavailable);
-      recordSmartLabFetchIssue('page', new Error('HTTP 503 from smart-lab.ru/page/'), warnings, unavailable);
+      recordSmartLabFetchIssue('page', new Error('HTTP 404 from smart-lab.ru/page/'), warnings, unavailable, warningCount);
+      recordSmartLabFetchIssue('page', new Error('HTTP 503 from smart-lab.ru/page/'), warnings, unavailable, warningCount);
     }
     assert.equal(unavailable.length, 35);
     assert.equal(warnings.length, 30);
+    assert.equal(warningCount.value, 35);
   });
 });
