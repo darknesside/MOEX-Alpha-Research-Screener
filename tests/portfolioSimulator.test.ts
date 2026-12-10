@@ -141,6 +141,34 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.ok(illiquidOut.skippedDueToLiquidity > 0);
   });
 
+  it('never inherits the H4 unverified-PIT research opt-in from persisted strategy defaults', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 45 });
+    const h4 = ds.strategiesList.find((strategy) => strategy.code === 'H4');
+    assert.ok(h4);
+    h4.defaultParams = {
+      ...h4.defaultParams,
+      allowUnverifiedPitResearch: true,
+    };
+
+    const out = runPortfolioSimulation(ds, {
+      name: 'H4 PIT safety',
+      initialCapitalRub: 1_000_000,
+      positionSizePct: 10,
+      maxSingleStockPct: 20,
+      maxStrategyPct: 50,
+      maxConcurrentPositions: 4,
+      maxAdvParticipationPct: 2,
+      commissionBps: 6,
+      slippageBps: 3,
+      strategyCodes: ['H4'],
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+    });
+
+    assert.equal(out.executedTradesCount, 0);
+    assert.equal(out.trades.length, 0);
+  });
+
   it('uses turnover-sensitive liquidity slippage for both legs and the less-liquid leg controls H7', () => {
     const illiquid = createTestMarketDataset({
       sessionsCount: 30,
