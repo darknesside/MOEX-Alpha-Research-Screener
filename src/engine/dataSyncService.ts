@@ -22,6 +22,20 @@ export type AutoDataSyncStatus = {
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let running: Promise<void> | null = null;
+
+export function createForcedSyncFollowUpQueue() {
+  let pending: Promise<void> | null = null;
+  return (currentRun: Promise<void>, runForced: () => Promise<void>): Promise<void> => {
+    if (!pending) {
+      pending = currentRun.then(runForced).finally(() => {
+        pending = null;
+      });
+    }
+    return pending;
+  };
+}
+
+const queueForcedSyncFollowUp = createForcedSyncFollowUpQueue();
 let state: AutoDataSyncStatus = {
   state: 'CHECKING',
   message: 'Ожидание первой проверки актуальности данных',
@@ -64,7 +78,11 @@ export function getAutoDataSyncStatus(): AutoDataSyncStatus {
 }
 
 export async function runAutoDataSyncCheck(force = false): Promise<void> {
-  if (running) return running;
+  if (running) {
+    return force
+      ? queueForcedSyncFollowUp(running, () => runAutoDataSyncCheck(true))
+      : running;
+  }
   running = (async () => {
     const checkedAt = new Date();
     state = { ...state, state: 'CHECKING', message: 'Проверяем актуальность рыночных данных', checkedAt: checkedAt.toISOString(), lastError: null };
