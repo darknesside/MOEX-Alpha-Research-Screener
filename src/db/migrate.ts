@@ -159,6 +159,26 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0004_futures_contract_provenance.sql');
     }
 
+    const pairExecutionColumn = await client.query<{ has_column: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'paper_trades'
+           AND column_name = 'pair_entry_price'
+       ) AS has_column`,
+    );
+    if (!pairExecutionColumn.rows[0]?.has_column) {
+      const pairExecutionSql = await readFile(
+        new URL('./migrations/0005_paper_trade_pair_execution_accounting.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(pairExecutionSql);
+      console.info('Applied database migration: 0005_paper_trade_pair_execution_accounting.sql');
+    } else {
+      console.info('Database migration already applied: 0005_paper_trade_pair_execution_accounting.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
