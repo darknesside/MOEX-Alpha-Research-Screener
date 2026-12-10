@@ -114,7 +114,7 @@ export function computeTradeGrossReturnRatio(params: {
 
     if (strategyCode === 'H7') {
       if (
-        Number.isFinite(primaryQuantity) && primaryQuantity! > 0 &&
+        Number.isInteger(primaryQuantity) && primaryQuantity! > 0 &&
         Number.isInteger(pairQuantity) && pairQuantity! > 0 &&
         Number.isFinite(referenceNotionalRub) && referenceNotionalRub! > 0
       ) {
@@ -131,15 +131,17 @@ export function computeTradeGrossReturnRatio(params: {
     }
 
     // H1 discrete execution: use actual stock shares and whole FORTS contracts.
+    const actualSpotQuantity = primaryQuantity ?? spotQuantity;
+    const actualFuturesContracts = pairQuantity ?? futuresContractsCount;
     if (
       strategyCode === 'H1' &&
-      Number.isFinite(spotQuantity) && spotQuantity! > 0 &&
-      Number.isInteger(futuresContractsCount) && futuresContractsCount! > 0 &&
+      Number.isInteger(actualSpotQuantity) && actualSpotQuantity! > 0 &&
+      Number.isInteger(actualFuturesContracts) && actualFuturesContracts! > 0 &&
       Number.isFinite(referenceNotionalRub) && referenceNotionalRub! > 0
     ) {
       const { sign } = getH1LegDirections(deviationValue);
-      const stockPnlRub = spotQuantity! * (exitPrice - entryPrice);
-      const futuresPnlRub = futuresContractsCount! * (pairEntryPrice - pairExitPrice);
+      const stockPnlRub = actualSpotQuantity! * (exitPrice - entryPrice);
+      const futuresPnlRub = actualFuturesContracts! * (pairEntryPrice - pairExitPrice);
       return (sign * (stockPnlRub + futuresPnlRub)) / referenceNotionalRub!;
     }
 
@@ -149,6 +151,30 @@ export function computeTradeGrossReturnRatio(params: {
   }
 
   return 0;
+}
+
+/** Quality gate for realized journal PnL: pair trades require actual fills for both legs. */
+export type TradePnlQuality = 'EXACT' | 'INCOMPLETE';
+
+export function resolveTradePnlQuality(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  pairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+  deviationValue?: number | null;
+  hedgeRatio?: number | null;
+  primaryQuantity?: number | null;
+  pairQuantity?: number | null;
+}): TradePnlQuality {
+  if (params.direction !== 'Pair / Spread') return 'EXACT';
+  if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.pairExitPrice) || (params.pairExitPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.deviationValue)) return 'INCOMPLETE';
+  if (!Number.isInteger(params.primaryQuantity) || (params.primaryQuantity ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isInteger(params.pairQuantity) || (params.pairQuantity ?? 0) <= 0) return 'INCOMPLETE';
+  if (params.strategyCode === 'H7' &&
+    (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)) return 'INCOMPLETE';
+  return 'EXACT';
 }
 
 /**
