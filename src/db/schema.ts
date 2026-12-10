@@ -86,6 +86,7 @@ export const marketBars = pgTable(
     secid: text('secid').notNull(),
     tradeDate: text('trade_date').notNull(), // YYYY-MM-DD
     timeframe: text('timeframe').notNull().default('1d'),
+    contractSecid: text('contract_secid'), // Actual quarterly FORTS contract behind a continuous-futures bar
     open: doublePrecision('open').notNull(),
     high: doublePrecision('high').notNull(),
     low: doublePrecision('low').notNull(),
