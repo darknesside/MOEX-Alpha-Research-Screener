@@ -532,7 +532,7 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
           if (idx === 35) basisPct = 0.085;
           if (idx === 62) basisPct = -0.035;
           const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
-          bar.contractSecid = d < '2024-03-21' ? 'SBRFH4' : 'SBRFM4';
+          bar.contractSecid = idx < 37 ? 'SBRFH4' : 'SBRFM4';
           return bar;
         },
       },
@@ -590,6 +590,7 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
     const negBt = btTrades.find((t) => t.deviationValue < -1.5 && t.entryDate >= '2024-04-01');
     assert.ok(posBt, 'Должен присутствовать H1-трейд с Z > 0');
     assert.ok(negBt, 'Должен присутствовать H1-трейд с Z < 0 после idx=62');
+    assert.equal(posBt.exitDate, ds.allDates[36], 'H1 backtest must close at the last close before a contract roll');
     // Для Z > 0 (Long Spot + Short Fut) заимствование акций = 0 -> fundingCostBps === 0
     assert.equal(posBt.fundingCostBps, 0);
     // Для Z < 0 (Short Spot + Long Fut) РЕПО-фондирование > 0
@@ -598,6 +599,8 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
     const posPort = port.trades.find((t) => t.entryDate === posBt.entryDate && t.secid === 'SBER');
     const negPort = port.trades.find((t) => t.entryDate === negBt.entryDate && t.secid === 'SBER');
     assert.ok(posPort && negPort, 'Оба H1-сигнала должны присутствовать в портфельной симуляции');
+    assert.equal(posPort.exitReason, 'CONTRACT_ROLL');
+    assert.equal(posPort.exitDate, ds.allDates[36], 'Portfolio must use the last common close before a contract roll');
     assert.equal(Math.sign(posPort.grossPnlRub), Math.sign(posBt.grossReturnPct));
     assert.equal(Math.sign(negPort.grossPnlRub), Math.sign(negBt.grossReturnPct));
     assert.equal(posPort.fundingCostRub, 0);
