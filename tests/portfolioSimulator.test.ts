@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateJensenAlphaMetrics, getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { calculateJensenAlphaMetrics, calculatePortfolioRiskAdjustedMetrics, getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { getBacktestTradeLockKeys, resolveBacktestExitSlippageBps } from '../src/engine/backtestEngine.ts';
 import { calcTradeExecutionCosts } from '../src/engine/tradeAccounting.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
@@ -50,6 +50,53 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       { alphaPct: null, beta: null }
     );
   });
+  it('calculates Sharpe and Sortino from aligned daily excess returns with explicit annualization', () => {
+    const riskFreeAnnualPct = 12;
+    const riskFreeDaily = Math.pow(1 + riskFreeAnnualPct / 100, 1 / 252) - 1;
+    const excessReturns = [-0.01, 0, 0.01, 0.02];
+    const portfolioReturns = excessReturns.map((value) => riskFreeDaily + value);
+    const meanExcess = excessReturns.reduce((sum, value) => sum + value, 0) / excessReturns.length;
+    const sampleVariance = excessReturns.reduce((sum, value) => sum + (value - meanExcess) ** 2, 0) /
+      (excessReturns.length - 1);
+    const downsideVariance = excessReturns.reduce((sum, value) => sum + Math.min(value, 0) ** 2, 0) /
+      excessReturns.length;
+
+    const result = calculatePortfolioRiskAdjustedMetrics(
+      portfolioReturns,
+      [riskFreeAnnualPct, riskFreeAnnualPct, riskFreeAnnualPct, riskFreeAnnualPct]
+    );
+
+    assert.ok(result.sharpeRatio !== null);
+    assert.ok(result.sortinoRatio !== null);
+    assert.ok(Math.abs(result.sharpeRatio - (meanExcess / Math.sqrt(sampleVariance)) * Math.sqrt(252)) < 1e-10);
+    assert.ok(Math.abs(result.sortinoRatio - (meanExcess / Math.sqrt(downsideVariance)) * Math.sqrt(252)) < 1e-10);
+  });
+
+  it('marks Sharpe and Sortino unavailable for missing rates, short samples, zero volatility and no downside', () => {
+    assert.deepEqual(
+      calculatePortfolioRiskAdjustedMetrics([0.01], [14]),
+      { sharpeRatio: null, sortinoRatio: null }
+    );
+    assert.deepEqual(
+      calculatePortfolioRiskAdjustedMetrics([0.01, 0.02], [14]),
+      { sharpeRatio: null, sortinoRatio: null }
+    );
+    assert.deepEqual(
+      calculatePortfolioRiskAdjustedMetrics([0.01, 0.01, 0.01], [14, 14, 14]),
+      { sharpeRatio: null, sortinoRatio: null }
+    );
+    const noDownside = calculatePortfolioRiskAdjustedMetrics(
+      [0.02, 0.03, 0.04],
+      [0, 0, 0]
+    );
+    assert.ok(noDownside.sharpeRatio !== null);
+    assert.equal(noDownside.sortinoRatio, null);
+    assert.deepEqual(
+      calculatePortfolioRiskAdjustedMetrics([0.01, 0.02], [14, Number.NaN]),
+      { sharpeRatio: null, sortinoRatio: null }
+    );
+  });
+
   it('reports carried-forward mark age without inventing a replacement price', () => {
     assert.equal(getMarkAgeCalendarDays('2026-12-01', '2026-12-01'), 0);
     assert.equal(getMarkAgeCalendarDays('2026-12-01', '2026-12-05'), 4);
