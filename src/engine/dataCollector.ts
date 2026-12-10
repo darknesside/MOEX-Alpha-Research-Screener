@@ -528,10 +528,10 @@ async function fetchQuarterlyFuturesSeries(
 
   const bestByDate = new Map<
     string,
-    { open: number; high: number; low: number; close: number; volume: number; turnoverRub: number; openInterest: number }
+    { contractSecid: string; open: number; high: number; low: number; close: number; volume: number; turnoverRub: number; openInterest: number }
   >();
 
-  for (const { rows, priceFactor, variantFrom, variantTill } of fetchedList) {
+  for (const { code, rows, priceFactor, variantFrom, variantTill } of fetchedList) {
     for (const r of rows) {
       const tradeDate = String(r.TRADEDATE ?? '');
       const close = Number(r.CLOSE ?? 0);
@@ -568,6 +568,7 @@ async function fetchQuarterlyFuturesSeries(
       const existing = bestByDate.get(tradeDate);
       if (!existing || turnoverRub > existing.turnoverRub) {
         bestByDate.set(tradeDate, {
+          contractSecid: code,
           open: normalizedOpen,
           high: normalizedHigh,
           low: normalizedLow,
@@ -588,7 +589,8 @@ async function fetchQuarterlyFuturesSeries(
         secid: futSpec.secid,
         tradeDate,
         timeframe: '1d',
-        open: Number(b.open.toFixed(2)),
+        contractSecid: b.contractSecid,
+        open: Number(b.open.toFixed(2)), 
         high: Number(b.high.toFixed(2)),
         low: Number(b.low.toFixed(2)),
         close: Number(b.close.toFixed(2)),
@@ -1325,6 +1327,7 @@ async function fetchHourlySingleStockFuturesCandles(
       secid: bar.fut.secid,
       tradeDate: bar.tradeDate,
       timeframe: '1h',
+      contractSecid: bar.code,
       open: bar.open,
       high: bar.high,
       low: bar.low,
@@ -1597,6 +1600,7 @@ async function fetchMinuteSingleStockFuturesCandles(
       secid: bar.fut.secid,
       tradeDate: bar.tradeDate,
       timeframe: '1m',
+      contractSecid: bar.code,
       open: bar.open,
       high: bar.high,
       low: bar.low,
