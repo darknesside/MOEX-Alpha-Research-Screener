@@ -171,7 +171,7 @@ describe('Движок бэктестинга и оптимизатор сетк
   });
 
   it('строго соблюдает Purge/Embargo на границе TRAIN/TEST и обрабатывает Stop-Loss / Take-Profit', () => {
-    const ds = createTestMarketDataset({
+    const makeDataset = (invalidBarIndex: number | null) => createTestMarketDataset({
       sessionsCount: 110,
       customSeries: {
         SBER: (idx, d) => {
@@ -183,9 +183,8 @@ describe('Движок бэктестинга и оптимизатор сетк
           if (idx === 32 || idx === 75) {
             close -= 18;
           }
-          // На следующий день после сигнала (33) позиция открывается без стоп-срабатывания.
-          // Затем невалидный бар (34) пересекает stop-loss, но не должен закрывать сделку.
-          if (idx === 34) {
+          // A selected stop-loss session is marked invalid in the second dataset below.
+          if (idx === 33) {
             open = 262;
             low = 250;
             close = 255;
@@ -198,15 +197,16 @@ describe('Движок бэктестинга и оптимизатор сетк
           }
           return makeBar(d, close, {
             open, high, low, turnoverRub: 10_000_000_000,
-            // A corrupted OHLC bar must not trigger a stop even when its prices cross the threshold.
-            isValid: idx !== 34,
+            // The baseline remains valid; the second run invalidates the actual stop-loss bar.
+            isValid: idx !== invalidBarIndex,
           });
         },
       },
     });
 
-    const trainEndDate = ds.allDates[54];
-    const res = runBacktestOnDataset(ds, {
+    const baseline = makeDataset(null);
+    const trainEndDate = baseline.allDates[54];
+    const req: BacktestRequest = {
       strategyCode: 'H2',
       params: {
         lookbackDays: 20,
@@ -235,10 +235,19 @@ describe('Движок бэктестинга и оптимизатор сетк
       slippageBps: 3.0,
     });
 
+    const baselineTrades = runCanonicalBacktestTrades(baseline, req);
+    const stopTrade = baselineTrades.find((trade) => trade.exitReason === 'STOP_LOSS' || trade.exitReason === 'GAP_STOP');
+    assert.ok(stopTrade, 'baseline fixture must produce a stop-loss trade');
+    const invalidBarIndex = baseline.allDates.indexOf(stopTrade.exitDate);
+    assert.ok(invalidBarIndex > 0, 'stop-loss exit must map to a dataset session');
+    const ds = makeDataset(invalidBarIndex);
+    const res = runBacktestOnDataset(ds, req);
+    const invalidRunTrades = runCanonicalBacktestTrades(ds, req);
+
     assert.ok(res.tradesCount > 0);
-    const invalidSessionTrade = res.sampleTrades.find((trade) => trade.signalDate === ds.allDates[32]);
-    assert.ok(invalidSessionTrade, 'the controlled signal must be present in the trade sample');
-    assert.notEqual(invalidSessionTrade.exitDate, ds.allDates[33],
+    const invalidSessionTrade = invalidRunTrades.find((trade) => trade.signalDate === stopTrade.signalDate);
+    assert.ok(invalidSessionTrade, 'the baseline signal must remain present when its exit bar is invalid');
+    assert.notEqual(invalidSessionTrade.exitDate, stopTrade.exitDate,
       'an invalid OHLC bar must not trigger a stop-loss exit');
     assert.ok(res.brokerComparison.length >= 8);
     assert.equal(res.costSensitivity.length, 7, 'default commission sensitivity spans 0..15 bps in 2.5 bps steps');
