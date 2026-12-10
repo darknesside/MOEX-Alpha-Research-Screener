@@ -183,8 +183,9 @@ describe('Движок бэктестинга и оптимизатор сетк
           if (idx === 32 || idx === 75) {
             close -= 18;
           }
-          // A selected stop-loss session is marked invalid in the second dataset below.
-          if (idx === 33) {
+          // Keep the entry session (33) valid and trigger the stop on the following session (34).
+          // The second dataset marks only that exit session invalid.
+          if (idx === 34) {
             open = 262;
             low = 250;
             close = 255;
