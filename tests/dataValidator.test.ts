@@ -129,15 +129,33 @@ describe('Валидатор рыночных данных (dataValidator)', () 
     assert.equal(badOhlc.qualityFlag, 'DATA_WARNING');
   });
 
-  it('учитывает праздничный календарь MOEX, экспирации FORTS (3-й четверг) и хронологию периодов PIT', () => {
+  it('учитывает календарь торговых сессий MOEX 2026, экспирации FORTS и хронологию PIT', () => {
     assert.equal(isMoexTradingDay('2024-01-03'), true);
-    assert.equal(isMoexTradingDay('2026-05-01'), false);
-    assert.equal(isMoexTradingDay('2026-06-12'), false);
-    assert.equal(isMoexTradingDay('2026-11-04'), false);
-    // 2026-04-30 (четверг) -> пропускает 1 мая (пятница) и выходные -> 2026-05-04 (понедельник)
-    assert.equal(nextMoexTradingDay('2026-04-30'), '2026-05-04');
-    // 2026-06-11 (четверг) -> пропускает 12 июня и выходные -> 2026-06-15
-    assert.equal(nextMoexTradingDay('2026-06-11'), '2026-06-15');
+
+    // Дополнительные праздничные сессии фондового и срочного рынков.
+    for (const date of ['2026-02-23', '2026-05-01', '2026-06-12', '2026-11-04']) {
+      assert.equal(isMoexTradingDay(date), true, date);
+    }
+
+    // Рабочие выходные и закрытые даты по официальному календарю MOEX.
+    assert.equal(isMoexTradingDay('2026-02-14'), false);
+    assert.equal(isMoexTradingDay('2026-02-21'), true);
+    assert.equal(isMoexTradingDay('2026-05-10'), false);
+    assert.equal(isMoexTradingDay('2026-05-11'), true);
+    assert.equal(isMoexTradingDay('2026-11-28'), false);
+    assert.equal(isMoexTradingDay('2026-11-29'), false);
+    // После изменения расписания сессии 5–6 декабря проводятся.
+    assert.equal(isMoexTradingDay('2026-12-05'), true);
+    assert.equal(isMoexTradingDay('2026-12-06'), true);
+    assert.equal(isMoexTradingDay('2026-12-31'), false);
+
+    // Следующая сессия может приходиться на праздничный день или выходной.
+    assert.equal(nextMoexTradingDay('2026-04-30'), '2026-05-01');
+    assert.equal(nextMoexTradingDay('2026-06-11'), '2026-06-12');
+    assert.equal(nextMoexTradingDay('2026-02-20'), '2026-02-21');
+    assert.equal(nextMoexTradingDay('2026-05-08'), '2026-05-11');
+    assert.equal(nextMoexTradingDay('2026-11-27'), '2026-11-30');
+    assert.equal(nextMoexTradingDay('2026-12-04'), '2026-12-05');
 
     // Третий четверг кварталов 2024 и 2026 гг.
     assert.equal(getThirdThursdayOfMonth(2024, 3), '2024-03-21');
