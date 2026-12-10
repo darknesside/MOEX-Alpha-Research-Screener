@@ -54,7 +54,9 @@ describe('Движок сигналов H1–H7 и защитные фильтр
         'SBRF-FUT': (idx, d) => {
           const spot = 280 + Math.sin(idx * 0.5) * 1.2;
           const basisPct = idx === 55 ? 0.085 : 0.02 + Math.sin(idx * 0.6) * 0.002;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = 'SBRFH4';
+          return bar;
         },
       },
     });
@@ -640,7 +642,9 @@ describe('Движок сигналов H1–H7 и защитные фильтр
         'SBRF-FUT': (idx, d) => {
           const spot = 280 + Math.sin(idx * 0.5) * 1.2;
           const basisPct = idx === 55 ? -0.055 : 0.02 + Math.sin(idx * 0.6) * 0.002;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = 'SBRFH4';
+          return bar;
         },
       },
     });
@@ -671,7 +675,9 @@ describe('Движок сигналов H1–H7 и защитные фильтр
           const spot = 280 + Math.sin(idx * 0.4) * 1.0;
           // Рынок торгует с дисконтом -5% из-за дивиденда 20 ₽; на 55-й день базис расширяется до -1.5%
           const basisPct = idx === 55 ? -0.015 : -0.05 + Math.sin(idx * 0.6) * 0.002;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = 'SBRFM4';
+          return bar;
         },
       },
     });
@@ -713,6 +719,7 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const barSpot55 = divDs.barBySecidDate.get('SBER')!.get(d55)!;
     const futBars = divDs.barsBySecid.get('SBRF-FUT')!;
     futBars[55] = makeBar(d55, barSpot55.adjClose * 100 * 0.951, { turnoverRub: 4_000_000_000 });
+    futBars[55].contractSecid = 'SBRFM4';
     divDs.barBySecidDate.get('SBRF-FUT')!.set(d55, futBars[55]);
 
     const stepStats = evaluateSignalsWithStats(
