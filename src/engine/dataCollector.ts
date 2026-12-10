@@ -69,7 +69,19 @@ async function backfillFuturesContractProvenance(
         AND target.trade_date = incoming.trade_date
         AND target.timeframe = incoming.timeframe
         AND incoming.contract_secid IS NOT NULL
-        AND target.contract_secid IS DISTINCT FROM incoming.contract_secid
+        AND (
+          target.contract_secid IS DISTINCT FROM incoming.contract_secid
+          OR target.open IS DISTINCT FROM incoming.open
+          OR target.high IS DISTINCT FROM incoming.high
+          OR target.low IS DISTINCT FROM incoming.low
+          OR target.close IS DISTINCT FROM incoming.close
+          OR target.adj_close IS DISTINCT FROM incoming.adj_close
+          OR target.volume IS DISTINCT FROM incoming.volume
+          OR target.turnover_rub IS DISTINCT FROM incoming.turnover_rub
+          OR target.open_interest IS DISTINCT FROM incoming.open_interest
+          OR target.is_valid IS DISTINCT FROM incoming.is_valid
+          OR target.quality_flag IS DISTINCT FROM incoming.quality_flag
+        )
     `);
     updated += Number(result.rowCount ?? 0);
   }
