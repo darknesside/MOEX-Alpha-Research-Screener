@@ -573,7 +573,10 @@ export function hashBacktestParams(req: BacktestRequest): string {
     runWalkForward: req.runWalkForward !== false,
     // These options change persisted diagnostics or statistical evidence and
     // must participate in duplicate-experiment identity.
-    multipleTestingTrials: Math.max(1, Math.floor(req.multipleTestingTrials ?? 1)),
+    multipleTestingTrials:
+      Number.isFinite(req.multipleTestingTrials) && (req.multipleTestingTrials ?? 0) >= 1
+        ? Math.floor(req.multipleTestingTrials ?? 1)
+        : 1,
     commissionStressMaxBps: Math.max(0, Math.min(100, req.commissionStressMaxBps ?? 15)),
     commissionStressStepBps: Math.max(0.25, Math.min(25, req.commissionStressStepBps ?? 2.5)),
     initialCapitalRub:
