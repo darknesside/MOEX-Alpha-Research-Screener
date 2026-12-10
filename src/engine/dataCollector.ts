@@ -1559,6 +1559,16 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
     if (futureBars.length === 0) {
       throw new Error('MOEX returned zero futures minute bars for the configured H1 universe');
     }
+
+    // Missing series do not necessarily mean an HTTP failure (a contract may
+    // have had no trades), but they do mean the configured pair is not covered
+    // by this sync window and must not be reported as a fully successful sync.
+    for (const fut of futSpecs) {
+      const hasSpot = spotBars.some((bar) => bar.secid === fut.underlyingSecid);
+      const hasFuture = futureBars.some((bar) => bar.secid === fut.secid);
+      if (!hasSpot) requestErrors.push(`${fut.underlyingSecid}: no minute equity bars in the sync window`);
+      if (!hasFuture) requestErrors.push(`${fut.secid}: no minute futures bars in the sync window`);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     try {
