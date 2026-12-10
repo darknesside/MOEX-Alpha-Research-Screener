@@ -1280,12 +1280,13 @@ const MINUTE_PAIR_UNDERLYINGS = [
 async function fetchMinuteIntradayCandles(
   secids: string[],
   lookbackDays = 2
-): Promise<Array<typeof marketBars.$inferInsert>> {
+): Promise<{ bars: Array<typeof marketBars.$inferInsert>; errors: string[] }> {
   const fromDate = new Date(Date.now() - lookbackDays * 86400_000).toISOString().slice(0, 10);
   const out: Array<typeof marketBars.$inferInsert> = [];
   const pageSize = 500;
   const maxPages = 20;
   let failedInstruments = 0;
+  const errors: string[] = [];
 
   await runPool(secids, 6, async (secid) => {
     try {
@@ -1351,6 +1352,8 @@ async function fetchMinuteIntradayCandles(
       }
     } catch (error) {
       failedInstruments++;
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/HTTP 404 from iss\.moex\.com/i.test(message)) errors.push(`${secid}: ${message}`);
       console.warn(`[MOEX] Minute candles failed for ${secid}:`, error);
     }
   });
@@ -1358,7 +1361,7 @@ async function fetchMinuteIntradayCandles(
     throw new Error(`MOEX returned no minute data: all ${secids.length} equity requests failed`);
   }
 
-  return out;
+  return { bars: out, errors };
 }
 
 /**
@@ -1370,7 +1373,7 @@ async function fetchMinuteIntradayCandles(
 async function fetchMinuteSingleStockFuturesCandles(
   futSpecs: InstrumentUniverseSpec[],
   lookbackDays = 2
-): Promise<Array<typeof marketBars.$inferInsert>> {
+): Promise<{ bars: Array<typeof marketBars.$inferInsert>; errors: string[] }> {
   const fromDate = new Date(Date.now() - lookbackDays * 86400_000).toISOString().slice(0, 10);
   const tillDate = new Date().toISOString().slice(0, 10);
   const quarterCodes = [
@@ -1402,6 +1405,7 @@ async function fetchMinuteSingleStockFuturesCandles(
   }
 
   let failedContracts = 0;
+  const errors: string[] = [];
   const bestByInstrumentTime = new Map<string, {
     fut: InstrumentUniverseSpec;
     tradeDate: string;
@@ -1485,6 +1489,9 @@ async function fetchMinuteSingleStockFuturesCandles(
       }
     } catch (error) {
       failedContracts++;
+      const message = error instanceof Error ? error.message : String(error);
+      // A 404 is expected for a generated quarterly code that is not listed by MOEX.
+      if (!/HTTP 404 from iss\.moex\.com/i.test(message)) errors.push(`${code} (${fut.secid}): ${message}`);
       console.warn(`[MOEX] Minute FORTS candles failed for ${code} (${fut.secid}):`, error);
     }
   });
@@ -1492,7 +1499,7 @@ async function fetchMinuteSingleStockFuturesCandles(
     throw new Error(`MOEX returned no minute futures data: all ${contractJobs.length} contract requests failed`);
   }
 
-  return Array.from(bestByInstrumentTime.values()).map((bar) => ({
+  const bars = Array.from(bestByInstrumentTime.values()).map((bar) => ({
     secid: bar.fut.secid,
     tradeDate: bar.tradeDate,
     timeframe: '1m',
@@ -1507,6 +1514,7 @@ async function fetchMinuteSingleStockFuturesCandles(
     isValid: true,
     qualityFlag: 'OK',
   }));
+  return { bars, errors };
 }
 
 
@@ -1536,11 +1544,15 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
   );
   let spotBars: Array<typeof marketBars.$inferInsert>;
   let futureBars: Array<typeof marketBars.$inferInsert>;
+  let requestErrors: string[] = [];
   try {
-    [spotBars, futureBars] = await Promise.all([
+    const [spotResult, futureResult] = await Promise.all([
       fetchMinuteIntradayCandles(equitySpecs.map((spec) => spec.secid), lookbackDays),
       fetchMinuteSingleStockFuturesCandles(futSpecs, lookbackDays),
     ]);
+    spotBars = spotResult.bars;
+    futureBars = futureResult.bars;
+    requestErrors = [...spotResult.errors, ...futureResult.errors];
     if (spotBars.length === 0) {
       throw new Error('MOEX returned zero equity minute bars for the configured H1 universe');
     }
@@ -1583,7 +1595,8 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
     duplicates += chunk.length - result.length;
   }
   invalidateMarketCache();
-  const summary = `MOEX ISS 1m: получено ${bars.length}, новых ${inserted}, дублей ${duplicates}; окно ${lookbackDays} дн., пар ${futSpecs.length}.`;
+  const status = requestErrors.length > 0 ? 'PARTIAL' : 'SUCCESS';
+  const summary = `MOEX ISS 1m: получено ${bars.length}, новых ${inserted}, дублей ${duplicates}; окно ${lookbackDays} дн., пар ${futSpecs.length}; ошибок запросов ${requestErrors.length}.`;
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
     runType: 'MINUTE_SYNC',
@@ -1592,11 +1605,11 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
     recordsFetched: bars.length,
     recordsInserted: inserted,
     duplicatesSkipped: duplicates,
-    warningsCount: 0,
-    errorsCount: 0,
-    status: 'SUCCESS',
+    warningsCount: requestErrors.length,
+    errorsCount: requestErrors.length,
+    status,
     summary,
-    errorDetails: [],
+    errorDetails: requestErrors,
   });
   return { fetched: bars.length, inserted, duplicates, summary };
 }
