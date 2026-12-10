@@ -1113,7 +1113,8 @@ async function fetchSmartLabDividendsAndPit(
       // Ignore individual ticker HTML fetch failure cleanly
     }
 
-    // 2. Real Point-in-Time IFRS Financials (annual /f/y/ + quarterly /f/q/ + LTM)
+    // 2. Current Smart-Lab IFRS report-date snapshots (annual /f/y/ + quarterly /f/q/ + LTM).
+    // These are not revision-versioned and must remain research-only; report dates are not verified disclosure dates.
     try {
       let parsedAnnual: Array<typeof pitFinancials.$inferInsert> = [];
       let parsedQuarterly: Array<typeof pitFinancials.$inferInsert> = [];
@@ -2338,7 +2339,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
     UPDATE data_sources SET last_sync_at = NOW()
   `);
 
-  const summary = `Загружена 100% реальная история MOEX ISS + ЦБ РФ + Smart-Lab (2022–н.в.): получено ${fetched} баров (1d + 1h), записано ${inserted}, согласовано баров фьючерсов ${provenanceUpdated}, дивидендов/КД: ${events.length}, PIT-отчётов МСФО: ${pitRows.length}.`;
+  const summary = `Загружена 100% реальная история MOEX ISS + ЦБ РФ + Smart-Lab (2022–н.в.): получено ${fetched} баров (1d + 1h), записано ${inserted}, согласовано баров фьючерсов ${provenanceUpdated}, дивидендов/КД: ${events.length}, снимков финансовых таблиц Smart-Lab (не versioned PIT): ${pitRows.length}.`;
 
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
@@ -2592,6 +2593,8 @@ export async function syncLatestFromMoexIss(): Promise<{
     if (pitRows.length > 0) {
       const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
       await db.transaction(async (tx) => {
+        // Replace the current Smart-Lab snapshot set for each refreshed issuer. This intentionally
+        // does not preserve prior source revisions; the table is not an append-only PIT archive.
         await tx.delete(pitFinancials).where(inArray(pitFinancials.secid, refreshedSecids));
         for (let i = 0; i < pitRows.length; i += 500) {
           await tx.insert(pitFinancials).values(pitRows.slice(i, i + 500));
