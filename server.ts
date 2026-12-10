@@ -4,6 +4,8 @@
  * ╨╢╤Г╤А╨╜╨░╨╗╨░ ╨▒╤Г╨╝╨░╨╢╨╜╤Л╤Е ╤Б╨┤╨╡╨╗╨╛╨║, ╨░╤Г╨┤╨╕╤В╨░ ╨┤╨░╨╜╨╜╤Л╤Е, ╨║╤Н╤И╨░ ╨▓ ╨┐╨░╨╝╤П╤В╨╕, ╨┐╨╗╨░╨╜╨╕╤А╨╛╨▓╤Й╨╕╨║╨░ EOD ╨╕ Telegram-╤Г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╨╣.
  */
 import 'dotenv/config';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +77,34 @@ import { getAutoDataSyncStatus, runAutoDataSyncCheck, startAutoDataSync, runMinu
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const readGitMetadata = (args: string[], fallback: string): string => {
+  try {
+    return execFileSync('git', args, {
+      cwd: __dirname,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim() || fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const packageVersion = (() => {
+  try {
+    const packageJson = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as { version?: string };
+    return packageJson.version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+})();
+
+const appVersionMetadata = {
+  version: packageVersion,
+  commit: (process.env.GITHUB_SHA ?? process.env.APP_GIT_SHA ?? readGitMetadata(['rev-parse', '--short=12', 'HEAD'], 'unknown')).slice(0, 12),
+  branch: process.env.GITHUB_REF_NAME ?? process.env.APP_GIT_BRANCH ?? readGitMetadata(['branch', '--show-current'], 'unknown'),
+  serverStartedAt: new Date().toISOString(),
+};
+
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
@@ -82,6 +112,13 @@ app.use(express.json({ limit: '2mb' }));
 // ╨Я╤А╨╛╨▓╨╡╤А╨║╨░ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╨╛╤Б╤В╨╕ ╤Б╨╡╤А╨▓╨╕╤Б╨░ (health check)
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'moex-alpha-research' });
+});
+
+app.get('/api/version', (_req, res) => {
+  res.json({
+    ...appVersionMetadata,
+    mode: process.env.NODE_ENV === 'production' ? 'production' : 'development',
+  });
 });
 
 let bootstrapLock: Promise<void> | null = null;
