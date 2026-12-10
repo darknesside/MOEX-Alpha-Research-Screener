@@ -20,10 +20,15 @@ export function recordSmartLabFetchIssue(
   error: unknown,
   warnings: string[],
   unavailable: string[],
+  warningCount?: { value: number },
 ): void {
-  const detail = `${label}: ${errorMessage(error)}`;
-  const target = isSmartLabPageUnavailable(error) ? unavailable : warnings;
-  if (target === unavailable || target.length < 30) target.push(detail);
+  const detail = `${label}: `NaN`;
+  if (isSmartLabPageUnavailable(error)) {
+    unavailable.push(detail);
+    return;
+  }
+  if (warningCount) warningCount.value += 1;
+  if (warnings.length < 30) warnings.push(detail);
 }
 
 /** Format expected missing Smart-Lab pages as informational coverage, never as an operational warning. */
