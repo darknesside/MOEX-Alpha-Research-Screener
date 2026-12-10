@@ -200,6 +200,7 @@ export function resolveTradePnlQuality(params: {
   strategyCode: string;
   direction: SignalDirection | string;
   pairEntryPrice?: number | null;
+  plannedPairEntryPrice?: number | null;
   pairExitPrice?: number | null;
   deviationValue?: number | null;
   hedgeRatio?: number | null;
@@ -209,6 +210,7 @@ export function resolveTradePnlQuality(params: {
 }): TradePnlQuality {
   if (params.direction !== 'Pair / Spread') return 'EXACT';
   if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.plannedPairEntryPrice) || (params.plannedPairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
   if (!Number.isFinite(params.pairExitPrice) || (params.pairExitPrice ?? 0) <= 0) return 'INCOMPLETE';
   if (!Number.isFinite(params.deviationValue)) return 'INCOMPLETE';
   if (!Number.isInteger(params.primaryQuantity) || (params.primaryQuantity ?? 0) <= 0) return 'INCOMPLETE';
