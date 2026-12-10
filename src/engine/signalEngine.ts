@@ -536,6 +536,14 @@ export function evaluateSignalsWithStats(
 
       // --- H4: Stock vs Own Historical PIT Valuation ---
       if (strategyCode === 'H4') {
+        // Smart-Lab does not expose revision-versioned historical snapshots. Without an
+        // explicit research opt-in, H4 must not emit actionable/backtest signals from data
+        // whose historical values may include later restatements.
+        if (params.allowUnverifiedPitResearch !== true) {
+          modelDataFilteredCount++;
+          continue;
+        }
+
         const availableSnapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
           .filter((p) => p.effectiveTradeDate <= dateStr);
         const snapshots = deduplicateH4PitSnapshots(availableSnapshots);
