@@ -1796,6 +1796,8 @@ export function BacktestLabView({
                             ? 'TP'
                             : tr.exitReason === 'GAP_TAKE'
                             ? 'Gap TP'
+                            : tr.exitReason === 'CONTRACT_ROLL'
+                            ? 'Ролловер'
                             : 'Срок'}
                         </td>
                         <td className="text-right">{tr.grossReturnPct.toFixed(2)}%</td>
