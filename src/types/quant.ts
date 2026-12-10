@@ -389,8 +389,8 @@ export interface PortfolioSimOutput {
     beta?: number | null;
     /** Present only for newly calculated annualized daily Jensen/CAPM alpha; absent in legacy saved runs. */
     alphaMethod?: 'jensen_capm_daily_annualized';
-    sharpeRatio: number;
-    sortinoRatio: number;
+    sharpeRatio: number | null;
+    sortinoRatio: number | null;
     maxDrawdownPct: number;
     avgCapitalUtilizationPct: number;
     maxMarginUsedPct: number;
