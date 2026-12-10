@@ -396,7 +396,9 @@ describe('Движок бэктестинга и оптимизатор сетк
         'SBRF-FUT': (idx, d) => {
           const spot = 280 + Math.sin(idx * 0.4) * 1.2;
           const basisPct = idx === 48 || idx === 78 ? 0.085 : 0.02 + Math.sin(idx * 0.5) * 0.002;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = d < '2024-03-21' ? 'SBRFH4' : 'SBRFM4';
+          return bar;
         },
       },
     });
@@ -529,7 +531,9 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
           let basisPct = 0.02 + Math.sin(idx * 0.4) * 0.002;
           if (idx === 35) basisPct = 0.085;
           if (idx === 62) basisPct = -0.035;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = d < '2024-03-21' ? 'SBRFH4' : 'SBRFM4';
+          return bar;
         },
       },
     });
