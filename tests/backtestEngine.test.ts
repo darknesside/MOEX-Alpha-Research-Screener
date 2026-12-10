@@ -543,14 +543,14 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
       ...(h1Meta.defaultParams as Record<string, unknown>),
       lookbackDays: 20,
       zScoreThreshold: 1.5,
-      holdingDays: 5,
+      holdingDays: 10,
       minTurnoverRub: 300_000_000,
       skipDividendCutoffDays: 2,
     };
 
     const btTrades = runCanonicalBacktestTrades(ds, {
       strategyCode: 'H1',
-      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, skipDividendCutoffDays: 2 },
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 10, minTurnoverRub: 300_000_000, skipDividendCutoffDays: 2 },
       dateFrom: ds.allDates[0],
       dateTo: ds.allDates[ds.allDates.length - 1],
       trainEndDate: ds.allDates[45],
