@@ -107,6 +107,34 @@ describe('Парсер Point-in-Time МСФО Smart-Lab (dataCollector)', () => 
     );
   });
 
+  it('не перескакивает через отсутствующий период при расчёте роста выручки и прибыли', () => {
+    const html = `
+      <table>
+        <tr class="header_row">
+          <th colspan="2">Тест</th><td><strong>2024</strong></td><td><strong>2025</strong></td><td><strong>2026</strong></td>
+        </tr>
+        <tr field="date">
+          <th>Дата отчета</th><th></th><td>20.03.2025</td><td>31.03.2026</td><td>30.03.2027</td>
+        </tr>
+        <tr field="p_e">
+          <th>P/E</th><th></th><td>8</td><td>9</td><td>10</td>
+        </tr>
+        <tr field="revenue">
+          <th>Выручка</th><th></th><td>1000</td><td>—</td><td>1500</td>
+        </tr>
+        <tr field="net_income">
+          <th>Чистая прибыль</th><th></th><td>100</td><td>—</td><td>180</td>
+        </tr>
+      </table>
+    `;
+    const rows = parseSmartLabFinancialTable('TEST', html, '2027-04-01');
+    assert.equal(rows.length, 3);
+    assert.equal(rows[1].revenueGrowthPct, null);
+    assert.equal(rows[1].netIncomeGrowthPct, null);
+    assert.equal(rows[2].revenueGrowthPct, null);
+    assert.equal(rows[2].netIncomeGrowthPct, null);
+  });
+
   it('сохраняет отрицательный P/E убыточных отчётов, чтобы устаревшая прибыль не попадала в H4', () => {
     const lossHtml = `
       <table>
