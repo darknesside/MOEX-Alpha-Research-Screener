@@ -701,7 +701,7 @@ function executeTradeCore(
         const pairMap = dataset.barBySecidDate.get(sig.pairSecid);
         const pairMeta = dataset.instrumentsBySecid.get(sig.pairSecid);
         const pairEntryBar = pairMap?.get(entryDate);
-        if (!pairEntryBar || !pairMeta || pairEntryBar.open <= 0) continue;
+        if (!pairEntryBar || !pairMeta || !pairEntryBar.isValid || pairEntryBar.open <= 0) continue;
 
         // H1 positions must stay in the exact quarterly contract used by the
         // signal. Never price a held contract with the next contract's stitched
