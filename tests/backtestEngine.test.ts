@@ -379,6 +379,10 @@ describe('Движок бэктестинга и оптимизатор сетк
     const h7Bt = runBacktestOnDataset(ds, baseReq);
     assert.ok(h7Bt.tradesCount > 0);
 
+    // Portfolio simulation reads strategy defaults from dataset metadata rather than BacktestRequest.params.
+    const h7Meta = ds.strategiesList.find((strategy) => strategy.code === 'H7')!;
+    h7Meta.defaultParams = { ...h7Meta.defaultParams, ...baseReq.params };
+
     // Compare the same H7 execution in BacktestLab and portfolio simulation:
     // both engines must use the same leg weights, transaction costs and short-leg funding.
     const h7Portfolio = runPortfolioSimulation(ds, {
