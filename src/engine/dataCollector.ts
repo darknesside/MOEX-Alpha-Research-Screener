@@ -1268,14 +1268,10 @@ async function fetchHourlySingleStockFuturesCandles(
 }
 
 /**
- * Minute data is intentionally restricted to a liquid, explicitly paired H1
- * universe. Five calendar days are re-read on each sync to repair recent gaps;
- * the unique (secid, timestamp, timeframe) index makes re-ingestion idempotent.
+ * Minute data covers every configured single-stock futures pair in the H1
+ * universe. Five calendar days are re-read on first sync; subsequent syncs
+ * repair the latest two days. The unique market-bar key makes this idempotent.
  */
-const MINUTE_PAIR_UNDERLYINGS = [
-  'SBER', 'GAZP', 'LKOH', 'ROSN', 'NVTK', 'TATN',
-  'GMKN', 'VTBR', 'AFLT', 'MOEX', 'T',
-] as const;
 
 async function fetchMinuteIntradayCandles(
   secids: string[],
@@ -1560,12 +1556,16 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
     .from(marketBars)
     .where(eq(marketBars.timeframe, '1m'));
   const lookbackDays = Number(existing?.total ?? 0) > 0 ? 2 : 5;
-  const minuteUnderlyings = new Set<string>(MINUTE_PAIR_UNDERLYINGS);
-  const equitySpecs = UNIVERSE_SPECS.filter(
-    (spec) => (spec.assetType === 'stock' || spec.assetType === 'pref') && spec.isActive && minuteUnderlyings.has(spec.secid)
-  );
+  // Derive spot coverage from the configured continuous single-stock futures
+  // instead of maintaining a second, narrower whitelist of 11 underlyings.
   const futSpecs = UNIVERSE_SPECS.filter(
-    (spec) => spec.assetType === 'future' && spec.futPrefix && spec.underlyingSecid && minuteUnderlyings.has(spec.underlyingSecid)
+    (spec) => spec.assetType === 'future' && spec.isActive &&
+      spec.futPrefix && spec.underlyingSecid
+  );
+  const minuteUnderlyings = new Set(futSpecs.map((spec) => spec.underlyingSecid!));
+  const equitySpecs = UNIVERSE_SPECS.filter(
+    (spec) => (spec.assetType === 'stock' || spec.assetType === 'pref') &&
+      spec.isActive && minuteUnderlyings.has(spec.secid)
   );
   let spotBars: Array<typeof marketBars.$inferInsert>;
   let futureBars: Array<typeof marketBars.$inferInsert>;
