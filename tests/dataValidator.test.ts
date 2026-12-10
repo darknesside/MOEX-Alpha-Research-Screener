@@ -13,13 +13,20 @@ import {
 } from '../src/engine/moexCalendar.ts';
 
 describe('Валидатор рыночных данных (dataValidator)', () => {
-  it('detects non-finite and structurally invalid persisted OHLC values', () => {
-    const valid = { open: 100, high: 110, low: 90, close: 105 };
+  it('detects non-finite and structurally invalid persisted OHLC and adjusted close values', () => {
+    const valid = { open: 100, high: 110, low: 90, close: 105, adjClose: 105 };
     assert.equal(isValidPersistedOhlc(valid), true);
     assert.equal(isValidPersistedOhlc({ ...valid, close: Number.NaN }), false);
     assert.equal(isValidPersistedOhlc({ ...valid, high: Number.POSITIVE_INFINITY }), false);
     assert.equal(isValidPersistedOhlc({ ...valid, low: 0 }), false);
     assert.equal(isValidPersistedOhlc({ ...valid, high: 80 }), false);
+
+    assert.equal(isValidPersistedOhlc({ ...valid, adjClose: Number.NaN }), false);
+    assert.equal(isValidPersistedOhlc({ ...valid, adjClose: Number.POSITIVE_INFINITY }), false);
+    assert.equal(isValidPersistedOhlc({ ...valid, adjClose: Number.NEGATIVE_INFINITY }), false);
+    assert.equal(isValidPersistedOhlc({ ...valid, adjClose: 0 }), false);
+    assert.equal(isValidPersistedOhlc({ ...valid, adjClose: -1 }), false);
+    assert.equal(isValidPersistedOhlc({ open: 100, high: 110, low: 90, close: 105 }), false);
   });
 
 
