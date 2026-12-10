@@ -1157,6 +1157,8 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     const pairExitPrice = req.body?.pairExitPrice != null ? Number(req.body.pairExitPrice) : null;
     const pairEntryPrice = req.body?.pairEntryPrice != null ? Number(req.body.pairEntryPrice) : existing.pairEntryPrice;
     const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
+    const primaryExitAt = req.body?.primaryExitAt ? String(req.body.primaryExitAt) : null;
+    const pairExitAt = req.body?.pairExitAt ? String(req.body.pairExitAt) : null;
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
 
     if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) {
@@ -1166,6 +1168,12 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       (!Number.isFinite(pairEntryPrice) || (pairEntryPrice ?? 0) <= 0 ||
        !Number.isFinite(pairExitPrice) || (pairExitPrice ?? 0) <= 0)) {
       return res.status(400).json({ error: 'Для закрытия парной сделки нужны фактические цены входа и выхода обеих ног.' });
+    }
+    const executionTimePattern = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/;
+    if ([primaryExitAt, pairExitAt].some((value) =>
+      value !== null && (!executionTimePattern.test(value) || !Number.isFinite(Date.parse(value)))
+    )) {
+      return res.status(400).json({ error: 'Время выхода должно быть ISO-8601 с часовым поясом.' });
     }
 
     const dataset = await loadMarketDataset();
@@ -1263,6 +1271,8 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
         actualExitPrice,
         pairEntryPrice,
         pairExitPrice,
+        primaryExitAt,
+        pairExitAt,
         plannedExitPrice: actualExitPrice,
         exitDate,
         commissionRub: totalCommissionRub,
