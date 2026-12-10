@@ -1127,7 +1127,7 @@ async function fetchHourlyIntradayCandles(
 }
 
 /**
- * Loads hourly candles for the continuous single-stock futures universe.
+ * Loads minute candles for the continuous single-stock futures universe.
  * Each timestamp is stitched from the most liquid quarterly contract, matching
  * the daily continuous-futures convention used by H1.
  */
@@ -1566,9 +1566,9 @@ async function seedStaticMetadata() {
       code: 'MOEX_ISS_TQBR',
       name: 'MOEX ISS — Основной рынок акций (TQBR)',
       category: 'Биржевые котировки',
-      dataComposition: 'Дневные (1d) и часовые (1h) свечи OHLCV, оборот в рублях, статус бумаги, лотность',
+      dataComposition: 'Дневные (1d), часовые (1h) и ограниченный набор минутных (1m) свечей OHLCV, оборот в рублях, статус бумаги, лотность',
       historicalDepth: '2022-01-03 — текущая дата (100% реальная история iss.moex.com)',
-      updateFrequency: 'Ежедневно после 19:05 МСК и часовые свечи в течение сессии',
+      updateFrequency: 'Ежедневная история, часовые свечи и минутный набор H1 с обновлением каждые 15 минут',
       qualityRating: 'Эталонное (официальный биржевой фид MOEX ISS)',
       termsOfUse: 'Публичный API iss.moex.com (TLS Russian Trusted Root CA)',
       knownLimitations: 'Приостановка торгов 25.02–23.03.2022; учтены архивные тикеры POLY, YNDX, FIVE, TCSG, HHRU и сплиты GMKN, TRNFP, VTBR, BELU, PLZL, T',
@@ -1579,9 +1579,9 @@ async function seedStaticMetadata() {
       code: 'MOEX_ISS_FORTS',
       name: 'MOEX ISS — Срочный рынок фьючерсов (RFUD)',
       category: 'Срочный рынок',
-      dataComposition: '24 склеенных одноименных фьючерса (SR, SP, VB, ME, TB, GZ, LK, RN, TT, NV, SN, GK, AL, NM, MG, RL, MN, ON, MT, YD, VK, IR, AF, PH), открытый интерес',
+      dataComposition: '24 склеенных одноименных фьючерса (SR, SP, VB, ME, TB, GZ, LK, RN, TT, NV, SN, GK, AL, NM, MG, RL, MN, ON, MT, YD, VK, IR, AF, PH), часовые и ограниченные минутные серии H1, открытый интерес',
       historicalDepth: '2022-01-03 — текущая дата (реальные квартальные серии H/M/U/Z)',
-      updateFrequency: 'Дневные непрерывные ряды + часовые свечи в течение последних 40 дней; автообновление раз в час',
+      updateFrequency: 'Дневные ряды, часовые свечи за 40 дней, минутные свечи по 11 H1-парам каждые 15 минут',
       qualityRating: 'Высокое (реальные биржевые цены RFUD)',
       termsOfUse: 'Публичный API iss.moex.com/iss/engines/futures',
       knownLimitations: 'Склейка самого ликвидного контракта; нормализация лотности GMKN и VTBR после сплитов',
@@ -2417,7 +2417,7 @@ export async function syncLatestFromMoexIss(): Promise<{
   invalidateMarketCache();
 
   const summary = sourceReached
-    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h+1m), новых ${inserted}, дублей ${duplicates}, предупреждений ${warnings}.`
+    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, предупреждений ${warnings}.`
     : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи.`;
 
   await db.insert(ingestionLogs).values({
