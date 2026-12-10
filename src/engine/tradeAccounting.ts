@@ -296,6 +296,9 @@ export interface ExecutionCostInput {
   spotNotionalRub?: number;
   futuresNotionalRub?: number;
   futuresContractsCount?: number;
+  /** Actual H7 leg notionals for execution-weighted commissions and slippage. */
+  primaryLegNotionalRub?: number;
+  pairLegNotionalRub?: number;
 }
 
 export interface ExecutionCostBreakdown {
@@ -360,17 +363,37 @@ export function calcTradeExecutionCosts(input: ExecutionCostInput): ExecutionCos
     exitExchangeBps = exchBps;
     slippageLegsMultiplier = 1;
   } else if (tradeClass === 'H7_PAIR') {
-    const h = input.hedgeRatio && input.hedgeRatio > 0 ? input.hedgeRatio : 1;
-    const wA = 1 / (1 + h);
-    const wB = h / (1 + h);
-    const wLong = deviationValue > 0 ? wB : wA;
-    const wShort = deviationValue > 0 ? wA : wB;
+    const hasActualH7Notionals =
+      Number.isFinite(input.primaryLegNotionalRub) && (input.primaryLegNotionalRub ?? 0) > 0 &&
+      Number.isFinite(input.pairLegNotionalRub) && (input.pairLegNotionalRub ?? 0) > 0 &&
+      Number.isFinite(input.notionalRub) && (input.notionalRub ?? 0) > 0;
 
-    entryCommissionBps = wLong * buyBps + wShort * sellBps;
-    exitCommissionBps = wLong * sellBps + wShort * buyBps;
-    entryExchangeBps = exchBps * (wLong + wShort);
-    exitExchangeBps = exchBps * (wLong + wShort);
-    slippageLegsMultiplier = 1;
+    if (hasActualH7Notionals) {
+      const primaryNotional = input.primaryLegNotionalRub!;
+      const pairNotional = input.pairLegNotionalRub!;
+      const baseNotional = input.notionalRub!;
+      const primaryWeight = primaryNotional / baseNotional;
+      const pairWeight = pairNotional / baseNotional;
+      const primaryIsLong = deviationValue <= 0;
+      const wLong = primaryIsLong ? primaryWeight : pairWeight;
+      const wShort = primaryIsLong ? pairWeight : primaryWeight;
+      entryCommissionBps = wLong * buyBps + wShort * sellBps;
+      exitCommissionBps = wLong * sellBps + wShort * buyBps;
+      entryExchangeBps = exchBps * (primaryWeight + pairWeight);
+      exitExchangeBps = entryExchangeBps;
+      slippageLegsMultiplier = primaryWeight + pairWeight;
+    } else {
+      const h = input.hedgeRatio && input.hedgeRatio > 0 ? input.hedgeRatio : 1;
+      const wA = 1 / (1 + h);
+      const wB = h / (1 + h);
+      const wLong = deviationValue > 0 ? wB : wA;
+      const wShort = deviationValue > 0 ? wA : wB;
+      entryCommissionBps = wLong * buyBps + wShort * sellBps;
+      exitCommissionBps = wLong * sellBps + wShort * buyBps;
+      entryExchangeBps = exchBps * (wLong + wShort);
+      exitExchangeBps = exchBps * (wLong + wShort);
+      slippageLegsMultiplier = 1;
+    }
   } else {
     // H1_FUT_SPREAD: use actual leg notionals and whole-contract counts when supplied.
     const { spotDirection } = getH1LegDirections(deviationValue);
