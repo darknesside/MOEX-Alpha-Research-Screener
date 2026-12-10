@@ -49,6 +49,7 @@ interface InstrumentUniverseSpec {
   moexMarket?: string;
   moexBoard?: string;
   futPrefix?: string;
+  futContractVariants?: Array<{ prefix: string; from: string; till?: string; priceFactor: number }>;
   yahooSymbol?: string;
 }
 
@@ -60,6 +61,15 @@ function getThirdThursdayOfMonth(year: number, month: number): Date {
   const firstDay = new Date(Date.UTC(year, month - 1, 1));
   const daysUntilThursday = (4 - firstDay.getUTCDay() + 7) % 7;
   return new Date(Date.UTC(year, month - 1, 1 + daysUntilThursday + 14));
+}
+
+function getFuturesContractVariants(
+  futSpec: InstrumentUniverseSpec
+): Array<{ prefix: string; from: string; till?: string; priceFactor: number }> {
+  if (futSpec.futContractVariants) return futSpec.futContractVariants;
+  return futSpec.futPrefix
+    ? [{ prefix: futSpec.futPrefix, from: futSpec.listingStartDate, priceFactor: 1 }]
+    : [];
 }
 
 function getNextSingleStockFuturesExpiryDate(now = new Date()): string {
@@ -190,7 +200,10 @@ const UNIVERSE_SPECS: InstrumentUniverseSpec[] = [
   { secid: 'LKOH-FUT', name: 'Фьючерс на акции ЛУКОЙЛа (непрерывн. FORTS)', shortName: 'LKOH Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'LKOH', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'LK' },
   { secid: 'ROSN-FUT', name: 'Фьючерс на акции Роснефти (непрерывн. FORTS)', shortName: 'ROSN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'ROSN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RN' },
   { secid: 'TATN-FUT', name: 'Фьючерс на акции Татнефти (непрерывн. FORTS)', shortName: 'TATN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'TATN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'TT' },
-  { secid: 'NVTK-FUT', name: 'Фьючерс на акции НОВАТЭК (непрерывн. FORTS)', shortName: 'NVTK Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'NVTK', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NV' },
+  { secid: 'NVTK-FUT', name: 'Фьючерс на акции НОВАТЭК (непрерывн. FORTS)', shortName: 'NVTK Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'NVTK', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NV', futContractVariants: [
+     { prefix: 'NK', from: '2022-01-03', till: '2025-12-18', priceFactor: 0.1 },
+     { prefix: 'NV', from: '2025-11-25', priceFactor: 1 },
+   ] },
   { secid: 'SNGR-FUT', name: 'Фьючерс на акции СургутНГ (непрерывн. FORTS)', shortName: 'SNGS Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1000, underlyingSecid: 'SNGS', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SN' },
   { secid: 'GMKN-FUT', name: 'Фьючерс на акции Норникеля (непрерывн. FORTS)', shortName: 'GMKN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, underlyingSecid: 'GMKN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GK' },
   { secid: 'ALRS-FUT', name: 'Фьючерс на акции АЛРОСА (непрерывн. FORTS)', shortName: 'ALRS Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'ALRS', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AL' },
@@ -463,7 +476,7 @@ async function fetchQuarterlyFuturesSeries(
   spotCloseByDate: Map<string, number>,
   fromDateLimit?: string
 ): Promise<Array<typeof marketBars.$inferInsert>> {
-  const prefix = futSpec.futPrefix!;
+  const contractVariants = getFuturesContractVariants(futSpec);
   const quarters = [
     { m: 'H', month: 3 },
     { m: 'M', month: 6 },
@@ -475,7 +488,7 @@ async function fetchQuarterlyFuturesSeries(
   for (let y = 2022; y <= maxYear; y++) years.push(y);
   const cutoffFutureIso = new Date(Date.now() + 110 * 86400_000).toISOString().slice(0, 10);
 
-  const contracts: Array<{ code: string; from: string; till: string }> = [];
+  const contracts: Array<{ code: string; from: string; till: string; priceFactor: number; variantFrom: string; variantTill?: string }> = [];
   for (const year of years) {
     const yDigit = String(year).slice(-1);
     for (let qi = 0; qi < quarters.length; qi++) {
@@ -486,12 +499,20 @@ async function fetchQuarterlyFuturesSeries(
       const from = start.toISOString().slice(0, 10);
       const till = exp.toISOString().slice(0, 10);
       if (from > cutoffFutureIso) continue;
-      if (fromDateLimit && till < fromDateLimit) continue;
-      contracts.push({
-        code: `${prefix}${q.m}${yDigit}`,
-        from: fromDateLimit && fromDateLimit > from ? fromDateLimit : from,
-        till,
-      });
+      for (const variant of contractVariants) {
+        const variantFrom = from > variant.from ? from : variant.from;
+        const variantTill = variant.till && variant.till < till ? variant.till : till;
+        const requestFrom = fromDateLimit && fromDateLimit > variantFrom ? fromDateLimit : variantFrom;
+        if (requestFrom > variantTill || (fromDateLimit && variantTill < fromDateLimit)) continue;
+        contracts.push({
+          code: `${variant.prefix}${q.m}${yDigit}`,
+          from: requestFrom,
+          till: variantTill,
+          priceFactor: variant.priceFactor,
+          variantFrom: variant.from,
+          variantTill: variant.till,
+        });
+      }
     }
   }
 
@@ -499,7 +520,7 @@ async function fetchQuarterlyFuturesSeries(
   const fetchedList = await runPool(contracts, 6, async (c) => {
     try {
       const rows = await fetchMoexHistoryPaginated('futures', 'forts', 'RFUD', c.code, c.from, c.till);
-      return { code: c.code, rows };
+      return { ...c, rows };
     } catch {
       return { code: c.code, rows: [] };
     }
@@ -510,7 +531,7 @@ async function fetchQuarterlyFuturesSeries(
     { open: number; high: number; low: number; close: number; volume: number; turnoverRub: number; openInterest: number }
   >();
 
-  for (const { rows } of fetchedList) {
+  for (const { rows, priceFactor, variantFrom, variantTill } of fetchedList) {
     for (const r of rows) {
       const tradeDate = String(r.TRADEDATE ?? '');
       const close = Number(r.CLOSE ?? 0);
@@ -523,13 +544,13 @@ async function fetchQuarterlyFuturesSeries(
       if (!tradeDate || tradeDate < HISTORY_START_DATE || close <= 0 || turnoverRub <= 0 || !isTradingWeekday(tradeDate)) continue;
 
       // Filter contract dates to futSpec listing window (e.g. YDEX-FUT / T-FUT)
-      if (tradeDate < futSpec.listingStartDate) continue;
+      if (tradeDate < futSpec.listingStartDate || tradeDate < variantFrom || (variantTill && tradeDate > variantTill)) continue;
 
       // Normalize contract unit price to match InstrumentSpec.lotSize so H1 basis stays apples-to-apples across splits
-      let normalizedClose = close;
-      let normalizedOpen = open;
-      let normalizedHigh = high;
-      let normalizedLow = low;
+      let normalizedClose = close * priceFactor;
+      let normalizedOpen = open * priceFactor;
+      let normalizedHigh = high * priceFactor;
+      let normalizedLow = low * priceFactor;
       if (futSpec.secid === 'GMKN-FUT' && tradeDate < '2024-04-04') {
         // Pre-split GK contract lot was 1 old share (= 100 post-split shares -> 10x lotSize=10)
         normalizedClose = close * 0.1;
@@ -1164,10 +1185,11 @@ async function fetchHourlySingleStockFuturesCandles(
     { month: 9, code: 'U' },
     { month: 12, code: 'Z' },
   ];
-  const contractJobs: Array<{ fut: InstrumentUniverseSpec; code: string; from: string; till: string }> = [];
+  const contractJobs: Array<{ fut: InstrumentUniverseSpec; code: string; from: string; till: string; priceFactor: number; variantFrom: string; variantTill?: string }> = [];
 
   for (const fut of futSpecs) {
-    if (!fut.futPrefix) continue;
+    const variants = getFuturesContractVariants(fut);
+    if (variants.length === 0) continue;
     const firstYear = new Date(`${fromDate}T00:00:00Z`).getUTCFullYear() - 1;
     const lastYear = new Date(`${tillDate}T00:00:00Z`).getUTCFullYear() + 1;
     for (let year = firstYear; year <= lastYear; year++) {
@@ -1176,12 +1198,22 @@ async function fetchHourlySingleStockFuturesCandles(
         const activeFrom = new Date(expiry.getTime() - 100 * 86400_000).toISOString().slice(0, 10);
         const activeTill = expiry.toISOString().slice(0, 10);
         if (activeTill < fromDate || activeFrom > tillDate) continue;
-        contractJobs.push({
-          fut,
-          code: `${fut.futPrefix}${quarter.code}${String(year).slice(-1)}`,
-          from: activeFrom > fromDate ? activeFrom : fromDate,
-          till: activeTill < tillDate ? activeTill : tillDate,
-        });
+        for (const variant of variants) {
+          const variantFrom = activeFrom > variant.from ? activeFrom : variant.from;
+          const variantTill = variant.till && variant.till < activeTill ? variant.till : activeTill;
+          const requestFrom = variantFrom > fromDate ? variantFrom : fromDate;
+          const requestTill = variantTill < tillDate ? variantTill : tillDate;
+          if (requestFrom > requestTill) continue;
+          contractJobs.push({
+            fut,
+            code: `${variant.prefix}${quarter.code}${String(year).slice(-1)}`,
+            from: requestFrom,
+            till: requestTill,
+            priceFactor: variant.priceFactor,
+            variantFrom: variant.from,
+            variantTill: variant.till,
+          });
+        }
       }
     }
   }
@@ -1201,7 +1233,7 @@ async function fetchHourlySingleStockFuturesCandles(
   }>();
   const hourlyTurnoverByContractDay = new Map<string, number>();
 
-  await runPool(contractJobs, 6, async ({ fut, code, from, till }) => {
+  await runPool(contractJobs, 6, async ({ fut, code, from, till, priceFactor, variantFrom, variantTill }) => {
     try {
       const baseUrl = `https://iss.moex.com/iss/engines/futures/markets/forts/boards/RFUD/securities/${encodeURIComponent(code)}/candles.json`;
       const pageSize = 500;
@@ -1242,11 +1274,11 @@ async function fetchHourlySingleStockFuturesCandles(
           if (!begin || open <= 0 || close <= 0 || high < low || (turnoverRub <= 0 && volume <= 0)) continue;
           const tradeDate = begin.slice(0, 16);
           const tradeDay = tradeDate.slice(0, 10);
-          if (tradeDay < fut.listingStartDate || (fut.delistingDate && tradeDay > fut.delistingDate)) continue;
+          if (tradeDay < fut.listingStartDate || tradeDay < variantFrom || (variantTill && tradeDay > variantTill) || (fut.delistingDate && tradeDay > fut.delistingDate)) continue;
 
           // Keep the hourly continuous-futures series on the same post-split
           // share basis as fetchQuarterlyFuturesSeries() daily bars.
-          let splitFactor = 1;
+          let splitFactor = priceFactor;
           if (fut.secid === 'GMKN-FUT' && tradeDay < '2024-04-04') {
             splitFactor = 0.1;
           } else if (fut.secid === 'VTBR-FUT' && tradeDay < '2024-07-15') {
@@ -1416,10 +1448,11 @@ async function fetchMinuteSingleStockFuturesCandles(
     { month: 9, code: 'U' },
     { month: 12, code: 'Z' },
   ];
-  const contractJobs: Array<{ fut: InstrumentUniverseSpec; code: string; from: string; till: string }> = [];
+  const contractJobs: Array<{ fut: InstrumentUniverseSpec; code: string; from: string; till: string; priceFactor: number; variantFrom: string; variantTill?: string }> = [];
 
   for (const fut of futSpecs) {
-    if (!fut.futPrefix) continue;
+    const variants = getFuturesContractVariants(fut);
+    if (variants.length === 0) continue;
     const firstYear = new Date(`${fromDate}T00:00:00Z`).getUTCFullYear() - 1;
     const lastYear = new Date(`${tillDate}T00:00:00Z`).getUTCFullYear() + 1;
     for (let year = firstYear; year <= lastYear; year++) {
@@ -1428,12 +1461,22 @@ async function fetchMinuteSingleStockFuturesCandles(
         const activeFrom = new Date(expiry.getTime() - 100 * 86400_000).toISOString().slice(0, 10);
         const activeTill = expiry.toISOString().slice(0, 10);
         if (activeTill < fromDate || activeFrom > tillDate) continue;
-        contractJobs.push({
-          fut,
-          code: `${fut.futPrefix}${quarter.code}${String(year).slice(-1)}`,
-          from: activeFrom > fromDate ? activeFrom : fromDate,
-          till: activeTill < tillDate ? activeTill : tillDate,
-        });
+        for (const variant of variants) {
+          const variantFrom = activeFrom > variant.from ? activeFrom : variant.from;
+          const variantTill = variant.till && variant.till < activeTill ? variant.till : activeTill;
+          const requestFrom = variantFrom > fromDate ? variantFrom : fromDate;
+          const requestTill = variantTill < tillDate ? variantTill : tillDate;
+          if (requestFrom > requestTill) continue;
+          contractJobs.push({
+            fut,
+            code: `${variant.prefix}${quarter.code}${String(year).slice(-1)}`,
+            from: requestFrom,
+            till: requestTill,
+            priceFactor: variant.priceFactor,
+            variantFrom: variant.from,
+            variantTill: variant.till,
+          });
+        }
       }
     }
   }
@@ -1455,7 +1498,7 @@ async function fetchMinuteSingleStockFuturesCandles(
   }>();
   const minuteTurnoverByContractDay = new Map<string, number>();
 
-  await runPool(contractJobs, 6, async ({ fut, code, from, till }) => {
+  await runPool(contractJobs, 6, async ({ fut, code, from, till, priceFactor, variantFrom, variantTill }) => {
     try {
       const baseUrl = `https://iss.moex.com/iss/engines/futures/markets/forts/boards/RFUD/securities/${encodeURIComponent(code)}/candles.json`;
       const pageSize = 500;
@@ -1496,11 +1539,11 @@ async function fetchMinuteSingleStockFuturesCandles(
           if (!begin || open <= 0 || close <= 0 || high < low || (turnoverRub <= 0 && volume <= 0)) continue;
           const tradeDate = begin.slice(0, 16);
           const tradeDay = tradeDate.slice(0, 10);
-          if (tradeDay < fut.listingStartDate || (fut.delistingDate && tradeDay > fut.delistingDate)) continue;
+          if (tradeDay < fut.listingStartDate || tradeDay < variantFrom || (variantTill && tradeDay > variantTill) || (fut.delistingDate && tradeDay > fut.delistingDate)) continue;
 
           // Keep the minute continuous-futures series on the same post-split
           // share basis as fetchQuarterlyFuturesSeries() daily bars.
-          let splitFactor = 1;
+          let splitFactor = priceFactor;
           if (fut.secid === 'GMKN-FUT' && tradeDay < '2024-04-04') {
             splitFactor = 0.1;
           } else if (fut.secid === 'VTBR-FUT' && tradeDay < '2024-07-15') {
