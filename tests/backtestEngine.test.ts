@@ -416,7 +416,46 @@ describe('Движок бэктестинга и оптимизатор сетк
         portfolioTrade.direction === 'Pair / Spread'
       )
     );
-    assert.ok(h7ParityTrade, 'At least one H7 backtest trade must have a matching portfolio execution');
+    const h7EntryCandidates = h7Bt.sampleTrades
+      .filter((trade) => trade.direction === 'Pair / Spread')
+      .map((trade) => ({
+        signalDate: trade.signalDate,
+        entryDate: trade.entryDate,
+        exitDate: trade.exitDate,
+        exitReason: trade.exitReason,
+        secid: trade.secid,
+        pairSecid: trade.pairSecid,
+        grossReturnPct: trade.grossReturnPct,
+      }))
+      .filter((trade) => h7Portfolio.trades.some((portfolioTrade) =>
+        portfolioTrade.status === 'CLOSED' &&
+        portfolioTrade.signalDate === trade.signalDate &&
+        portfolioTrade.entryDate === trade.entryDate &&
+        portfolioTrade.secid === trade.secid &&
+        portfolioTrade.pairSecid === trade.pairSecid
+      ));
+    const h7ExitCandidates = h7Portfolio.trades
+      .filter((trade) => trade.status === 'CLOSED' && trade.direction === 'Pair / Spread')
+      .map((trade) => ({
+        signalDate: trade.signalDate,
+        entryDate: trade.entryDate,
+        exitDate: trade.exitDate,
+        exitReason: trade.exitReason,
+        secid: trade.secid,
+        pairSecid: trade.pairSecid,
+        grossPnlRub: trade.grossPnlRub,
+        notionalRub: trade.notionalRub,
+      }))
+      .filter((trade) => h7Bt.sampleTrades.some((backtestTrade) =>
+        backtestTrade.signalDate === trade.signalDate &&
+        backtestTrade.entryDate === trade.entryDate &&
+        backtestTrade.secid === trade.secid &&
+        backtestTrade.pairSecid === trade.pairSecid
+      ));
+    assert.ok(
+      h7ParityTrade,
+      `At least one H7 backtest trade must have a matching portfolio execution. Same-entry candidates: ${JSON.stringify({ backtest: h7EntryCandidates, portfolio: h7ExitCandidates })}`
+    );
     const h7PortfolioTrade = h7Portfolio.trades.find((trade) =>
       trade.status === 'CLOSED' &&
       trade.signalDate === h7ParityTrade!.signalDate &&
