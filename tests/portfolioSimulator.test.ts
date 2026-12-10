@@ -185,6 +185,30 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       false,
       'A pair must not be closed using a stale price for its missing leg'
     );
+
+    const invalidSpot = makeBar(date, 280);
+    invalidSpot.isValid = false;
+    ds.barBySecidDate.get('SBER')!.set(date, invalidSpot);
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H2', 'SBER', null, date),
+      false,
+      'A present but invalid primary bar is not an executable exit price'
+    );
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date),
+      false,
+      'A pair exit requires a valid primary bar'
+    );
+
+    ds.barBySecidDate.get('SBER')!.set(date, makeBar(date, 280));
+    const invalidPair = makeBar(date, 278);
+    invalidPair.isValid = false;
+    ds.barBySecidDate.get('SBERP')!.set(date, invalidPair);
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date),
+      false,
+      'A present but invalid second-leg bar is not an executable exit price'
+    );
   });
 
   it('excludes the unfinished current session from intraday-exit slippage estimates', () => {
