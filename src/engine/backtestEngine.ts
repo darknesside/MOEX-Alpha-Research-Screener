@@ -644,6 +644,7 @@ function executeTradeCore(
     regimeFilteredCount += evalRes.regimeFilteredCount;
     dividendFilteredCount += evalRes.dividendFilteredCount;
     atrFilteredCount += evalRes.atrFilteredCount;
+    contractProvenanceFilteredCount += evalRes.contractProvenanceFilteredCount;
 
     for (const sig of evalRes.signals) {
       const signalYear = signalDate.slice(0, 4);
