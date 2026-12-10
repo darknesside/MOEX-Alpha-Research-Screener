@@ -67,7 +67,7 @@ import { getBrokerTariff } from './src/engine/brokerTariffs.ts';
 import { nextMoexTradingDay } from './src/engine/moexCalendar.ts';
 import { fetchAllowlistedText } from './src/engine/moexClient.ts';
 import { BacktestRequest, GridSearchRequest, PortfolioSimRequest } from './src/types/quant.ts';
-import { getAutoDataSyncStatus, runAutoDataSyncCheck, startAutoDataSync } from './src/engine/dataSyncService.ts';
+import { getAutoDataSyncStatus, runAutoDataSyncCheck, startAutoDataSync, runMinuteDataSyncCheck, startAutoMinuteDataSync } from './src/engine/dataSyncService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1262,11 +1262,13 @@ async function startServer() {
     // ╨Р╤Б╨╕╨╜╤Е╤А╨╛╨╜╨╜╤Л╨╣ ╨┐╤А╨╛╨│╤А╨╡╨▓ in-memory ╨║╤Н╤И╨░ ╨┤╨░╤В╨░╤Б╨╡╤В╨░ ╨┐╨╛╤Б╨╗╨╡ ╤Б╤В╨░╤А╤В╨░ HTTP-╤Б╨╡╤А╨▓╨╡╤А╨░
     // Arm the hourly timer immediately; run the first check after cache warm-up.
     startAutoDataSync(false);
+    startAutoMinuteDataSync(false);
     ensureMarketRepositorySeeded()
       .then(() => loadMarketDataset())
       .catch((err) => console.error('Initial background cache warm-up warning:', err))
       .finally(() => {
         void runAutoDataSyncCheck();
+        void runMinuteDataSyncCheck();
       });
   });
 }
