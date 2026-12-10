@@ -177,6 +177,8 @@ describe('Движок бэктестинга и оптимизатор сетк
       marketImpactCoefficientBps: 10,
     });
     assert.equal(effectiveDefaults, h1, 'omitted options must hash like their effective defaults');
+    assert.equal(hashBacktestParams({ ...baseReq, multipleTestingTrials: Number.NaN }), h1);
+    assert.equal(hashBacktestParams({ ...baseReq, multipleTestingTrials: Number.POSITIVE_INFINITY }), h1);
 
     const resultAffectingOverrides: Partial<BacktestRequest>[] = [
       { multipleTestingTrials: 12 },
