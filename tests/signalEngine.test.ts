@@ -229,10 +229,20 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.equal(lkohH3.pairSecid, 'BRENT+USDRUB');
     assert.equal(lkohH3.direction, 'Long');
 
-    const h4 = evaluateSignalsForDate(
+    const h4Default = evaluateSignalsWithStats(
       ds,
       'H4',
       { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      sigDate
+    );
+    assert.equal(h4Default.signals.some((signal) => signal.secid === 'LKOH'), false);
+    assert.ok(h4Default.modelDataFilteredCount > 0, 'unversioned PIT candidates must be explicitly filtered by default');
+
+    const h4 = evaluateSignalsForDate(
+      ds,
+      'H4',
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
     const lkohH4 = h4.find((s) => s.secid === 'LKOH');
@@ -268,7 +278,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const h4Loss = evaluateSignalsForDate(
       ds,
       'H4',
-      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
     assert.equal(h4Loss.some((s) => s.secid === 'LKOH'), false);
@@ -551,7 +562,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const netCashH4 = evaluateSignalsForDate(
       ds,
       'H4',
-      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
     const lkohNetCash = netCashH4.find((s) => s.secid === 'LKOH');
@@ -580,7 +592,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const negEbitdaH4 = evaluateSignalsForDate(
       ds,
       'H4',
-      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
     assert.equal(negEbitdaH4.some((s) => s.secid === 'LKOH'), false);
@@ -606,7 +619,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const staleH4 = evaluateSignalsForDate(
       ds,
       'H4',
-      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
     assert.equal(staleH4.some((s) => s.secid === 'LKOH'), false);
