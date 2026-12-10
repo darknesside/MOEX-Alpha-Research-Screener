@@ -1353,7 +1353,7 @@ async function fetchMinuteIntradayCandles(
     } catch (error) {
       failedInstruments++;
       const message = error instanceof Error ? error.message : String(error);
-      if (!/HTTP 404 from iss\.moex\.com/i.test(message)) errors.push(`${secid}: ${message}`);
+      errors.push(`${secid}: ${message}`);
       console.warn(`[MOEX] Minute candles failed for ${secid}:`, error);
     }
   });
