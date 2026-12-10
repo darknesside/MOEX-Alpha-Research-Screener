@@ -587,9 +587,9 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
     });
 
     const posBt = btTrades.find((t) => t.deviationValue > 1.5 && t.exitReason === 'CONTRACT_ROLL');
-    const negBt = btTrades.find((t) => t.deviationValue < -1.5 && t.entryDate >= '2024-04-01');
+    const negBt = btTrades.find((t) => t.deviationValue < -1.5 && t.fundingCostBps > 0);
     assert.ok(posBt, 'Должен присутствовать H1-трейд с Z > 0');
-    assert.ok(negBt, 'Должен присутствовать H1-трейд с Z < 0 после idx=62');
+    assert.ok(negBt, 'Должен присутствовать H1-трейд с Z < 0 и положительным РЕПО-фондированием');
     assert.equal(posBt.exitDate, ds.allDates[36], 'H1 backtest must close at the last close before a contract roll');
     // Для Z > 0 (Long Spot + Short Fut) заимствование акций = 0 -> fundingCostBps === 0
     assert.equal(posBt.fundingCostBps, 0);
