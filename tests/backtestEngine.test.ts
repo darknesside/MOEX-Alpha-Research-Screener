@@ -603,7 +603,8 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
         t.secid === 'SBER' &&
         t.deviationValue > 1.5 &&
         t.entryPrice === posBt.entryPrice &&
-        t.pairEntryPrice === posBt.pairEntryPrice
+        t.pairEntryPrice === posBt.pairEntryPrice &&
+        Number(t.deviationValue.toFixed(2)) === Number(posBt.deviationValue.toFixed(2))
     );
     const negPort = port.trades.find(
       (t) =>
@@ -612,7 +613,8 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
         t.secid === 'SBER' &&
         t.deviationValue < -1.5 &&
         t.entryPrice === negBt.entryPrice &&
-        t.pairEntryPrice === negBt.pairEntryPrice
+        t.pairEntryPrice === negBt.pairEntryPrice &&
+        Number(t.deviationValue.toFixed(2)) === Number(negBt.deviationValue.toFixed(2))
     );
     assert.ok(posPort && negPort, 'Оба H1-сигнала должны присутствовать в портфельной симуляции');
     assert.equal(posPort.exitReason, 'CONTRACT_ROLL');
