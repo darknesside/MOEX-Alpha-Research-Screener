@@ -73,6 +73,18 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.ok(sberFutSig.deviationValue > 1.5);
     assert.ok(typeof sberFutSig.paramsSnapshot.keyRatePct === 'number');
     assert.ok(typeof sberFutSig.paramsSnapshot.fairBasisPct === 'number');
+
+    // Legacy continuous futures bars without an exact quarterly ID must be
+    // excluded and reported separately from generic insufficient history.
+    for (const bar of ds.barsBySecid.get('SBRF-FUT') ?? []) bar.contractSecid = null;
+    const rejected = evaluateSignalsWithStats(
+      ds,
+      'H1',
+      { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000 },
+      sigDate
+    );
+    assert.equal(rejected.signals.some((signal) => signal.pairSecid === 'SBRF-FUT'), false);
+    assert.ok(rejected.contractProvenanceFilteredCount > 0);
   });
 
   it('не подменяет отсутствующие секторные данные нулевой доходностью', () => {
