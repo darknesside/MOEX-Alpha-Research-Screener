@@ -902,7 +902,8 @@ export function parseSmartLabUpcomingDividendsHtml(
 
 async function fetchSmartLabDividendsAndPit(
   equitySecids: string[],
-  asOfDateOverride?: string
+  asOfDateOverride?: string,
+  warningDetails: string[] = []
 ): Promise<{
   events: Array<typeof corporateEvents.$inferInsert>;
   pitRows: Array<typeof pitFinancials.$inferInsert>;
@@ -1058,7 +1059,10 @@ async function fetchSmartLabDividendsAndPit(
       todayMsk,
       delistingBySecid
     );
-  } catch {
+  } catch (error) {
+    if (warningDetails.length < 30) {
+      warningDetails.push(`Smart-Lab upcoming dividends: ${error instanceof Error ? error.message : String(error)}`);
+    }
     // Non-fatal: fallback to per-ticker dividend pages
   }
   const upcomingRecordKeys = new Set(upcomingEvents.map((e) => `${e.secid}|${e.recordDate}`));
@@ -1110,8 +1114,10 @@ async function fetchSmartLabDividendsAndPit(
           adjustmentFactor: adjFactor,
         });
       }
-    } catch {
-      // Ignore individual ticker HTML fetch failure cleanly
+    } catch (error) {
+      if (warningDetails.length < 30) {
+        warningDetails.push(`Smart-Lab dividends ${secid}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
 
     // 2. Current Smart-Lab IFRS report-date snapshots (annual /f/y/ + quarterly /f/q/ + LTM).
@@ -1122,21 +1128,27 @@ async function fetchSmartLabDividendsAndPit(
       try {
         const htmlY = await fetchSmartLabWithRetry(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/f/y/`);
         parsedAnnual = parseSmartLabFinancialTable(secid, htmlY);
-      } catch {
-        // Ignore annual fetch failure
+      } catch (error) {
+        if (warningDetails.length < 30) {
+          warningDetails.push(`Smart-Lab annual statements ${secid}: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       try {
         const htmlQ = await fetchSmartLabWithRetry(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/f/q/`);
         parsedQuarterly = parseSmartLabFinancialTable(secid, htmlQ);
-      } catch {
-        // Ignore quarterly fetch failure
+      } catch (error) {
+        if (warningDetails.length < 30) {
+          warningDetails.push(`Smart-Lab quarterly statements ${secid}: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       const merged = mergeSmartLabPitSnapshots([...parsedAnnual, ...parsedQuarterly]).filter(
         (row) => !delistingDate || row.publicationDate <= delistingDate
       );
       pitRows.push(...merged);
-    } catch {
-      // Ignore individual ticker HTML fetch failure cleanly
+    } catch (error) {
+      if (warningDetails.length < 30) {
+        warningDetails.push(`Smart-Lab financial snapshots ${secid}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   });
 
@@ -2602,10 +2614,16 @@ export async function syncLatestFromMoexIss(): Promise<{
     const allEquitySecids = UNIVERSE_SPECS.filter(
       (s) => s.assetType === 'stock' || s.assetType === 'pref'
     ).map((s) => s.secid);
+    const smartLabWarnings: string[] = [];
     const { events, pitRows } = await fetchSmartLabDividendsAndPit(
       allEquitySecids,
-      todayIso
+      todayIso,
+      smartLabWarnings
     );
+    warnings += smartLabWarnings.length;
+    if (smartLabWarnings.length > 0) {
+      errorDetails.push(...smartLabWarnings);
+    }
     if (pitRows.length > 0) {
       const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
       await db.transaction(async (tx) => {
@@ -2719,9 +2737,12 @@ export async function syncLatestFromMoexIss(): Promise<{
 
   invalidateMarketCache();
 
+  const diagnosticSuffix = errorDetails.length > 0
+    ? ` Причины/предупреждения: ${errorDetails.slice(0, 5).join(' | ')}.`
+    : '';
   const summary = sourceReached
-    ? `MOEX ISS и ЦБ РФ: получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, исправлено баров фьючерсов ${provenanceUpdated}, ошибок ${errors}, предупреждений ${warnings}.`
-    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи. Ошибок источников: ${errors}.`;
+    ? `MOEX ISS и ЦБ РФ: получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, исправлено баров фьючерсов ${provenanceUpdated}, ошибок ${errors}, предупреждений ${warnings}.${diagnosticSuffix}`
+    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи. Ошибок источников: ${errors}.${diagnosticSuffix}`;
 
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
