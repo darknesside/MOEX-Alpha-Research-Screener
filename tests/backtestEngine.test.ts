@@ -476,6 +476,34 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
     assert.ok(shortWin, 'Ожидалась короткая сделка 100 -> 50');
     assert.equal(shortWin.grossReturnPct, 50);
 
+    // The final valid signal is retained when its holding window exits exactly
+    // on the last session included in the requested backtest range.
+    const finalWindowTrades = runCanonicalBacktestTrades(dsWin, {
+      strategyCode: 'H2',
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 2, minTurnoverRub: 300_000_000, benchmarkMode: 'sector_index', allowShort: true },
+      dateFrom: dsWin.allDates[0],
+      dateTo: dsWin.allDates[37],
+      trainEndDate: dsWin.allDates[25],
+      commissionBuyBps: 0,
+      commissionSellBps: 0,
+      exchangeFeeBps: 0,
+      futuresContractFeeRub: 0,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 0,
+      slippageModel: 'fixed',
+      slippageBps: 0,
+    });
+    assert.ok(
+      finalWindowTrades.some((trade) =>
+        trade.secid === 'SBER' &&
+        trade.direction === 'Short' &&
+        trade.signalDate === dsWin.allDates[35] &&
+        trade.entryDate === dsWin.allDates[36] &&
+        trade.exitDate === dsWin.allDates[37]
+      ),
+      'сигнал на третьей с конца дате должен закрываться на последней дате окна'
+    );
+
     // 100 -> 150 для Short должно давать -50% (а не -33.33%)
     const dsLoss = createTestMarketDataset({
       sessionsCount: 70,
@@ -547,32 +575,6 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
       minTurnoverRub: 300_000_000,
       skipDividendCutoffDays: 2,
     };
-
-    // A signal on the penultimate available session must still be executable
-    // when its one-session holding period exits on the final available close.
-    const finalSessionTrades = runCanonicalBacktestTrades(ds, {
-      strategyCode: 'H1',
-      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 1, minTurnoverRub: 300_000_000, skipDividendCutoffDays: 2 },
-      dateFrom: ds.allDates[0],
-      dateTo: ds.allDates[36],
-      trainEndDate: ds.allDates[25],
-      commissionBuyBps: 0,
-      commissionSellBps: 0,
-      exchangeFeeBps: 0,
-      futuresContractFeeRub: 0,
-      fundingMode: 'fixed',
-      fundingRateAnnualPct: 0,
-      slippageModel: 'fixed',
-      slippageBps: 0,
-    });
-    assert.ok(
-      finalSessionTrades.some((trade) =>
-        trade.signalDate === ds.allDates[35] &&
-        trade.entryDate === ds.allDates[36] &&
-        trade.exitDate === ds.allDates[36]
-      ),
-      'последняя доступная сессия должна учитываться как допустимая дата выхода'
-    );
 
     const btTrades = runCanonicalBacktestTrades(ds, {
       strategyCode: 'H1',
