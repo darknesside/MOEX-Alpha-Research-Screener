@@ -21,6 +21,36 @@ export function resolveTradeClass(
   return 'SINGLE';
 }
 
+/** Returns the direction of the primary leg in an H1/H7 pair. */
+export function getPairPrimaryLegDirection(strategyCode: string, deviationValue: number): 'Long' | 'Short' {
+  if (strategyCode === 'H1') return getH1LegDirections(deviationValue).spotDirection;
+  return deviationValue > 0 ? 'Short' : 'Long';
+}
+
+/** Validates the minimum actual inputs required to open a new pair trade. */
+export function validatePairTradeEntry(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  pairSecid?: string | null;
+  pairEntryPrice?: number | null;
+  deviationValue?: number | null;
+  hedgeRatio?: number | null;
+}): string | null {
+  if (params.direction !== 'Pair / Spread') return null;
+  if (!params.pairSecid) return 'Для парной сделки не указан инструмент второй ноги.';
+  if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) {
+    return 'Для новой парной сделки обязательна фактическая цена входа второй ноги.';
+  }
+  if (!Number.isFinite(params.deviationValue)) {
+    return 'Для новой парной сделки обязательно исходное отклонение сигнала.';
+  }
+  if (params.strategyCode === 'H7' &&
+    (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)) {
+    return 'Для H7 обязателен положительный hedge ratio.';
+  }
+  return null;
+}
+
 /**
  * Единое правило направления ног для базисного арбитража H1:
  * - Z > 0 (фьючерс дорогой относительно spot+carry): Long акция + Short фьючерс (`sign = +1`);
