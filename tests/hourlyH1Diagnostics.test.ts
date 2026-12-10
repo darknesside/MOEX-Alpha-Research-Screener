@@ -35,9 +35,11 @@ describe('hourly H1 research diagnostics', () => {
       lookbackBars: 20,
       zScoreThreshold: 2,
       minHourlyTurnoverRub: 20_000_000,
-    }, new Date('2026-12-09T10:00:00Z'));
+    }, new Date('2026-12-10T02:00:00Z'));
 
     assert.equal(result.mode, 'research_only');
+    // MOEX timestamps are Moscow local time (UTC+3), independent of host timezone.
+    assert.equal(result.dataAgeMinutes, 60);
     assert.equal(result.timeframe, '1h');
     assert.equal(result.synchronizedPairs, 1);
     assert.equal(result.zScoreThresholdPassed, 1);
