@@ -265,11 +265,29 @@ export function runPortfolioSimulation(
       brokerBorrowSpreadPct
     );
     for (const pos of openPositions) {
-      if (today > pos.lastFundingDate) {
+      const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
+      const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
+      const h1ContractBoundary = pos.strategyCode === 'H1' && Boolean(pos.pairSecid) &&
+        (!spotBar?.isValid || !pairBar?.isValid || !pairBar.contractSecid ||
+          pairBar.contractSecid !== pos.pairContractSecid);
+      // A roll/missing-leg exit is executed at the last jointly observed close.
+      // Do not charge overnight funding after that close merely because the
+      // boundary is discovered on a later session.
+      const fundingAccrualDate = h1ContractBoundary ? pos.lastMarkDate : today;
+      if (fundingAccrualDate > pos.lastFundingDate) {
+        const fundingRatePct = fundingAccrualDate === today
+          ? todayFundingRatePct
+          : resolveEffectiveFundingRatePct(
+            dataset,
+            fundingAccrualDate,
+            fundingMode,
+            fixedFundingRatePct,
+            brokerBorrowSpreadPct
+          );
         const deltaCalDays = Math.max(
           1,
           Math.round(
-            (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${pos.lastFundingDate}T00:00:00Z`)) /
+            (Date.parse(`${fundingAccrualDate}T00:00:00Z`) - Date.parse(`${pos.lastFundingDate}T00:00:00Z`)) /
               86400_000
           )
         );
@@ -282,14 +300,14 @@ export function runPortfolioSimulation(
         if (borrowFraction > 0) {
           const dailyFundingRub =
             pos.notionalRub *
-            (todayFundingRatePct / 100) *
+            (fundingRatePct / 100) *
             (deltaCalDays / 365) *
             borrowFraction;
           pos.accruedFundingRub += dailyFundingRub;
           cashRub -= dailyFundingRub;
           totalFundingRub += dailyFundingRub;
         }
-        pos.lastFundingDate = today;
+        pos.lastFundingDate = fundingAccrualDate;
       }
     }
 
