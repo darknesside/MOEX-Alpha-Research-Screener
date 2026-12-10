@@ -231,6 +231,27 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0006_finite_positive_adjusted_close.sql');
     }
 
+
+    const requestHashColumn = await client.query<{ has_column: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'research_experiments'
+           AND column_name = 'request_params_hash'
+       ) AS has_column`,
+    );
+    if (!requestHashColumn.rows[0]?.has_column) {
+      const requestHashSql = await readFile(
+        new URL('./migrations/0007_research_experiment_request_hash.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(requestHashSql);
+      console.info('Applied database migration: 0007_research_experiment_request_hash.sql');
+    } else {
+      console.info('Database migration already applied: 0007_research_experiment_request_hash.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
