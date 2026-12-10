@@ -410,6 +410,7 @@ describe('Движок бэктестинга и оптимизатор сетк
         portfolioTrade.status === 'CLOSED' &&
         portfolioTrade.signalDate === trade.signalDate &&
         portfolioTrade.entryDate === trade.entryDate &&
+        portfolioTrade.exitDate === trade.exitDate &&
         portfolioTrade.secid === trade.secid &&
         portfolioTrade.pairSecid === trade.pairSecid &&
         portfolioTrade.direction === 'Pair / Spread'
@@ -420,6 +421,7 @@ describe('Движок бэктестинга и оптимизатор сетк
       trade.status === 'CLOSED' &&
       trade.signalDate === h7ParityTrade!.signalDate &&
       trade.entryDate === h7ParityTrade!.entryDate &&
+      trade.exitDate === h7ParityTrade!.exitDate &&
       trade.secid === h7ParityTrade!.secid &&
       trade.pairSecid === h7ParityTrade!.pairSecid
     )!;
