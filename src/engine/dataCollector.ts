@@ -28,6 +28,7 @@ import {
 import { pitPeriodRank } from './moexCalendar.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
+import { recordSmartLabFetchIssue, shouldRetrySmartLabFetch } from './smartLabDiagnostics.ts';
 
 /** Preserve the PostgreSQL diagnostic hidden behind Drizzle's "Failed query" wrapper. */
 function formatSyncError(error: unknown): string {
@@ -942,7 +943,8 @@ export function parseSmartLabUpcomingDividendsHtml(
 async function fetchSmartLabDividendsAndPit(
   equitySecids: string[],
   asOfDateOverride?: string,
-  warningDetails: string[] = []
+  warningDetails: string[] = [],
+  unavailableDetails: string[] = []
 ): Promise<{
   events: Array<typeof corporateEvents.$inferInsert>;
   pitRows: Array<typeof pitFinancials.$inferInsert>;
@@ -1076,7 +1078,8 @@ async function fetchSmartLabDividendsAndPit(
   const fetchSmartLabWithRetry = async (url: string): Promise<string> => {
     try {
       return await fetchAllowlistedText(url, { timeoutMs: 15000 });
-    } catch {
+    } catch (error) {
+      if (!shouldRetrySmartLabFetch(error)) throw error;
       await new Promise((r) => setTimeout(r, 450));
       return await fetchAllowlistedText(url, { timeoutMs: 15000 });
     }
@@ -1099,9 +1102,7 @@ async function fetchSmartLabDividendsAndPit(
       delistingBySecid
     );
   } catch (error) {
-    if (warningDetails.length < 30) {
-      warningDetails.push(`Smart-Lab upcoming dividends: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    recordSmartLabFetchIssue('Smart-Lab upcoming dividends', error, warningDetails, unavailableDetails);
     // Non-fatal: fallback to per-ticker dividend pages
   }
   const upcomingRecordKeys = new Set(upcomingEvents.map((e) => `${e.secid}|${e.recordDate}`));
@@ -1154,9 +1155,7 @@ async function fetchSmartLabDividendsAndPit(
         });
       }
     } catch (error) {
-      if (warningDetails.length < 30) {
-        warningDetails.push(`Smart-Lab dividends ${secid}: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      recordSmartLabFetchIssue(`Smart-Lab dividends ${secid}`, error, warningDetails, unavailableDetails);
     }
 
     // 2. Current Smart-Lab IFRS report-date snapshots (annual /f/y/ + quarterly /f/q/ + LTM).
@@ -1168,26 +1167,20 @@ async function fetchSmartLabDividendsAndPit(
         const htmlY = await fetchSmartLabWithRetry(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/f/y/`);
         parsedAnnual = parseSmartLabFinancialTable(secid, htmlY);
       } catch (error) {
-        if (warningDetails.length < 30) {
-          warningDetails.push(`Smart-Lab annual statements ${secid}: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        recordSmartLabFetchIssue(`Smart-Lab annual statements ${secid}`, error, warningDetails, unavailableDetails);
       }
       try {
         const htmlQ = await fetchSmartLabWithRetry(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/f/q/`);
         parsedQuarterly = parseSmartLabFinancialTable(secid, htmlQ);
       } catch (error) {
-        if (warningDetails.length < 30) {
-          warningDetails.push(`Smart-Lab quarterly statements ${secid}: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        recordSmartLabFetchIssue(`Smart-Lab quarterly statements ${secid}`, error, warningDetails, unavailableDetails);
       }
       const merged = mergeSmartLabPitSnapshots([...parsedAnnual, ...parsedQuarterly]).filter(
         (row) => !delistingDate || row.publicationDate <= delistingDate
       );
       pitRows.push(...merged);
     } catch (error) {
-      if (warningDetails.length < 30) {
-        warningDetails.push(`Smart-Lab financial snapshots ${secid}: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      recordSmartLabFetchIssue(`Smart-Lab financial snapshots ${secid}`, error, warningDetails, unavailableDetails);
     }
   });
 
@@ -2654,14 +2647,17 @@ export async function syncLatestFromMoexIss(): Promise<{
       (s) => s.assetType === 'stock' || s.assetType === 'pref'
     ).map((s) => s.secid);
     const smartLabWarnings: string[] = [];
+    const smartLabUnavailable: string[] = [];
     const { events, pitRows } = await fetchSmartLabDividendsAndPit(
       allEquitySecids,
       todayIso,
-      smartLabWarnings
+      smartLabWarnings,
+      smartLabUnavailable
     );
     warnings += smartLabWarnings.length;
-    if (smartLabWarnings.length > 0) {
-      errorDetails.push(...smartLabWarnings);
+    if (smartLabWarnings.length > 0) errorDetails.push(...smartLabWarnings);
+    if (smartLabUnavailable.length > 0) {
+      errorDetails.push(`Smart-Lab: ${smartLabUnavailable.length} страниц/разделов вернули HTTP 404 (данные не опубликованы для этих тикеров): ${smartLabUnavailable.slice(0, 3).join(' | ')}`);
     }
     if (pitRows.length > 0) {
       const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
