@@ -201,6 +201,7 @@ export function resolveTradePnlQuality(params: {
   hedgeRatio?: number | null;
   primaryQuantity?: number | null;
   pairQuantity?: number | null;
+  referenceNotionalRub?: number | null;
 }): TradePnlQuality {
   if (params.direction !== 'Pair / Spread') return 'EXACT';
   if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
@@ -208,6 +209,7 @@ export function resolveTradePnlQuality(params: {
   if (!Number.isFinite(params.deviationValue)) return 'INCOMPLETE';
   if (!Number.isInteger(params.primaryQuantity) || (params.primaryQuantity ?? 0) <= 0) return 'INCOMPLETE';
   if (!Number.isInteger(params.pairQuantity) || (params.pairQuantity ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.referenceNotionalRub) || (params.referenceNotionalRub ?? 0) <= 0) return 'INCOMPLETE';
   if (params.strategyCode === 'H7' &&
     (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)) return 'INCOMPLETE';
   return 'EXACT';
