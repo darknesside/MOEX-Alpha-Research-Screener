@@ -150,26 +150,40 @@ function computeBetaAndCorr(x: number[], y: number[]): { beta: number; corr: num
   return { beta: Math.max(-2, Math.min(3, beta)), corr };
 }
 
-function getAvgTurnover(bars: BarPoint[], idx: number, window = 20): number {
-  const start = Math.max(0, idx - window + 1);
-  let sum = 0;
-  let cnt = 0;
-  for (let i = start; i <= idx; i++) {
-    sum += bars[i].turnoverRub;
-    cnt++;
+/** Average turnover over the requested calendar-bar window, using valid observations only. */
+export function getAvgTurnover(bars: BarPoint[], idx: number, window = 20): number {
+  if (!Number.isInteger(idx) || idx < 0 || idx >= bars.length || !Number.isFinite(window) || window <= 0) {
+    return 0;
   }
-  return cnt > 0 ? sum / cnt : 0;
+  const start = Math.max(0, idx - Math.floor(window) + 1);
+  let sum = 0;
+  let count = 0;
+  for (let i = start; i <= idx; i++) {
+    const bar = bars[i];
+    if (!bar?.isValid || !Number.isFinite(bar.turnoverRub) || bar.turnoverRub < 0) continue;
+    sum += bar.turnoverRub;
+    count++;
+  }
+  return count > 0 ? sum / count : 0;
 }
 
-/** Отношение текущего дневного оборота к среднему обороту за предыдущие 40 сессий. */
+/** Current turnover divided by the mean of up to 40 prior valid observations. */
 export function getTurnoverRatio40d(bars: BarPoint[], idx: number): number {
+  if (!Number.isInteger(idx) || idx < 0 || idx >= bars.length) return 0;
+  const current = bars[idx];
+  if (!current?.isValid || !Number.isFinite(current.turnoverRub) || current.turnoverRub < 0) return 0;
   if (idx < 40) return 1.0;
   let sum = 0;
+  let count = 0;
   for (let i = idx - 40; i < idx; i++) {
-    sum += bars[i].turnoverRub;
+    const bar = bars[i];
+    if (!bar?.isValid || !Number.isFinite(bar.turnoverRub) || bar.turnoverRub < 0) continue;
+    sum += bar.turnoverRub;
+    count++;
   }
-  const avg = sum / 40;
-  return avg > 0 ? bars[idx].turnoverRub / avg : 1.0;
+  if (count === 0) return 0;
+  const avg = sum / count;
+  return avg > 0 ? current.turnoverRub / avg : 0;
 }
 
 /** Средний истинный диапазон ATR(period) в процентах от скорректированной цены закрытия. */
