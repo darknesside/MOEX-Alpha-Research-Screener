@@ -1007,6 +1007,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     const notionalRub = Number(body.notionalRub);
     const signalId = body.signalId ? Number(body.signalId) : null;
     const pairSecid = body.pairSecid ? String(body.pairSecid).trim().slice(0, 40) : null;
+    const plannedPairEntryPrice = body.plannedPairEntryPrice != null ? Number(body.plannedPairEntryPrice) : null;
     const pairEntryPrice = body.pairEntryPrice != null ? Number(body.pairEntryPrice) : null;
     const primaryQuantity = body.primaryQuantity != null ? Number(body.primaryQuantity) : null;
     const pairQuantity = body.pairQuantity != null ? Number(body.pairQuantity) : null;
@@ -1028,6 +1029,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       actualEntryPrice <= 0 ||
       !Number.isFinite(notionalRub) ||
       notionalRub < 1000 ||
+      (plannedPairEntryPrice !== null && (!Number.isFinite(plannedPairEntryPrice) || plannedPairEntryPrice <= 0)) ||
       (pairEntryPrice !== null && (!Number.isFinite(pairEntryPrice) || pairEntryPrice <= 0)) ||
       (primaryQuantity !== null && (!Number.isInteger(primaryQuantity) || primaryQuantity <= 0)) ||
       (pairQuantity !== null && (!Number.isInteger(pairQuantity) || pairQuantity <= 0)) ||
@@ -1054,7 +1056,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     const resolvedHedgeRatio = hedgeRatio ??
       (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
     const pairEntryError = validatePairTradeEntry({
-      strategyCode, direction, pairSecid, pairEntryPrice,
+      strategyCode, direction, pairSecid, pairEntryPrice, plannedPairEntryPrice,
       deviationValue: resolvedDeviationValue, hedgeRatio: resolvedHedgeRatio,
       primaryQuantity, pairQuantity,
     });
@@ -1097,7 +1099,18 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       primaryDirection === 'Short'
         ? (plannedEntryPrice - actualEntryPrice) / plannedEntryPrice
         : (actualEntryPrice - plannedEntryPrice) / plannedEntryPrice;
-    const slippageRub = Number((notionalRub * rawSlipRatio).toFixed(2));
+    let entrySlippageRub = notionalRub * rawSlipRatio;
+    if (direction === 'Pair / Spread' && primaryQuantity !== null && pairQuantity !== null &&
+      pairEntryPrice !== null && plannedPairEntryPrice !== null) {
+      const pairDirection = primaryDirection === 'Long' ? 'Short' : 'Long';
+      const pairSlipRatio = pairDirection === 'Short'
+        ? (plannedPairEntryPrice - pairEntryPrice) / plannedPairEntryPrice
+        : (pairEntryPrice - plannedPairEntryPrice) / plannedPairEntryPrice;
+      entrySlippageRub =
+        primaryQuantity * actualEntryPrice * rawSlipRatio +
+        pairQuantity * pairEntryPrice * pairSlipRatio;
+    }
+    const slippageRub = Number(entrySlippageRub.toFixed(2));
 
     const [created] = await db
       .insert(paperTrades)
@@ -1112,6 +1125,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
         entryDate,
         plannedEntryPrice,
         actualEntryPrice,
+        plannedPairEntryPrice,
         pairEntryPrice,
         ...executionTimes,
         primaryQuantity,
