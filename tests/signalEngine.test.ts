@@ -266,11 +266,13 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const lkohH4 = h4.find((s) => s.secid === 'LKOH');
     assert.ok(lkohH4);
     assert.equal(lkohH4.direction, 'Long');
+    assert.equal(lkohH4.paramsSnapshot.pitDateSemantics, 'SMARTLAB_REPORT_DATE_UNVERIFIED');
     assert.equal(lkohH4.paramsSnapshot.pitSourceVersioned, false);
     assert.equal(lkohH4.paramsSnapshot.strictPitVerified, false);
     assert.equal(lkohH4.paramsSnapshot.epsAssumedUnchangedSinceReport, true);
     assert.equal(lkohH4.paramsSnapshot.pitReportingFrequency, 'nine_month');
     assert.ok(typeof lkohH4.paramsSnapshot.pitSnapshotsAfterDeduplication === 'number');
+    assert.ok(lkohH4.riskNotes.some((note) => note.includes('Дата «Дата отчёта» не подтверждает момент публичного раскрытия')));
     assert.ok(lkohH4.riskNotes.some((note) => note.includes('строгий PIT не подтверждён')));
     assert.ok(lkohH4.riskNotes.some((note) => note.includes('неизменной EPS')));
     // Будущий PIT-снимок не должен протекать в сигнал на sigDate
