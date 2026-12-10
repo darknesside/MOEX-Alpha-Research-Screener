@@ -219,6 +219,7 @@ export const researchExperiments = pgTable('research_experiments', {
   strategyVersion: text('strategy_version').notNull(),
   paramsJson: jsonb('params_json').notNull(),
   paramsHash: text('params_hash').notNull(),
+  requestParamsHash: text('request_params_hash'),
   dateFrom: text('date_from').notNull(),
   dateTo: text('date_to').notNull(),
   trainEndDate: text('train_end_date').notNull(),

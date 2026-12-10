@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { and, asc, count, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import { runDatabaseMigrations } from './src/db/migrate.ts';
 import {
@@ -55,6 +55,7 @@ import { evaluateMinuteH1Diagnostics } from './src/engine/minuteH1Diagnostics.ts
 import { evaluateFuturesRolloverDiagnostics } from './src/engine/futuresRolloverDiagnostics.ts';
 import {
   hashBacktestParams,
+  hashBacktestParamsLegacy,
   runBacktestOnDataset,
   runGridSearchOptimization,
 } from './src/engine/backtestEngine.ts';
@@ -550,12 +551,22 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
       return res.status(404).json({ error: '╨Т╤Л╨▒╤А╨░╨╜╨╜╨░╤П ╤Б╤В╤А╨░╤В╨╡╨│╨╕╤П ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜╨░.' });
     }
 
-    const paramsHash = hashBacktestParams(body);
+    const requestParamsHash = hashBacktestParams(body);
+    const legacyParamsHash = hashBacktestParamsLegacy(body);
     const prevMatches = await db
       .select()
       .from(researchExperiments)
       .where(and(
-        eq(researchExperiments.paramsHash, paramsHash),
+        or(
+          eq(researchExperiments.requestParamsHash, requestParamsHash),
+          and(
+            isNull(researchExperiments.requestParamsHash),
+            or(
+              eq(researchExperiments.paramsHash, legacyParamsHash),
+              eq(researchExperiments.paramsHash, requestParamsHash),
+            ),
+          ),
+        ),
         or(eq(researchExperiments.userUid, req.user!.uid), eq(researchExperiments.userUid, 'default-workspace'), eq(researchExperiments.userUid, 'system-seed'))
       ))
       .orderBy(desc(researchExperiments.createdAt))
@@ -620,6 +631,7 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
       strategyVersion: result.strategyVersion,
       paramsJson: result.params,
       paramsHash: result.paramsHash,
+      requestParamsHash,
       dateFrom: result.dateFrom,
       dateTo: result.dateTo,
       trainEndDate: result.trainEndDate,

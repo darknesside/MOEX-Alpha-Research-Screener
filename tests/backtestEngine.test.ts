@@ -11,6 +11,7 @@ import {
   estimateEffectiveSampleSize,
   computeSlippageBpsPerSide,
   hashBacktestParams,
+  hashBacktestParamsLegacy,
   resolveEffectiveFundingRatePct,
   runBacktestOnDataset,
   recommendBacktestStatus,
@@ -168,6 +169,11 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.equal(h1.length, 14);
     assert.equal(h1, h2);
     assert.notEqual(h1, h3);
+    assert.equal(
+      hashBacktestParamsLegacy(baseReq),
+      hashBacktestParamsLegacy({ ...baseReq, multipleTestingTrials: 12, commissionStressMaxBps: 40 }),
+      'legacy hash must remain compatible with experiments created before result options were added'
+    );
 
     const effectiveDefaults = hashBacktestParams({
       ...baseReq,
