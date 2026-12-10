@@ -987,6 +987,15 @@ function executeTradeCore(
         req.slippageBps,
         sig.avgTurnoverRub
       );
+      const exitSlipPerSide = resolveBacktestExitSlippageBps(
+        dataset,
+        req.strategyCode,
+        sig.secid,
+        sig.pairSecid,
+        exitDate,
+        req.slippageModel,
+        req.slippageBps
+      );
 
       const costs = calcTradeExecutionCosts({
         strategyCode: req.strategyCode,
@@ -999,6 +1008,7 @@ function executeTradeCore(
         exchangeFeeBps: req.exchangeFeeBps,
         futuresContractFeeRub: req.futuresContractFeeRub,
         slippageBpsPerSide: slipPerSide,
+        exitSlippageBpsPerSide: exitSlipPerSide,
       });
 
       // Daily overnight REPO funding accrual matching calendar days and daily CBR Key Rate
