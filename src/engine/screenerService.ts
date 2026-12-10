@@ -27,6 +27,8 @@ import { validateH7ResearchUniverse } from './h7ResearchValidation.ts';
 import { validateH1DividendFairBasis } from './h1DividendFairValue.ts';
 import { validateH4EarningsSensitivity } from './h4EarningsSensitivity.ts';
 import { calcTradeExecutionCosts, computeTradeBorrowFraction } from './tradeAccounting.ts';
+import { getScreenerSettings } from './screenerSettings.ts';
+
 
 /** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
 function getNextBusinessDate(dateStr: string): string {
@@ -99,6 +101,25 @@ export function resolveTickerVerificationStatus(
   return strategyStatus;
 }
 
+export function isResearchOnlyStrategy(strategy: { isClosed: boolean; status: string }): boolean {
+  return strategy.isClosed || strategy.status === 'Archived';
+}
+
+export function shouldEvaluateScreenerStrategy(
+  strategy: { isClosed: boolean; status: string },
+  includeArchivedStrategies: boolean
+): boolean {
+  return includeArchivedStrategies || !isResearchOnlyStrategy(strategy);
+}
+
+export function resolveScreenerVerificationStatus(
+  researchOnly: boolean,
+  strategyStatus: string,
+  evidence: ReturnType<typeof resolveTickerHistoricalEvidence>
+): string {
+  return researchOnly ? 'Research only' : resolveTickerVerificationStatus(strategyStatus, evidence);
+}
+
 let refreshLock: Promise<{ signalDate: string; signalsGenerated: number }> | null = null;
 
 /**
@@ -140,6 +161,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       18.0,
       2.5
     );
+    const { includeArchivedStrategies } = await getScreenerSettings();
     const generatedRows: Array<typeof screenerSignals.$inferInsert> = [];
     const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; temporalGapFilteredCount: number; staleFxObservationCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; strategyOosMeanNetReturnPct: number; oosTickerValidatedCount: number; positiveOosTickerCount: number; signalsWithPositiveOosEvidence: number }> = [];
 
@@ -163,8 +185,9 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         slippageBps: 3.0,
       });
 
-      const recommendedStatus = strat.isClosed ? 'Archived' : histBt.recommendedStatus;
-      if (strat.recommendedStatus !== recommendedStatus) {
+      const researchOnly = isResearchOnlyStrategy(strat);
+      const recommendedStatus = researchOnly ? strat.recommendedStatus : histBt.recommendedStatus;
+      if (!researchOnly && strat.recommendedStatus !== recommendedStatus) {
         await db
           .update(strategies)
           .set({ recommendedStatus, updatedAt: new Date() })
@@ -173,73 +196,77 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       }
       const signalStrategyStatus = resolveSignalStrategyStatus(
         strat.status,
-        strat.recommendedStatus,
+        recommendedStatus,
         strat.statusEvidenceExperimentCode
       );
 
-      const existingSeedExp = await db
-        .select({ id: researchExperiments.id })
-        .from(researchExperiments)
-        .where(
-          and(
-            eq(researchExperiments.strategyCode, strat.code),
-            eq(researchExperiments.userUid, 'system-seed')
+      // Keep archived seed experiments immutable. The in-memory backtest above is
+      // still used as research evidence, but archived records are never rewritten.
+      if (!researchOnly) {
+        const existingSeedExp = await db
+          .select({ id: researchExperiments.id })
+          .from(researchExperiments)
+          .where(
+            and(
+              eq(researchExperiments.strategyCode, strat.code),
+              eq(researchExperiments.userUid, 'system-seed')
+            )
           )
-        )
-        .limit(1);
+          .limit(1);
 
-      if (existingSeedExp.length === 0) {
-        await db
-          .insert(researchExperiments)
-          .values({
-            experimentCode: histBt.experimentCode,
-            strategyCode: strat.code,
-            strategyVersion: strat.version,
-            paramsJson: params,
-            paramsHash: histBt.paramsHash,
-            dateFrom: firstDate,
-            dateTo: latestDate,
-            trainEndDate: '2024-12-31',
-            instrumentsCount: histBt.instrumentsCount,
-            tradesCount: histBt.tradesCount,
-            commissionBps: 3.45,
-            slippageModel: 'liquidity',
-            slippageBps: 3.0,
-            trainMetrics: histBt.trainMetrics,
-            testMetrics: histBt.testMetrics,
-            yearlyBreakdown: histBt.yearlyBreakdown,
-            tickerBreakdown: histBt.tickerBreakdown,
-            costSensitivity: histBt.costSensitivity,
-            withoutBestTrades: histBt.withoutBestTrades,
-            status: recommendedStatus,
-            confirmationChecklist: histBt.confirmationChecklist,
-            isNegativeResult: histBt.isNegativeResult,
-            notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
-            userUid: 'system-seed',
-          })
-          .onConflictDoNothing();
-      } else {
-        await db
-          .update(researchExperiments)
-          .set({
-            dateTo: latestDate,
-            instrumentsCount: histBt.instrumentsCount,
-            tradesCount: histBt.tradesCount,
-            trainMetrics: histBt.trainMetrics,
-            testMetrics: histBt.testMetrics,
-            yearlyBreakdown: histBt.yearlyBreakdown,
-            tickerBreakdown: histBt.tickerBreakdown,
-            costSensitivity: histBt.costSensitivity,
-            withoutBestTrades: histBt.withoutBestTrades,
-            status: recommendedStatus,
-            confirmationChecklist: histBt.confirmationChecklist,
-            isNegativeResult: histBt.isNegativeResult,
-            notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
-          })
-          .where(eq(researchExperiments.id, existingSeedExp[0].id));
+        if (existingSeedExp.length === 0) {
+          await db
+            .insert(researchExperiments)
+            .values({
+              experimentCode: histBt.experimentCode,
+              strategyCode: strat.code,
+              strategyVersion: strat.version,
+              paramsJson: params,
+              paramsHash: histBt.paramsHash,
+              dateFrom: firstDate,
+              dateTo: latestDate,
+              trainEndDate: '2024-12-31',
+              instrumentsCount: histBt.instrumentsCount,
+              tradesCount: histBt.tradesCount,
+              commissionBps: 3.45,
+              slippageModel: 'liquidity',
+              slippageBps: 3.0,
+              trainMetrics: histBt.trainMetrics,
+              testMetrics: histBt.testMetrics,
+              yearlyBreakdown: histBt.yearlyBreakdown,
+              tickerBreakdown: histBt.tickerBreakdown,
+              costSensitivity: histBt.costSensitivity,
+              withoutBestTrades: histBt.withoutBestTrades,
+              status: recommendedStatus,
+              confirmationChecklist: histBt.confirmationChecklist,
+              isNegativeResult: histBt.isNegativeResult,
+              notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
+              userUid: 'system-seed',
+            })
+            .onConflictDoNothing();
+        } else {
+          await db
+            .update(researchExperiments)
+            .set({
+              dateTo: latestDate,
+              instrumentsCount: histBt.instrumentsCount,
+              tradesCount: histBt.tradesCount,
+              trainMetrics: histBt.trainMetrics,
+              testMetrics: histBt.testMetrics,
+              yearlyBreakdown: histBt.yearlyBreakdown,
+              tickerBreakdown: histBt.tickerBreakdown,
+              costSensitivity: histBt.costSensitivity,
+              withoutBestTrades: histBt.withoutBestTrades,
+              status: recommendedStatus,
+              confirmationChecklist: histBt.confirmationChecklist,
+              isNegativeResult: histBt.isNegativeResult,
+              notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
+            })
+            .where(eq(researchExperiments.id, existingSeedExp[0].id));
+        }
       }
 
-      if (strat.isClosed || strat.status === 'Archived') continue;
+      if (!shouldEvaluateScreenerStrategy(strat, includeArchivedStrategies)) continue;
 
       // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening.
       // Keep the full filter funnel so "zero signals" can be explained rather than guessed.
@@ -347,7 +374,8 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           histMeanNetReturnPct: Number(histMeanNet.toFixed(2)),
           histWinRatePct: Number(histWinRate.toFixed(1)),
           sampleSize,
-          verificationStatus: resolveTickerVerificationStatus(signalStrategyStatus, evidence),
+          verificationStatus: resolveScreenerVerificationStatus(researchOnly, signalStrategyStatus, evidence),
+          researchOnly,
           dataQualityFlag: sig.dataQualityFlag,
           reasonSummary: sig.reasonSummary,
           paramsSnapshot: {
@@ -552,6 +580,7 @@ export function buildTelegramDigestText(
     closePrice: number;
     expectedNetReturnPct: number;
     verificationStatus: string;
+    researchOnly?: boolean;
     signalDate: string;
     plannedEntryDate: string;
   }>,
@@ -560,6 +589,7 @@ export function buildTelegramDigestText(
   latestKeyRatePct?: number | null
 ): string {
   const filtered = signals
+    .filter((s) => !s.researchOnly)
     .filter((s) => s.signalStrength >= minStrength)
     .filter((s) => !onlyOosConfirmed || s.verificationStatus === 'OOS Confirmed');
 

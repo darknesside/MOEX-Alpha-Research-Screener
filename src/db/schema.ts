@@ -243,6 +243,13 @@ export const researchExperiments = pgTable('research_experiments', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+/** Persisted opt-in for including archived hypotheses in the screener. */
+export const screenerSettings = pgTable('screener_settings', {
+  id: serial('id').primaryKey(),
+  includeArchivedStrategies: boolean('include_archived_strategies').notNull().default(false),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 /** Активные и исторические сигналы ежедневного скринера по закрытию сессии. */
 export const screenerSignals = pgTable('screener_signals', {
   id: serial('id').primaryKey(),
@@ -266,6 +273,7 @@ export const screenerSignals = pgTable('screener_signals', {
   histWinRatePct: doublePrecision('hist_win_rate_pct').notNull(),
   sampleSize: integer('sample_size').notNull(),
   verificationStatus: text('verification_status').notNull(),
+  researchOnly: boolean('research_only').notNull().default(false),
   dataQualityFlag: text('data_quality_flag').notNull().default('OK'),
   reasonSummary: text('reason_summary').notNull(),
   paramsSnapshot: jsonb('params_snapshot').notNull(),

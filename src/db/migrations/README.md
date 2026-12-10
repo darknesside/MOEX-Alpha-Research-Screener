@@ -32,3 +32,8 @@ No manual SQL execution is required for normal upgrades.
 Detection logic lives in `migrate.ts` and checks the live schema before applying
 each migration. Future migrations should prefer an explicit version table (see
 project roadmap) instead of expanding feature detection further.
+
+
+### 0008 — persistent research-strategy screener toggle
+
+Creates the singleton `screener_settings` row store with `include_archived_strategies=false` by default and adds `screener_signals.research_only`. Existing operational signals remain `false`; archived hypotheses remain closed and are only evaluated when the explicit setting is enabled.

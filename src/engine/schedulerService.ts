@@ -2,7 +2,7 @@
  * @file Ежедневный фоновый планировщик EOD-обновления (после 19:05 МСК по будням):
  * догружает свежие бары MOEX ISS и ЦБ РФ, прогревает кэш, пересчитывает скринер и отправляет сводку в Telegram.
  */
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { alertSettings, ingestionLogs, screenerSignals } from '../db/schema.ts';
 import { SchedulerStatusRow } from '../types/quant.ts';
@@ -214,7 +214,7 @@ export async function runSchedulerCycleNow(sendTelegram = true): Promise<{
         const activeSignals = await db
           .select()
           .from(screenerSignals)
-          .where(eq(screenerSignals.isActive, true))
+          .where(and(eq(screenerSignals.isActive, true), eq(screenerSignals.researchOnly, false)))
           .orderBy(desc(screenerSignals.signalStrength));
 
         const latestKeyRatePct =

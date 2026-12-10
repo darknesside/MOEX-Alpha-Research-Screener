@@ -38,6 +38,7 @@ export interface ScreenerSignalRow {
   histWinRatePct: number;
   sampleSize: number;
   verificationStatus: string;
+  researchOnly: boolean;
   dataQualityFlag: string;
   reasonSummary: string;
   paramsSnapshot?: Record<string, unknown>;
@@ -199,6 +200,8 @@ export function ScreenerView({
   onNavigateToBacktest,
   brokerTariffId: controlledBrokerTariffId,
   onChangeBrokerTariff,
+  includeArchivedStrategies,
+  onChangeIncludeArchivedStrategies,
 }: {
   signals: ScreenerSignalRow[];
   signalDate: string;
@@ -211,12 +214,15 @@ export function ScreenerView({
   onNavigateToBacktest?: () => void;
   brokerTariffId?: string;
   onChangeBrokerTariff?: (id: string) => void;
+  includeArchivedStrategies: boolean;
+  onChangeIncludeArchivedStrategies: (enabled: boolean) => void;
 }) {
   const [search, setSearch] = useState('');
   const [strategyFilter, setStrategyFilter] = useState('ALL');
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [directionFilter, setDirectionFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [researchFilter, setResearchFilter] = useState<'ALL' | 'OPERATIONAL' | 'RESEARCH'>('ALL');
   const [minStrength, setMinStrength] = useState(0);
   const [minTurnoverBln, setMinTurnoverBln] = useState(0);
   const [maxHoldDays, setMaxHoldDays] = useState(30);
@@ -275,6 +281,8 @@ export function ScreenerView({
       if (sectorFilter !== 'ALL' && s.sector !== sectorFilter) return false;
       if (directionFilter !== 'ALL' && s.direction !== directionFilter) return false;
       if (statusFilter !== 'ALL' && s.verificationStatus !== statusFilter) return false;
+      if (researchFilter === 'OPERATIONAL' && s.researchOnly) return false;
+      if (researchFilter === 'RESEARCH' && !s.researchOnly) return false;
       if (s.signalStrength < minStrength) return false;
       if (s.avgDailyTurnoverRub < minTurnoverBln * 1e9) return false;
       if (s.holdingDays > maxHoldDays) return false;
@@ -306,14 +314,16 @@ export function ScreenerView({
     sectorFilter,
     directionFilter,
     statusFilter,
+    researchFilter,
     minStrength,
     minTurnoverBln,
     maxHoldDays,
     sortBy,
   ]);
 
-  const oosCount = adjustedSignals.filter((s) => s.verificationStatus === 'OOS Confirmed').length;
-  const tickerValidatedSignals = adjustedSignals.filter(
+  const operationalSignals = adjustedSignals.filter((s) => !s.researchOnly);
+  const oosCount = operationalSignals.filter((s) => s.verificationStatus === 'OOS Confirmed').length;
+  const tickerValidatedSignals = operationalSignals.filter(
     (s) => s.verificationStatus !== 'Insufficient ticker sample'
   );
   const avgNet =
@@ -339,6 +349,7 @@ export function ScreenerView({
       'Чистая %',
       'Выборка',
       'WinRate %',
+      'Тип сигнала',
       'Статус',
     ];
     const escapeCsv = (val: string | number | null) => {
@@ -362,6 +373,7 @@ export function ScreenerView({
         s.displayNetReturnPct.toFixed(2),
         s.sampleSize,
         s.histWinRatePct.toFixed(1),
+        s.researchOnly ? 'Исследовательский' : 'Операционный',
         s.verificationStatus,
       ]
         .map(escapeCsv)
@@ -619,10 +631,10 @@ export function ScreenerView({
         <div className="p-4">
           <div className="text-xs text-slate-500">Активных сигналов</div>
           <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
-            {signals.length}
+            {operationalSignals.length}
           </div>
           <div className="text-xs text-slate-500 mt-1">
-            Отфильтровано: {filtered.length} · Закрытие {signalDate}
+            Исследовательских: {adjustedSignals.length - operationalSignals.length} · Отфильтровано: {filtered.length} · Закрытие {signalDate}
           </div>
         </div>
 
@@ -663,7 +675,22 @@ export function ScreenerView({
 
       {/* Filters Toolbar */}
       <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800">
+              <input
+                type="checkbox"
+                checked={includeArchivedStrategies}
+                onChange={(e) => onChangeIncludeArchivedStrategies(e.target.checked)}
+                disabled={refreshing}
+                className="rounded border-slate-300"
+              />
+              Исследовательские стратегии
+            </label>
+            <p className="text-[11px] text-slate-500 max-w-2xl">
+              Включает сигналы закрытых гипотез H2–H7 только для исследования. Исторические OOS/портфельные результаты этих гипотез были отрицательными или статистически недостаточными; это не торговые рекомендации.
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
             <div className="relative flex-1 max-w-xs">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -716,7 +743,7 @@ export function ScreenerView({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 pt-2 border-t border-slate-100 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-8 gap-3 pt-2 border-t border-slate-100 text-xs">
           <label className="block lg:col-span-2">
             <span className="text-slate-500 block mb-1">Брокер (расчёт издержек)</span>
             <select
@@ -762,6 +789,19 @@ export function ScreenerView({
           </label>
 
           <label className="block">
+            <span className="text-slate-500 block mb-1">Тип сигнала</span>
+            <select
+              value={researchFilter}
+              onChange={(e) => setResearchFilter(e.target.value as 'ALL' | 'OPERATIONAL' | 'RESEARCH')}
+              className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white text-slate-800"
+            >
+              <option value="ALL">Все сигналы</option>
+              <option value="OPERATIONAL">Операционные</option>
+              <option value="RESEARCH">Исследовательские</option>
+            </select>
+          </label>
+
+          <label className="block">
             <span className="text-slate-500 block mb-1">Статус проверки</span>
             <select
               value={statusFilter}
@@ -773,6 +813,7 @@ export function ScreenerView({
               <option value="Promising">Promising</option>
               <option value="Monitoring">Monitoring</option>
               <option value="Research">Research</option>
+              <option value="Research only">Исследовательский сигнал</option>
               <option value="Failed">Failed</option>
               <option value="Insufficient ticker sample">Недостаточная выборка тикера</option>
             </select>
@@ -938,6 +979,11 @@ export function ScreenerView({
                       <div className="text-[11px] text-slate-500 truncate max-w-[150px]">
                         {s.strategyName.replace(/^H\d\.\s*/, '')}
                       </div>
+                      {s.researchOnly && (
+                        <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Исследовательский сигнал
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 font-medium whitespace-nowrap">
                       <span

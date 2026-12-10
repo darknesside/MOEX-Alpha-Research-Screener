@@ -34,6 +34,7 @@ interface SignalDetailData {
     histWinRatePct: number;
     sampleSize: number;
     verificationStatus: string;
+    researchOnly: boolean;
     dataQualityFlag: string;
     reasonSummary: string;
     paramsSnapshot: Record<string, unknown>;
@@ -282,6 +283,11 @@ export function SignalCardModal({
                   {data.signal.secid} — {data.instrument?.name ?? data.signal.secid}
                   {data.signal.pairSecid ? ` / ${data.signal.pairSecid}` : ''}
                 </h2>
+                {data.signal.researchOnly && (
+                  <p className="mt-2 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                    Исследовательский сигнал: гипотеза закрыта, результат не подтверждён для торговли.
+                  </p>
+                )}
               </>
             ) : (
               <h2 className="text-lg font-semibold text-slate-900">Карточка торгового сигнала</h2>

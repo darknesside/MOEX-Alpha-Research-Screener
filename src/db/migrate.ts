@@ -252,6 +252,31 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0007_research_experiment_request_hash.sql');
     }
 
+    const screenerResearchSchema = await client.query<{ settings_table_exists: boolean; research_only_column_exists: boolean }>(
+      `SELECT
+         to_regclass('public.screener_settings') IS NOT NULL AS settings_table_exists,
+         EXISTS (
+           SELECT 1
+           FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND table_name = 'screener_signals'
+             AND column_name = 'research_only'
+         ) AS research_only_column_exists`,
+    );
+    if (
+      !screenerResearchSchema.rows[0]?.settings_table_exists ||
+      !screenerResearchSchema.rows[0]?.research_only_column_exists
+    ) {
+      const screenerResearchSql = await readFile(
+        new URL('./migrations/0008_screener_research_toggle.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(screenerResearchSql);
+      console.info('Applied database migration: 0008_screener_research_toggle.sql');
+    } else {
+      console.info('Database migration already applied: 0008_screener_research_toggle.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
