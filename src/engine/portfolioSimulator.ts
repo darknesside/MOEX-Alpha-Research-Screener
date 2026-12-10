@@ -299,7 +299,8 @@ export function runPortfolioSimulation(
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
       const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
       const h1ContractBoundary = pos.strategyCode === 'H1' && Boolean(pos.pairSecid) &&
-        (!pairBar?.contractSecid || pairBar.contractSecid !== pos.pairContractSecid);
+        (!spotBar?.isValid || !pairBar?.isValid || !pairBar.contractSecid ||
+          pairBar.contractSecid !== pos.pairContractSecid);
       // On a roll/missing-provenance day, use the last jointly observed close.
       // Never combine today's stock close with a different/unknown futures contract.
       if (!h1ContractBoundary) {
