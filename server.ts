@@ -1056,6 +1056,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     const pairEntryError = validatePairTradeEntry({
       strategyCode, direction, pairSecid, pairEntryPrice,
       deviationValue: resolvedDeviationValue, hedgeRatio: resolvedHedgeRatio,
+      primaryQuantity, pairQuantity,
     });
     if (pairEntryError) return res.status(400).json({ error: pairEntryError + ' Сделка не сохранена.' });
 
