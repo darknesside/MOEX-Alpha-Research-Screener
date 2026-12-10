@@ -60,8 +60,11 @@ describe('Качество PnL парных сделок', () => {
     assert.equal(resolveTradePnlQuality(base), 'INCOMPLETE');
     assert.equal(resolveTradePnlQuality({ ...base, primaryQuantity: 1_000 }), 'INCOMPLETE');
     assert.equal(resolveTradePnlQuality({
-      ...base, primaryQuantity: 1_000, pairQuantity: 10,
+      ...base, primaryQuantity: 1_000, pairQuantity: 10, referenceNotionalRub: 100_000,
     }), 'EXACT');
+    assert.equal(resolveTradePnlQuality({
+      ...base, primaryQuantity: 1_000, pairQuantity: 10,
+    }), 'INCOMPLETE');
     assert.equal(resolveTradePnlQuality({
       ...base, primaryQuantity: 1_000, pairQuantity: 10.5,
     }), 'INCOMPLETE');
@@ -78,7 +81,7 @@ describe('Качество PnL парных сделок', () => {
     };
     assert.equal(resolveTradePnlQuality(base), 'INCOMPLETE');
     assert.equal(resolveTradePnlQuality({
-      ...base, primaryQuantity: 100, pairQuantity: 100,
+      ...base, primaryQuantity: 100, pairQuantity: 100, referenceNotionalRub: 20_000,
     }), 'EXACT');
   });
 
