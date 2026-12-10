@@ -89,7 +89,10 @@ describe('minute H1 research diagnostics', () => {
 
   it('does not fabricate minute candidates when minute history is missing', () => {
     const dataset = createTestMarketDataset({ sessionsCount: 60 });
-    const result = evaluateMinuteH1Diagnostics(dataset, new Map());
+    const result = evaluateMinuteH1Diagnostics(dataset, new Map([
+      ['SBER', new Map()],
+      ['SBRF-FUT', new Map()],
+    ]));
     assert.equal(result.timeframe, '1m');
     assert.equal(result.candidatePairs, 1);
     assert.equal(result.synchronizedPairs, 0);
