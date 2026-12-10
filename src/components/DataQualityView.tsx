@@ -113,6 +113,10 @@ interface HourlyH1DiagnosticsResponse {
   limitations: string[];
 }
 
+type MinuteH1DiagnosticsResponse = Omit<HourlyH1DiagnosticsResponse, 'timeframe'> & {
+  timeframe: '1m';
+};
+
 interface AutoSyncStatus {
   state: 'CHECKING' | 'SYNCING' | 'CURRENT' | 'ERROR';
   message: string;
@@ -152,6 +156,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
   const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatusRow | null>(null);
   const [autoSyncStatus, setAutoSyncStatus] = useState<AutoSyncStatus | null>(null);
   const [hourlyH1Diagnostics, setHourlyH1Diagnostics] = useState<HourlyH1DiagnosticsResponse | null>(null);
+  const [minuteH1Diagnostics, setMinuteH1Diagnostics] = useState<MinuteH1DiagnosticsResponse | null>(null);
   const [schedEnabled, setSchedEnabled] = useState(true);
   const [schedTimeMsk, setSchedTimeMsk] = useState('19:05');
   const [cacheRefreshing, setCacheRefreshing] = useState(false);
@@ -173,6 +178,11 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
         setHourlyH1Diagnostics(await apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics'));
       } catch {
         // Daily data, cache and scheduler status remain available if hourly diagnostics fail.
+      }
+      try {
+        setMinuteH1Diagnostics(await apiFetch<MinuteH1DiagnosticsResponse>('/api/screener/minute-h1-diagnostics'));
+      } catch {
+        // Minute research is optional; the rest of the quality dashboard remains usable.
       }
       setSchedEnabled(sStat.enabled);
       setSchedTimeMsk(sStat.runTimeMsk);
@@ -203,6 +213,11 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
         setHourlyH1Diagnostics(await apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics'));
       } catch {
         // Keep the last known hourly diagnostics and retry on the next poll.
+      }
+      try {
+        setMinuteH1Diagnostics(await apiFetch<MinuteH1DiagnosticsResponse>('/api/screener/minute-h1-diagnostics'));
+      } catch {
+        // Keep the last known minute diagnostics and retry on the next poll.
       }
     }, 60000);
     return () => {
@@ -438,6 +453,56 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
           )}
           <ul className="list-disc pl-5 text-xs text-slate-500 space-y-1">
             {hourlyH1Diagnostics.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+          </ul>
+        </section>
+      )}
+
+      {minuteH1Diagnostics && (
+        <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Минутная диагностика H1 · 1m</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Скользящее отклонение базиса на минутных данных с учётом PIT-дивидендов, ставки и издержек.
+              </p>
+            </div>
+            <span className="text-xs font-medium px-2 py-1 rounded bg-amber-50 text-amber-800">RESEARCH ONLY</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-3 text-xs">
+            <div><div className="text-slate-500">Пар в выборке</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.candidatePairs}</div></div>
+            <div><div className="text-slate-500">Синхронных пар</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.synchronizedPairs}</div></div>
+            <div><div className="text-slate-500">Недостаточно истории</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.insufficientHistoryPairs}</div></div>
+            <div><div className="text-slate-500">Прошли Z-score</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.zScoreThresholdPassed}</div></div>
+            <div><div className="text-slate-500">Отсев по ликвидности</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.liquidityFilteredPairs}</div></div>
+            <div><div className="text-slate-500">Кандидаты</div><div className="font-semibold tabular-nums text-emerald-700">{minuteH1Diagnostics.researchCandidates}</div></div>
+          </div>
+          <div className="text-xs text-slate-600">
+            Последняя синхронная минутка: <span className="font-mono">{minuteH1Diagnostics.latestBarAt ?? 'нет данных'}</span>
+            {minuteH1Diagnostics.dataAgeMinutes != null && <> · Возраст: {minuteH1Diagnostics.dataAgeMinutes} мин.</>}
+            {' '}· Расчёт: {new Date(minuteH1Diagnostics.generatedAt).toLocaleString('ru-RU')}
+          </div>
+          {minuteH1Diagnostics.pairs.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-slate-500 border-b border-slate-200">
+                  <tr><th className="py-2 pr-3">Пара</th><th className="py-2 pr-3">Z-score</th><th className="py-2 pr-3">Отклонение, б.п.</th><th className="py-2 pr-3">Издержки, б.п.</th><th className="py-2">Статус</th></tr>
+                </thead>
+                <tbody>
+                  {minuteH1Diagnostics.pairs.map((pair) => (
+                    <tr key={pair.secid + pair.pairSecid} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-medium">{pair.secid} / {pair.pairSecid}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.zScore.toFixed(2)}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.basisDeviationBps.toFixed(1)}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.estimatedTwoLegRoundTripCostBps.toFixed(1)}</td>
+                      <td className="py-2">{pair.status === 'RESEARCH_CANDIDATE' ? 'Кандидат' : pair.status === 'FILTERED_COSTS' ? 'Издержки' : 'Ликвидность'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <ul className="list-disc pl-5 text-xs text-slate-500 space-y-1">
+            {minuteH1Diagnostics.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
           </ul>
         </section>
       )}
