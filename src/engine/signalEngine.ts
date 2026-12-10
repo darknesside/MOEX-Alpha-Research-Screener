@@ -829,30 +829,20 @@ export function evaluateSignalsWithStats(
       }
       if (windowPoints.length < 15) { insufficientHistoryCount++; continue; }
 
-      // Prefer actual contract provenance to infer roll boundaries. The previous
-      // calendar/price-gap heuristic remains only for legacy rows without IDs.
-      let activePoints = windowPoints;
-      const hasCompleteContractProvenance = windowPoints.every((point) => point.contractSecid !== null);
-      let rollSplitIdx = -1;
-      if (hasCompleteContractProvenance) {
-        for (let idx = 1; idx < windowPoints.length; idx++) {
-          if (windowPoints[idx].contractSecid !== windowPoints[idx - 1].contractSecid) {
-            rollSplitIdx = idx;
-          }
-        }
-      } else if (windowPoints.some((point) => point.contractSecid !== null)) {
-        // Partially populated provenance is ambiguous; do not silently fall back
-        // to a price-gap heuristic that could bridge an unknown contract switch.
+      // H1 is tradable only when every observation has verified quarterly
+      // contract provenance. Legacy stitched rows without IDs are research-only:
+      // price-gap/expiry heuristics cannot prove that two bars are the same contract.
+      if (windowPoints.some((point) => !point.contractSecid)) {
         insufficientHistoryCount++;
         continue;
-      } else {
-        rollSplitIdx = windowPoints.findIndex(
-          (pt, idx) =>
-            idx > 0 &&
-            pt.date >= prevExpiryDate &&
-            windowPoints[idx - 1].date < prevExpiryDate &&
-            Math.abs(pt.rawBasisPct - windowPoints[idx - 1].rawBasisPct) > 1.8
-        );
+      }
+
+      let activePoints = windowPoints;
+      let rollSplitIdx = -1;
+      for (let idx = 1; idx < windowPoints.length; idx++) {
+        if (windowPoints[idx].contractSecid !== windowPoints[idx - 1].contractSecid) {
+          rollSplitIdx = idx;
+        }
       }
       if (rollSplitIdx >= 0) {
         const postRoll = windowPoints.slice(rollSplitIdx);
