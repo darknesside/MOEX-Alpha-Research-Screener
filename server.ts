@@ -27,6 +27,7 @@ import {
   strategies,
   strategyStatusHistory,
 } from './src/db/schema.ts';
+import { getScreenerSettings, updateScreenerSettings } from './src/engine/screenerSettings.ts';
 import { WorkspaceRequest, attachWorkspace } from './src/middleware/workspace.ts';
 import {
   ensureMarketRepositorySeeded,
@@ -177,6 +178,30 @@ app.get('/api/me', attachWorkspace, async (req: WorkspaceRequest, res) => {
   } catch (error) {
     console.error('Error in /api/me:', error);
     res.status(500).json({ error: '╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨╕╨╜╨╕╤Ж╨╕╨░╨╗╨╕╨╖╨╕╤А╨╛╨▓╨░╤В╤М ╤А╨░╨▒╨╛╤З╨╡╨╡ ╨┐╤А╨╛╤Б╤В╤А╨░╨╜╤Б╤В╨▓╨╛.' });
+  }
+});
+
+// Persistent opt-in for archived research hypotheses. The scheduled and manual refreshes read the same database setting.
+app.get('/api/screener/settings', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    res.json(await getScreenerSettings());
+  } catch (error) {
+    console.error('Failed to fetch screener settings:', error);
+    res.status(500).json({ error: 'Не удалось загрузить настройки скринера.' });
+  }
+});
+
+app.patch('/api/screener/settings', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    if (typeof req.body?.includeArchivedStrategies !== 'boolean') {
+      return res.status(400).json({ error: 'includeArchivedStrategies должен быть boolean.' });
+    }
+    res.json(await updateScreenerSettings({
+      includeArchivedStrategies: req.body.includeArchivedStrategies,
+    }));
+  } catch (error) {
+    console.error('Failed to update screener settings:', error);
+    res.status(500).json({ error: 'Не удалось сохранить настройки скринера.' });
   }
 });
 
@@ -1553,7 +1578,7 @@ app.post('/api/alerts/send-test', attachWorkspace, async (_req: WorkspaceRequest
     const activeSignals = await db
       .select()
       .from(screenerSignals)
-      .where(eq(screenerSignals.isActive, true))
+      .where(and(eq(screenerSignals.isActive, true), eq(screenerSignals.researchOnly, false)))
       .orderBy(desc(screenerSignals.signalStrength));
 
     const dataset = await loadMarketDataset();
