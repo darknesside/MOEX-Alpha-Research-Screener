@@ -84,9 +84,9 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
         await refreshDailyScreener(dataset);
       }
       if (!result.sourceReached || result.errors > 0) {
-        const details = result.errorDetails.slice(0, 5);
-        const suffix = details.length > 0 ? ` Причины: ${details.join(' | ')}` : '';
-        throw new Error(`${result.summary}${suffix}`);
+        // The collector summary already includes its first diagnostic details.
+        // Appending errorDetails again duplicated the same reasons in the UI.
+        throw new Error(result.summary);
       }
       const completedAt = new Date();
       state = {
@@ -108,6 +108,7 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
         message: 'Не удалось подтвердить актуальность данных',
         checkedAt: checkedAt.toISOString(),
         nextCheckAt: new Date(completedAt.getTime() + CHECK_INTERVAL_MS).toISOString(),
+        lastSummary: null,
         lastError: message,
       };
       console.error('[data-sync] Automatic hourly synchronization failed:', error);
