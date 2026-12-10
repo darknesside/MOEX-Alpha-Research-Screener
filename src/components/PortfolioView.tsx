@@ -285,8 +285,16 @@ export function PortfolioView() {
 
     return [...list].sort((a, b) => {
       if (tradeSort === 'entry_asc') return a.entryDate.localeCompare(b.entryDate) || a.id - b.id;
-      if (tradeSort === 'pnl_desc') return (b.netPnlRub ?? Number.NEGATIVE_INFINITY) - (a.netPnlRub ?? Number.NEGATIVE_INFINITY);
-      if (tradeSort === 'pnl_asc') return (a.netPnlRub ?? Number.POSITIVE_INFINITY) - (b.netPnlRub ?? Number.POSITIVE_INFINITY);
+      if (tradeSort === 'pnl_desc') {
+        if (a.netPnlRub === null) return b.netPnlRub === null ? 0 : 1;
+        if (b.netPnlRub === null) return -1;
+        return b.netPnlRub - a.netPnlRub;
+      }
+      if (tradeSort === 'pnl_asc') {
+        if (a.netPnlRub === null) return b.netPnlRub === null ? 0 : 1;
+        if (b.netPnlRub === null) return -1;
+        return a.netPnlRub - b.netPnlRub;
+      }
       return b.entryDate.localeCompare(a.entryDate) || b.id - a.id;
     });
   }, [result, tradeSearch, tradeStratFilter, tradeOutcomeFilter, tradeSort]);
