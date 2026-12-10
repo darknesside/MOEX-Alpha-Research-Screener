@@ -662,7 +662,7 @@ function executeTradeCore(
 
       const spotMap = dataset.barBySecidDate.get(sig.secid);
       const entryBar = spotMap?.get(entryDate);
-      if (!entryBar || entryBar.open <= 0) continue;
+      if (!entryBar || !entryBar.isValid || entryBar.open <= 0) continue;
 
       const entryAdjFactor = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
       const entryPrice = entryBar.open * entryAdjFactor;
@@ -719,8 +719,14 @@ function executeTradeCore(
           }
 
           for (let dIdx = i + 2; dIdx <= effectiveMaxExitIdx; dIdx++) {
-            const heldBar = pairMap?.get(relevantDates[dIdx]);
-            if (!heldBar || !heldBar.isValid || heldBar.close <= 0 || !heldBar.contractSecid || heldBar.contractSecid !== entryContract) {
+            const boundaryDate = relevantDates[dIdx];
+            const heldBar = pairMap?.get(boundaryDate);
+            const heldSpotBar = spotMap?.get(boundaryDate);
+            if (
+              !heldBar || !heldBar.isValid || heldBar.close <= 0 ||
+              !heldBar.contractSecid || heldBar.contractSecid !== entryContract ||
+              !heldSpotBar || !heldSpotBar.isValid || heldSpotBar.close <= 0
+            ) {
               // Walk back to the last jointly valid spot/futures close in the
               // entered contract; the immediately preceding calendar session
               // may itself have a data gap.
@@ -756,7 +762,7 @@ function executeTradeCore(
           const curDate = relevantDates[dIdx];
           const sBar = spotMap?.get(curDate);
           const pBar = pairMap?.get(curDate);
-          if (!sBar || !pBar || sBar.close <= 0 || pBar.close <= 0) {
+          if (!sBar || !pBar || !sBar.isValid || !pBar.isValid || sBar.close <= 0 || pBar.close <= 0) {
             dailyGrossPct.push(lastKnownGross);
             continue;
           }
