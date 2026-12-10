@@ -19,7 +19,8 @@ ALTER TABLE public.paper_trades
 UPDATE public.paper_trades
 SET pnl_quality = CASE
   WHEN direction <> 'Pair / Spread' THEN 'EXACT'
-  WHEN pair_entry_price > 0
+  WHEN planned_pair_entry_price > 0
+    AND pair_entry_price > 0
     AND pair_exit_price > 0
     AND primary_quantity > 0
     AND pair_quantity > 0
