@@ -99,6 +99,18 @@ describe('Качество PnL парных сделок', () => {
     }), 'EXACT');
   });
 
+  it('calculates borrow funding from the actual short-leg notional', () => {
+    const actual = {
+      primaryLegNotionalRub: 80_000,
+      pairLegNotionalRub: 20_000,
+      referenceNotionalRub: 100_000,
+    };
+    assert.equal(computeTradeBorrowFraction('H7', 'Pair / Spread', 2, 1, actual), 0.8);
+    assert.equal(computeTradeBorrowFraction('H7', 'Pair / Spread', -2, 1, actual), 0.2);
+    assert.equal(computeTradeBorrowFraction('H1', 'Pair / Spread', -2, 1, actual), 0.8);
+    assert.equal(computeTradeBorrowFraction('H1', 'Pair / Spread', 2, 1, actual), 0);
+  });
+
   it('weights H7 commissions by actual executed notionals rather than the target hedge ratio', () => {
     const costs = calcTradeExecutionCosts({
       strategyCode: 'H7',
