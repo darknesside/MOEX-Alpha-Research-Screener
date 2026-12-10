@@ -142,6 +142,36 @@ describe('Качество PnL парных сделок', () => {
     }), 0);
   });
 
+  it('calculates H1 realized PnL from actual shares and FORTS contracts', () => {
+    const positiveBasis = computeTradeGrossReturnRatio({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 110,
+      pairEntryPrice: 5_000,
+      pairExitPrice: 5_100,
+      deviationValue: 2,
+      primaryQuantity: 100,
+      pairQuantity: 2,
+      referenceNotionalRub: 10_000,
+    });
+    assert.ok(Math.abs(positiveBasis - 0.08) < 1e-12);
+
+    const negativeBasis = computeTradeGrossReturnRatio({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 90,
+      pairEntryPrice: 5_000,
+      pairExitPrice: 5_100,
+      deviationValue: -2,
+      primaryQuantity: 100,
+      pairQuantity: 2,
+      referenceNotionalRub: 10_000,
+    });
+    assert.ok(Math.abs(negativeBasis - 0.12) < 1e-12);
+  });
+
   it('calculates H7 journal PnL from actual executed quantities when supplied', () => {
     const ratio = computeTradeGrossReturnRatio({
       strategyCode: 'H7',
