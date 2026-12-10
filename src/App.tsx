@@ -112,6 +112,7 @@ function WorkspaceShell() {
 
   const handleIncludeArchivedStrategiesChange = async (enabled: boolean) => {
     const previous = includeArchivedStrategies;
+    let settingSaved = false;
     setIncludeArchivedStrategies(enabled);
     setGlobalError(null);
     try {
@@ -119,11 +120,12 @@ function WorkspaceShell() {
         method: 'PATCH',
         body: JSON.stringify({ includeArchivedStrategies: enabled }),
       });
+      settingSaved = true;
       setRefreshing(true);
       await apiFetch('/api/screener/refresh', { method: 'POST' });
       await loadWorkspaceData();
     } catch (err) {
-      setIncludeArchivedStrategies(previous);
+      if (!settingSaved) setIncludeArchivedStrategies(previous);
       setGlobalError(err instanceof Error ? err.message : 'Не удалось изменить режим исследовательских стратегий');
     } finally {
       setRefreshing(false);
