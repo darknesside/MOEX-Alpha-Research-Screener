@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveLatestSuccessfulSync, shouldSkipAutoDataSync } from '../src/engine/dataSyncService.ts';
+import { createForcedSyncFollowUpQueue, resolveLatestSuccessfulSync, shouldSkipAutoDataSync } from '../src/engine/dataSyncService.ts';
 
 describe('automatic data sync freshness', () => {
   it('does not treat an older successful run as fresh after a newer partial run', () => {
@@ -59,5 +59,31 @@ describe('manual automatic data sync', () => {
   it('does not skip when the previous run is missing or stale', () => {
     assert.equal(shouldSkipAutoDataSync(false, null, now.getTime()), false);
     assert.equal(shouldSkipAutoDataSync(false, new Date(now.getTime() - 61 * 60_000), now.getTime()), false);
+  });
+});
+
+
+describe('forced sync request during an active run', () => {
+  it('queues one forced follow-up after the active run and coalesces concurrent manual requests', async () => {
+    let finishCurrentRun!: () => void;
+    const currentRun = new Promise<void>((resolve) => {
+      finishCurrentRun = resolve;
+    });
+    const queueFollowUp = createForcedSyncFollowUpQueue();
+    let forcedRuns = 0;
+    const runForced = async () => {
+      forcedRuns += 1;
+    };
+
+    const firstRequest = queueFollowUp(currentRun, runForced);
+    const secondRequest = queueFollowUp(currentRun, runForced);
+
+    assert.equal(firstRequest, secondRequest);
+    assert.equal(forcedRuns, 0);
+
+    finishCurrentRun();
+    await Promise.all([firstRequest, secondRequest]);
+
+    assert.equal(forcedRuns, 1);
   });
 });
