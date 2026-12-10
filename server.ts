@@ -7,7 +7,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { and, asc, count, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import { runDatabaseMigrations } from './src/db/migrate.ts';
 import {
@@ -212,9 +212,18 @@ app.get('/api/screener/minute-h1-diagnostics', attachWorkspace, async (_req: Wor
       ...futureRows.map((future) => future.secid),
       ...futureRows.map((future) => future.underlyingSecid!),
     ]));
+    // The rolling minute diagnostic needs only a bounded recent window.
+    // Seven calendar days covers weekends/holidays while preventing this API
+    // from loading the ever-growing minute table on every dashboard poll.
+    const minuteWindowStart = new Date(Date.now() - 7 * 86400_000)
+      .toISOString().slice(0, 10);
     const rows = secids.length > 0
       ? await db.select().from(marketBars)
-        .where(and(eq(marketBars.timeframe, '1m'), inArray(marketBars.secid, secids)))
+        .where(and(
+          eq(marketBars.timeframe, '1m'),
+          inArray(marketBars.secid, secids),
+          gte(marketBars.tradeDate, minuteWindowStart)
+        ))
         .orderBy(asc(marketBars.tradeDate))
       : [];
     const minuteMaps = new Map<string, Map<string, BarPoint>>();
