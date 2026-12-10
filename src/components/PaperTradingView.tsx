@@ -81,7 +81,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
        (!plannedPEntry && closingTrade.plannedPairEntryPrice == null) ||
        (!primaryQty && closingTrade.primaryQuantity == null) ||
        (!pairQty && closingTrade.pairQuantity == null) ||
-       (!deviation && closingTrade.deviationValue == null) ||
+       (deviation === undefined && closingTrade.deviationValue == null) ||
        (closingTrade.strategyCode === 'H7' && !hedgeRatio && closingTrade.hedgeRatio == null) ||
        !Number.isInteger(primaryQty ?? closingTrade.primaryQuantity) ||
        !Number.isInteger(pairQty ?? closingTrade.pairQuantity))) {
