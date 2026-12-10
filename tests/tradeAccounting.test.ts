@@ -14,7 +14,61 @@ import {
   getH1LegDirections,
   resolveH1DiscreteExecution,
   resolveTradeClass,
+  resolveTradePnlQuality,
 } from '../src/engine/tradeAccounting.ts';
+
+describe('Качество PnL парных сделок', () => {
+  it('does not call a pair trade exact without actual quantities for both legs', () => {
+    const base = {
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      pairEntryPrice: 10_000,
+      pairExitPrice: 9_800,
+      deviationValue: 2,
+    };
+    assert.equal(resolveTradePnlQuality(base), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({ ...base, primaryQuantity: 1_000 }), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({
+      ...base, primaryQuantity: 1_000, pairQuantity: 10,
+    }), 'EXACT');
+    assert.equal(resolveTradePnlQuality({
+      ...base, primaryQuantity: 1_000, pairQuantity: 10.5,
+    }), 'INCOMPLETE');
+  });
+
+  it('requires actual share quantities and hedge ratio for exact H7 PnL', () => {
+    const base = {
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      pairEntryPrice: 100,
+      pairExitPrice: 95,
+      deviationValue: 2,
+      hedgeRatio: 1,
+    };
+    assert.equal(resolveTradePnlQuality(base), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({
+      ...base, primaryQuantity: 100, pairQuantity: 100,
+    }), 'EXACT');
+  });
+
+  it('calculates H7 journal PnL from actual executed quantities when supplied', () => {
+    const ratio = computeTradeGrossReturnRatio({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 90,
+      pairEntryPrice: 50,
+      pairExitPrice: 55,
+      deviationValue: 2,
+      hedgeRatio: 1,
+      primaryQuantity: 100,
+      pairQuantity: 200,
+      referenceNotionalRub: 20_000,
+    });
+    // Primary short: +1,000 RUB; paired long: +1,000 RUB; total +10%.
+    assert.ok(Math.abs(ratio - 0.1) < 1e-12);
+  });
+});
 
 describe('Единая торговая бухгалтерия (tradeAccounting)', () => {
   it('считает стандартный линейный P&L для Short от начального номинала (100->50 = +50%, 100->150 = -50%)', () => {
