@@ -23,5 +23,5 @@ export function recordSmartLabFetchIssue(
 ): void {
   const detail = `${label}: ${errorMessage(error)}`;
   const target = isSmartLabPageUnavailable(error) ? unavailable : warnings;
-  if (target.length < 30) target.push(detail);
+  if (target === unavailable || target.length < 30) target.push(detail);
 }
