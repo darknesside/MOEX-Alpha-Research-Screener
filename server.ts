@@ -1185,8 +1185,8 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     const deviationValue = req.body?.deviationValue != null ? Number(req.body.deviationValue) : existing.deviationValue;
     const hedgeRatio = req.body?.hedgeRatio != null ? Number(req.body.hedgeRatio) : existing.hedgeRatio;
     const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
-    const primaryExitAt = req.body?.primaryExitAt ? String(req.body.primaryExitAt) : null;
-    const pairExitAt = req.body?.pairExitAt ? String(req.body.pairExitAt) : null;
+    const primaryExitAt = req.body?.primaryExitAt ? String(req.body.primaryExitAt) : existing.primaryExitAt;
+    const pairExitAt = req.body?.pairExitAt ? String(req.body.pairExitAt) : existing.pairExitAt;
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
 
     if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) {
@@ -1204,7 +1204,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       (deviationValue !== null && !Number.isFinite(deviationValue)) ||
       (hedgeRatio !== null && (!Number.isFinite(hedgeRatio) || hedgeRatio <= 0))
     )) {
-      return res.status(400).json({ error: 'Плановая цена, количества, отклонение и hedge ratio должны быть корректными положительными значениями.' });
+      return res.status(400).json({ error: 'Плановая цена, количества и hedge ratio должны быть положительными, а отклонение — числовым.' });
     }
     const executionTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/;
     if ([primaryExitAt, pairExitAt].some((value) =>
