@@ -815,7 +815,12 @@ function executeTradeCore(
 
         let resolved = false;
         let lastKnownGross = 0;
-        for (let dIdx = i + 1; dIdx <= effectiveMaxExitIdx; dIdx++) {
+        // H7 portfolio positions remain open after their scheduled expiry when either
+        // leg has no executable close. Keep searching within the requested data window
+        // so BacktestLab closes on the same first jointly valid session as the portfolio.
+        const pairExitSearchEndIdx =
+          req.strategyCode === 'H7' ? relevantDates.length - 1 : effectiveMaxExitIdx;
+        for (let dIdx = i + 1; dIdx <= pairExitSearchEndIdx; dIdx++) {
           const curDate = relevantDates[dIdx];
           const sBar = spotMap?.get(curDate);
           const pBar = pairMap?.get(curDate);
@@ -864,7 +869,7 @@ function executeTradeCore(
             resolved = true;
             break;
           }
-          if (dIdx === effectiveMaxExitIdx) {
+          if (dIdx >= effectiveMaxExitIdx) {
             actualExitIdx = dIdx;
             exitDate = curDate;
             exitPrice = sPrice;
@@ -1007,6 +1012,10 @@ function executeTradeCore(
       } else {
         continue;
       }
+
+      // A delayed TRAIN exit must not leak into TEST. Purge it using the
+      // actual executable exit date, not only the originally scheduled horizon.
+      if (signalDate <= req.trainEndDate && exitDate > req.trainEndDate) continue;
 
       const slipPerSide = computeSlippageBpsPerSide(
         req.slippageModel,
