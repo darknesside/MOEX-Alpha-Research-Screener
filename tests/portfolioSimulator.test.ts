@@ -3,12 +3,53 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { calculateJensenAlphaMetrics, getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { getBacktestTradeLockKeys, resolveBacktestExitSlippageBps } from '../src/engine/backtestEngine.ts';
 import { calcTradeExecutionCosts } from '../src/engine/tradeAccounting.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Портфельный симулятор (portfolioSimulator)', () => {
+  it('calculates annualized Jensen alpha and CAPM beta from aligned daily excess returns', () => {
+    const riskFreeAnnualPct = 12;
+    const riskFreeDaily = Math.pow(1 + riskFreeAnnualPct / 100, 1 / 252) - 1;
+    const benchmarkExcess = [-0.02, -0.01, 0.01, 0.02];
+    const expectedBeta = 1.5;
+    const expectedDailyAlpha = 0.001;
+    const benchmarkReturns = benchmarkExcess.map((value) => riskFreeDaily + value);
+    const portfolioReturns = benchmarkExcess.map(
+      (value) => riskFreeDaily + expectedDailyAlpha + expectedBeta * value
+    );
+
+    const result = calculateJensenAlphaMetrics(
+      portfolioReturns,
+      benchmarkReturns,
+      [riskFreeAnnualPct, riskFreeAnnualPct, riskFreeAnnualPct, riskFreeAnnualPct]
+    );
+
+    assert.ok(result.beta !== null);
+    assert.ok(result.alphaPct !== null);
+    assert.ok(Math.abs(result.beta - expectedBeta) < 1e-10);
+    assert.ok(Math.abs(result.alphaPct - expectedDailyAlpha * 252 * 100) < 1e-8);
+  });
+
+  it('returns unavailable CAPM metrics for zero benchmark variance or insufficient/misaligned data', () => {
+    assert.deepEqual(
+      calculateJensenAlphaMetrics([0.01, 0.02], [0.01, 0.01], [14, 14]),
+      { alphaPct: null, beta: null }
+    );
+    assert.deepEqual(
+      calculateJensenAlphaMetrics([0.01], [0.02], [14]),
+      { alphaPct: null, beta: null }
+    );
+    assert.deepEqual(
+      calculateJensenAlphaMetrics([0.01, 0.02], [0.02], [14, 14]),
+      { alphaPct: null, beta: null }
+    );
+    assert.deepEqual(
+      calculateJensenAlphaMetrics([0.01, 0.02], [0.02, 0.03], [14, Number.NaN]),
+      { alphaPct: null, beta: null }
+    );
+  });
   it('reports carried-forward mark age without inventing a replacement price', () => {
     assert.equal(getMarkAgeCalendarDays('2026-12-01', '2026-12-01'), 0);
     assert.equal(getMarkAgeCalendarDays('2026-12-01', '2026-12-05'), 4);

@@ -742,8 +742,10 @@ export function PortfolioView() {
               </div>
               <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
                 Max DD {result.summaryMetrics.maxDrawdownPct.toFixed(2)}% · Sortino {result.summaryMetrics.sortinoRatio.toFixed(2)}
-                {result.summaryMetrics.alphaPct !== undefined && result.summaryMetrics.beta !== undefined
-                  ? ` · α ${result.summaryMetrics.alphaPct >= 0 ? '+' : ''}${result.summaryMetrics.alphaPct.toFixed(1)}% · β ${result.summaryMetrics.beta.toFixed(2)}`
+                {result.summaryMetrics.alphaMethod === 'jensen_capm_daily_annualized' &&
+                typeof result.summaryMetrics.alphaPct === 'number' &&
+                typeof result.summaryMetrics.beta === 'number'
+                  ? ` · α CAPM ${result.summaryMetrics.alphaPct >= 0 ? '+' : ''}${result.summaryMetrics.alphaPct.toFixed(1)}% год. · β ${result.summaryMetrics.beta.toFixed(2)}`
                   : ''}
               </div>
             </div>
