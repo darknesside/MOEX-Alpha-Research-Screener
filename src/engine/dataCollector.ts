@@ -493,7 +493,7 @@ async function fetchQuarterlyFuturesSeries(
     const yDigit = String(year).slice(-1);
     for (let qi = 0; qi < quarters.length; qi++) {
       const q = quarters[qi];
-      // Active front-month window: ~95 days before mid-month expiry up to ~20th of expiry month
+      // Active contract window: 100 days before the MOEX third-Thursday last trading day.
       const exp = getThirdThursdayOfMonth(year, q.month);
       const start = new Date(exp.getTime() - 100 * 86400_000);
       const from = start.toISOString().slice(0, 10);
@@ -522,7 +522,7 @@ async function fetchQuarterlyFuturesSeries(
       const rows = await fetchMoexHistoryPaginated('futures', 'forts', 'RFUD', c.code, c.from, c.till);
       return { ...c, rows };
     } catch {
-      return { code: c.code, rows: [] };
+      return { ...c, rows: [] };
     }
   });
 
@@ -1260,7 +1260,7 @@ async function fetchHourlySingleStockFuturesCandles(
         const idxVol = cols.indexOf('volume');
         const idxBegin = cols.indexOf('begin');
         if ([idxOpen, idxClose, idxHigh, idxLow, idxValue, idxVol, idxBegin].some((i) => i < 0)) {
-          throw new Error(`Unexpected MOEX FORTS minute candle columns for ${code}`);
+          throw new Error(`Unexpected MOEX FORTS hourly candle columns for ${code}`);
         }
 
         for (const row of data) {
