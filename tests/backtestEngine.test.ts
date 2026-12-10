@@ -452,9 +452,18 @@ describe('Движок бэктестинга и оптимизатор сетк
         backtestTrade.secid === trade.secid &&
         backtestTrade.pairSecid === trade.pairSecid
       ));
+    const h7MismatchBars = ['2024-04-19', '2024-04-22', '2024-04-23', '2024-06-04'].map((date) => ({
+      date,
+      spot: ds.barBySecidDate.get('SBER')?.get(date)
+        ? (({ isValid, close, adjClose, open }) => ({ isValid, close, adjClose, open }))(ds.barBySecidDate.get('SBER')!.get(date)!)
+        : null,
+      pair: ds.barBySecidDate.get('SBERP')?.get(date)
+        ? (({ isValid, close, adjClose, open }) => ({ isValid, close, adjClose, open }))(ds.barBySecidDate.get('SBERP')!.get(date)!)
+        : null,
+    }));
     assert.ok(
       h7ParityTrade,
-      `At least one H7 backtest trade must have a matching portfolio execution. Same-entry candidates: ${JSON.stringify({ backtest: h7EntryCandidates, portfolio: h7ExitCandidates })}`
+      `At least one H7 backtest trade must have a matching portfolio execution. Same-entry candidates: ${JSON.stringify({ backtest: h7EntryCandidates, portfolio: h7ExitCandidates, plannedExitDate: ds.allDates[ds.allDates.indexOf('2024-04-12') + 5], bars: h7MismatchBars })}`
     );
     const h7PortfolioTrade = h7Portfolio.trades.find((trade) =>
       trade.status === 'CLOSED' &&
