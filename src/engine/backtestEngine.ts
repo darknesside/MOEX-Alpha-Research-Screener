@@ -877,6 +877,9 @@ function executeTradeCore(
             grossReturnPct = stepGross;
             exitReason = stoppedAtContractBoundary ? 'CONTRACT_ROLL' : 'HOLDING_EXPIRY';
             resolved = true;
+            // Exit on the first jointly valid session at or after scheduled expiry.
+            // Continuing the loop would overwrite the scheduled exit with a later close.
+            break;
           }
         }
         if (!resolved) continue;
