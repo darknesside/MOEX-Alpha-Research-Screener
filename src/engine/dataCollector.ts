@@ -1202,7 +1202,7 @@ async function fetchHourlySingleStockFuturesCandles(
         const idxVol = cols.indexOf('volume');
         const idxBegin = cols.indexOf('begin');
         if ([idxOpen, idxClose, idxHigh, idxLow, idxValue, idxVol, idxBegin].some((i) => i < 0)) {
-          throw new Error(`Unexpected MOEX FORTS hourly candle columns for ${code}`);
+          throw new Error(`Unexpected MOEX FORTS minute candle columns for ${code}`);
         }
 
         for (const row of data) {
