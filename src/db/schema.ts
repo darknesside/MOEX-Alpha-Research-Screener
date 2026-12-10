@@ -243,7 +243,7 @@ export const researchExperiments = pgTable('research_experiments', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-/** Активные и исторические сигналы ежедневного скринера по закрытию сессии. */
+/** Persisted opt-in for including archived hypotheses in the screener. */
 export const screenerSettings = pgTable('screener_settings', {
   id: serial('id').primaryKey(),
   includeArchivedStrategies: boolean('include_archived_strategies').notNull().default(false),
