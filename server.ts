@@ -200,14 +200,13 @@ app.get('/api/screener/minute-h1-diagnostics', attachWorkspace, async (_req: Wor
   try {
     await ensureMarketRepositorySeeded();
     const dataset = await loadMarketDataset();
-    const minuteUnderlyings = new Set([
-      'SBER', 'GAZP', 'LKOH', 'ROSN', 'NVTK', 'TATN',
-      'GMKN', 'VTBR', 'AFLT', 'MOEX', 'T',
-    ]);
-    const futureRows = Array.from(dataset.instrumentsBySecid.values()).filter(
-      (instrument) => instrument.assetType === 'future' &&
-        instrument.underlyingSecid && minuteUnderlyings.has(instrument.underlyingSecid)
-    );
+    // Match the collector's expanded universe: every configured single-stock
+    // future whose underlying is present as a stock/preferred instrument.
+    const futureRows = Array.from(dataset.instrumentsBySecid.values()).filter((instrument) => {
+      if (instrument.assetType !== 'future' || !instrument.underlyingSecid) return false;
+      const underlying = dataset.instrumentsBySecid.get(instrument.underlyingSecid);
+      return underlying?.assetType === 'stock' || underlying?.assetType === 'pref';
+    });
     const secids = Array.from(new Set([
       ...futureRows.map((future) => future.secid),
       ...futureRows.map((future) => future.underlyingSecid!),
