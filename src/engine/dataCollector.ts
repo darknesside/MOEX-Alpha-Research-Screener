@@ -1285,6 +1285,7 @@ async function fetchMinuteIntradayCandles(
   const out: Array<typeof marketBars.$inferInsert> = [];
   const pageSize = 500;
   const maxPages = 20;
+  let failedInstruments = 0;
 
   await runPool(secids, 6, async (secid) => {
     try {
@@ -1349,9 +1350,13 @@ async function fetchMinuteIntradayCandles(
         if (data.length < pageSize) break;
       }
     } catch (error) {
+      failedInstruments++;
       console.warn(`[MOEX] Minute candles failed for ${secid}:`, error);
     }
   });
+  if (secids.length > 0 && failedInstruments === secids.length) {
+    throw new Error(`MOEX returned no minute data: all ${secids.length} equity requests failed`);
+  }
 
   return out;
 }
@@ -1396,6 +1401,7 @@ async function fetchMinuteSingleStockFuturesCandles(
     }
   }
 
+  let failedContracts = 0;
   const bestByInstrumentTime = new Map<string, {
     fut: InstrumentUniverseSpec;
     tradeDate: string;
@@ -1478,9 +1484,13 @@ async function fetchMinuteSingleStockFuturesCandles(
         if (data.length < pageSize) break;
       }
     } catch (error) {
+      failedContracts++;
       console.warn(`[MOEX] Minute FORTS candles failed for ${code} (${fut.secid}):`, error);
     }
   });
+  if (contractJobs.length > 0 && failedContracts === contractJobs.length) {
+    throw new Error(`MOEX returned no minute futures data: all ${contractJobs.length} contract requests failed`);
+  }
 
   return Array.from(bestByInstrumentTime.values()).map((bar) => ({
     secid: bar.fut.secid,
