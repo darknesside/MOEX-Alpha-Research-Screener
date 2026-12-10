@@ -19,7 +19,8 @@ ALTER TABLE public.paper_trades
 UPDATE public.paper_trades
 SET pnl_quality = CASE
   WHEN direction <> 'Pair / Spread' THEN 'EXACT'
-  WHEN planned_pair_entry_price > 0
+  WHEN pair_secid IS NOT NULL
+    AND planned_pair_entry_price > 0
     AND pair_entry_price > 0
     AND pair_exit_price > 0
     AND primary_quantity > 0
@@ -27,6 +28,7 @@ SET pnl_quality = CASE
     AND primary_quantity = floor(primary_quantity)
     AND pair_quantity = floor(pair_quantity)
     AND deviation_value IS NOT NULL
+    AND (strategy_code <> 'H7' OR hedge_ratio > 0)
     AND notional_rub > 0
     THEN 'EXACT'
   ELSE 'INCOMPLETE'
