@@ -38,7 +38,7 @@ import {
   computeTradeGrossReturnRatio,
 } from './src/engine/tradeAccounting.ts';
 import {
-  BarPoint,
+  type BarPoint,
   getKeyRateForDate,
   getMarketCacheStatus,
   loadMarketDataset,
