@@ -2858,17 +2858,17 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
 
   if (pitLookaheadViolations === 0) {
     findings.push({
-      secid: 'PIT-IFRS',
-      check: 'Point-in-Time отчётность (H4)',
-      severity: 'OK',
-      details: `Все ${pitRows.length} реальных МСФО-снимков вступают в силу строго после даты публикации (0 нарушений look-ahead). Актуальная отчётность (< 550д): ${freshPitCount} из ${activeEquities.length} активных акций${netCashTickers.length > 0 ? ` · Чистый кэш (EV/EBITDA < 0): ${netCashTickers.join(', ')}` : ''}.`,
+      secid: 'SMARTLAB-FINANCIAL-SNAPSHOTS',
+      check: 'Согласованность дат строк Smart-Lab (не проверка PIT)',
+      severity: 'WARNING',
+      details: `Во всех ${pitRows.length} снимках дата расчётного применения позже даты строки «Дата отчёта»; это проверяет только внутреннюю согласованность proxy-дат и не подтверждает момент публичного раскрытия или историю версий. Срезы с датой строки < 550 дней: ${freshPitCount} из ${activeEquities.length}; H4 остаётся research-only и заблокирован по умолчанию.${netCashTickers.length > 0 ? ` · Чистый кэш (EV/EBITDA < 0): ${netCashTickers.join(', ')}` : ''}`,
     });
   } else {
     findings.push({
-      secid: 'PIT-IFRS',
-      check: 'Point-in-Time отчётность (H4)',
+      secid: 'SMARTLAB-FINANCIAL-SNAPSHOTS',
+      check: 'Некорректная последовательность дат Smart-Lab',
       severity: 'ERROR',
-      details: `Обнаружено ${pitLookaheadViolations} снимков с датой действия <= даты публикации.`,
+      details: `Обнаружено ${pitLookaheadViolations} снимков, где расчётная дата применения не позже даты строки отчёта.`,
     });
   }
 
@@ -2877,7 +2877,7 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
       secid: 'PIT-GAP',
       check: 'Отсутствующие финансовые срезы Smart-Lab',
       severity: 'WARNING',
-      details: `Нет снимков PIT для: ${missingPitTickers.join(', ')}. Стратегия H4 автоматически пропускает эти бумаги.`,
+      details: `Нет финансовых срезов Smart-Lab для: ${missingPitTickers.join(', ')}. H4 автоматически пропускает эти бумаги.`,
     });
   }
   for (const st of stalePitTickers) {
