@@ -15,7 +15,7 @@ export function resolveTradeClass(
   direction: SignalDirection | string
 ): InstrumentTradeClass {
   if (direction === 'Pair / Spread') {
-    if (strategyCode !== 'H1' && strategyCode !== 'H7') return 0;
+    if (strategyCode !== 'H1' && strategyCode !== 'H7') return 'SINGLE';
     if (strategyCode === 'H1') return 'H1_FUT_SPREAD';
     return 'H7_PAIR';
   }
@@ -129,6 +129,8 @@ export function computeTradeGrossReturnRatio(params: {
     pairQuantity,
   } = params;
 
+  if (direction === 'Pair / Spread' && strategyCode !== 'H1' && strategyCode !== 'H7') return 0;
+
   if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice <= 0) {
     return 0;
   }
@@ -195,6 +197,25 @@ export function computeTradeGrossReturnRatio(params: {
   }
 
   return 0;
+}
+
+
+/** Rejects incomplete or invalid H1 spot/futures price observations before marking journal PnL exact. */
+export function validateH1PairPriceMovement(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  entryPrice: number;
+  exitPrice: number;
+  pairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+}): boolean {
+  if (params.strategyCode !== 'H1' || params.direction !== 'Pair / Spread') return false;
+  return ![
+    params.entryPrice,
+    params.exitPrice,
+    params.pairEntryPrice,
+    params.pairExitPrice,
+  ].every((price) => Number.isFinite(price) && (price ?? 0) > 0);
 }
 
 /** Quality gate for realized journal PnL: pair trades require actual fills for both legs. */
