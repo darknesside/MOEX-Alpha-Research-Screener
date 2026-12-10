@@ -268,8 +268,9 @@ export function runPortfolioSimulation(
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
       const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
       const h1ContractBoundary = pos.strategyCode === 'H1' && Boolean(pos.pairSecid) &&
-        (!spotBar?.isValid || !pairBar?.isValid || !pairBar.contractSecid ||
-          pairBar.contractSecid !== pos.pairContractSecid);
+        (!spotBar || !spotBar.isValid || !Number.isFinite(spotBar.adjClose) || spotBar.adjClose <= 0 ||
+          !pairBar || !pairBar.isValid || !Number.isFinite(pairBar.adjClose) || pairBar.adjClose <= 0 ||
+          !pairBar.contractSecid || pairBar.contractSecid !== pos.pairContractSecid);
       // A roll/missing-leg exit is executed at the last jointly observed close.
       // Do not charge overnight funding after that close merely because the
       // boundary is discovered on a later session.
@@ -317,8 +318,9 @@ export function runPortfolioSimulation(
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
       const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
       const h1ContractBoundary = pos.strategyCode === 'H1' && Boolean(pos.pairSecid) &&
-        (!spotBar?.isValid || !pairBar?.isValid || !pairBar.contractSecid ||
-          pairBar.contractSecid !== pos.pairContractSecid);
+        (!spotBar || !spotBar.isValid || !Number.isFinite(spotBar.adjClose) || spotBar.adjClose <= 0 ||
+          !pairBar || !pairBar.isValid || !Number.isFinite(pairBar.adjClose) || pairBar.adjClose <= 0 ||
+          !pairBar.contractSecid || pairBar.contractSecid !== pos.pairContractSecid);
       // On a roll/missing-provenance day, use the last jointly observed close.
       // Never combine today's stock close with a different/unknown futures contract.
       if (!h1ContractBoundary) {
