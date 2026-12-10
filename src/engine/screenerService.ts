@@ -185,8 +185,9 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         slippageBps: 3.0,
       });
 
-      const recommendedStatus = strat.isClosed ? 'Archived' : histBt.recommendedStatus;
-      if (strat.recommendedStatus !== recommendedStatus) {
+      const researchOnly = isResearchOnlyStrategy(strat);
+      const recommendedStatus = researchOnly ? strat.recommendedStatus : histBt.recommendedStatus;
+      if (!researchOnly && strat.recommendedStatus !== recommendedStatus) {
         await db
           .update(strategies)
           .set({ recommendedStatus, updatedAt: new Date() })
@@ -195,73 +196,76 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       }
       const signalStrategyStatus = resolveSignalStrategyStatus(
         strat.status,
-        strat.recommendedStatus,
+        recommendedStatus,
         strat.statusEvidenceExperimentCode
       );
 
-      const existingSeedExp = await db
-        .select({ id: researchExperiments.id })
-        .from(researchExperiments)
-        .where(
-          and(
-            eq(researchExperiments.strategyCode, strat.code),
-            eq(researchExperiments.userUid, 'system-seed')
+      // Keep archived seed experiments immutable. The in-memory backtest above is
+      // still used as research evidence, but archived records are never rewritten.
+      if (!researchOnly) {
+        const existingSeedExp = await db
+          .select({ id: researchExperiments.id })
+          .from(researchExperiments)
+          .where(
+            and(
+              eq(researchExperiments.strategyCode, strat.code),
+              eq(researchExperiments.userUid, 'system-seed')
+            )
           )
-        )
-        .limit(1);
+          .limit(1);
 
-      if (existingSeedExp.length === 0) {
-        await db
-          .insert(researchExperiments)
-          .values({
-            experimentCode: histBt.experimentCode,
-            strategyCode: strat.code,
-            strategyVersion: strat.version,
-            paramsJson: params,
-            paramsHash: histBt.paramsHash,
-            dateFrom: firstDate,
-            dateTo: latestDate,
-            trainEndDate: '2024-12-31',
-            instrumentsCount: histBt.instrumentsCount,
-            tradesCount: histBt.tradesCount,
-            commissionBps: 3.45,
-            slippageModel: 'liquidity',
-            slippageBps: 3.0,
-            trainMetrics: histBt.trainMetrics,
-            testMetrics: histBt.testMetrics,
-            yearlyBreakdown: histBt.yearlyBreakdown,
-            tickerBreakdown: histBt.tickerBreakdown,
-            costSensitivity: histBt.costSensitivity,
-            withoutBestTrades: histBt.withoutBestTrades,
-            status: recommendedStatus,
-            confirmationChecklist: histBt.confirmationChecklist,
-            isNegativeResult: histBt.isNegativeResult,
-            notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
-            userUid: 'system-seed',
-          })
-          .onConflictDoNothing();
-      } else {
-        await db
-          .update(researchExperiments)
-          .set({
-            dateTo: latestDate,
-            instrumentsCount: histBt.instrumentsCount,
-            tradesCount: histBt.tradesCount,
-            trainMetrics: histBt.trainMetrics,
-            testMetrics: histBt.testMetrics,
-            yearlyBreakdown: histBt.yearlyBreakdown,
-            tickerBreakdown: histBt.tickerBreakdown,
-            costSensitivity: histBt.costSensitivity,
-            withoutBestTrades: histBt.withoutBestTrades,
-            status: recommendedStatus,
-            confirmationChecklist: histBt.confirmationChecklist,
-            isNegativeResult: histBt.isNegativeResult,
-            notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
-          })
-          .where(eq(researchExperiments.id, existingSeedExp[0].id));
+        if (existingSeedExp.length === 0) {
+          await db
+            .insert(researchExperiments)
+            .values({
+              experimentCode: histBt.experimentCode,
+              strategyCode: strat.code,
+              strategyVersion: strat.version,
+              paramsJson: params,
+              paramsHash: histBt.paramsHash,
+              dateFrom: firstDate,
+              dateTo: latestDate,
+              trainEndDate: '2024-12-31',
+              instrumentsCount: histBt.instrumentsCount,
+              tradesCount: histBt.tradesCount,
+              commissionBps: 3.45,
+              slippageModel: 'liquidity',
+              slippageBps: 3.0,
+              trainMetrics: histBt.trainMetrics,
+              testMetrics: histBt.testMetrics,
+              yearlyBreakdown: histBt.yearlyBreakdown,
+              tickerBreakdown: histBt.tickerBreakdown,
+              costSensitivity: histBt.costSensitivity,
+              withoutBestTrades: histBt.withoutBestTrades,
+              status: recommendedStatus,
+              confirmationChecklist: histBt.confirmationChecklist,
+              isNegativeResult: histBt.isNegativeResult,
+              notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
+              userUid: 'system-seed',
+            })
+            .onConflictDoNothing();
+        } else {
+          await db
+            .update(researchExperiments)
+            .set({
+              dateTo: latestDate,
+              instrumentsCount: histBt.instrumentsCount,
+              tradesCount: histBt.tradesCount,
+              trainMetrics: histBt.trainMetrics,
+              testMetrics: histBt.testMetrics,
+              yearlyBreakdown: histBt.yearlyBreakdown,
+              tickerBreakdown: histBt.tickerBreakdown,
+              costSensitivity: histBt.costSensitivity,
+              withoutBestTrades: histBt.withoutBestTrades,
+              status: recommendedStatus,
+              confirmationChecklist: histBt.confirmationChecklist,
+              isNegativeResult: histBt.isNegativeResult,
+              notes: `Реальный эталонный прогон ${strat.code} (${strat.version}) по истории MOEX ISS (${firstDate}..${latestDate}) с динамической ставкой ЦБ РФ (+2.5% РЕПО) и комиссией 3.45 б.п.`,
+            })
+            .where(eq(researchExperiments.id, existingSeedExp[0].id));
+        }
       }
 
-      const researchOnly = isResearchOnlyStrategy(strat);
       if (!shouldEvaluateScreenerStrategy(strat, includeArchivedStrategies)) continue;
 
       // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening.
