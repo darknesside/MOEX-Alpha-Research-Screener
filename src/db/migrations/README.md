@@ -22,7 +22,12 @@ No manual SQL execution is required for normal upgrades.
 | File | Purpose |
 |---|---|
 | `0001_nullable_pit_financials.sql` | Makes optional PIT financial metric columns nullable so incomplete fundamental rows can be stored without inventing zeros. |
-| `0002_auditable_strategy_status.sql` | Adds `strategies.recommended_status`, `strategies.status_evidence_experiment_code`, `research_experiments.confirmation_checklist`, and the append-only `strategy_status_history` table; backfills a non-evidenced initial history row for existing strategies. |
-
-Detection logic lives in `migrate.ts` (column nullability for 0001; missing columns / history table / legacy backfill for 0002). Future migrations should prefer an explicit version table (see project roadmap) instead of expanding feature detection further.
+| `0002_auditable_strategy_status.sql` | Adds auditable strategy lifecycle fields and append-only status history. |
+| `0003_backtest_capacity_diagnostics.sql` | Adds research capacity diagnostics to experiments. |
+| `0004_futures_contract_provenance.sql` | Records the actual futures contract behind continuous-futures bars. |
+| `0005_paper_trade_pair_execution_accounting.sql` | Adds auditable two-leg execution details and incomplete-PnL safeguards for paper trades. |
 | `0006_finite_positive_adjusted_close.sql` | Rejects non-positive and non-finite adjusted closes on new/updated market bars while leaving legacy rows visible to the data-quality audit (`NOT VALID`). |
+
+Detection logic lives in `migrate.ts` and checks the live schema before applying
+each migration. Future migrations should prefer an explicit version table (see
+project roadmap) instead of expanding feature detection further.
