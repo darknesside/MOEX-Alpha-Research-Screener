@@ -215,7 +215,7 @@ export function validateH1PairPriceMovement(params: {
     params.exitPrice,
     params.pairEntryPrice,
     params.pairExitPrice,
-  ].every((price) => Number.isFinite(price) && (price ?? 0) > 0);
+  ].every((price) => typeof price === 'number' && Number.isFinite(price) && price > 0);
 }
 
 /** Quality gate for realized journal PnL: pair trades require actual fills for both legs. */
