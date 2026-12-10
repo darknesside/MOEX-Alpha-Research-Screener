@@ -649,6 +649,26 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
     assert.equal(posPort.exitDate, ds.allDates[36], 'Portfolio must use the last common close before a contract roll');
     assert.equal(Math.sign(posPort.grossPnlRub), Math.sign(posBt.grossReturnPct));
     assert.equal(Math.sign(negPort.grossPnlRub), Math.sign(negBt.grossReturnPct));
+    assert.ok(
+      Math.abs((posPort.grossPnlRub / posPort.notionalRub) * 100 - posBt.grossReturnPct) < 0.02,
+      'H1 positive-basis BacktestLab PnL must use the same one-contract/stock-lot economics as portfolio execution'
+    );
+    assert.ok(
+      Math.abs((negPort.grossPnlRub / negPort.notionalRub) * 100 - negBt.grossReturnPct) < 0.02,
+      'H1 negative-basis BacktestLab PnL must use the same one-contract/stock-lot economics as portfolio execution'
+    );
+    assert.ok(
+      Math.abs(
+        (posPort.commissionRub / posPort.notionalRub) * 10000 - posBt.commissionBpsTotal
+      ) < 0.05,
+      'H1 positive-basis commissions must be normalized on the same discrete leg notionals'
+    );
+    assert.ok(
+      Math.abs(
+        (negPort.commissionRub / negPort.notionalRub) * 10000 - negBt.commissionBpsTotal
+      ) < 0.05,
+      'H1 negative-basis commissions must be normalized on the same discrete leg notionals'
+    );
     assert.equal(posPort.fundingCostRub, 0);
     assert.ok(negPort.fundingCostRub > 0);
 

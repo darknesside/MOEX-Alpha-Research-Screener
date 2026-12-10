@@ -335,6 +335,38 @@ export function resolveH1DiscreteExecution(
   return null;
 }
 
+/**
+ * Build a normalized one-contract H1 execution independent of portfolio capital.
+ * The stock leg is rounded to a tradable lot exactly as in portfolio execution.
+ */
+export function resolveH1UnitExecution(
+  stockPriceRub: number,
+  futuresContractPriceRub: number,
+  stockLotSize: number,
+  futuresUnderlyingUnits: number
+): H1DiscreteExecution | null {
+  if (
+    !Number.isFinite(stockPriceRub) || stockPriceRub <= 0 ||
+    !Number.isFinite(futuresContractPriceRub) || futuresContractPriceRub <= 0 ||
+    !Number.isInteger(stockLotSize) || stockLotSize <= 0 ||
+    !Number.isInteger(futuresUnderlyingUnits) || futuresUnderlyingUnits <= 0
+  ) return null;
+
+  const stockShares = Math.round(futuresUnderlyingUnits / stockLotSize) * stockLotSize;
+  if (stockShares <= 0) return null;
+  const stockNotionalRub = stockShares * stockPriceRub;
+  const futuresNotionalRub = futuresContractPriceRub;
+  const hedgeMismatchPct = Math.abs(stockNotionalRub - futuresNotionalRub) /
+    Math.max(stockNotionalRub, futuresNotionalRub) * 100;
+  return {
+    futuresContracts: 1,
+    stockShares,
+    stockNotionalRub,
+    futuresNotionalRub,
+    hedgeMismatchPct,
+  };
+}
+
 export interface ExecutionCostInput {
   strategyCode: string;
   direction: SignalDirection | string;
