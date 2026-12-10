@@ -161,9 +161,15 @@ export function calculatePortfolioRiskAdjustedMetrics(
     const dailyRiskFree = Math.pow(1 + annualRate / 100, 1 / 252) - 1;
     return value - dailyRiskFree;
   });
+  if (!excessReturns.every(Number.isFinite)) {
+    return { sharpeRatio: null, sortinoRatio: null };
+  }
   const meanExcess = excessReturns.reduce((sum, value) => sum + value, 0) / count;
   const sampleVariance = excessReturns.reduce((sum, value) => sum + (value - meanExcess) ** 2, 0) / (count - 1);
   const downsideVariance = excessReturns.reduce((sum, value) => sum + Math.min(value, 0) ** 2, 0) / count;
+  if (!Number.isFinite(meanExcess) || !Number.isFinite(sampleVariance) || !Number.isFinite(downsideVariance)) {
+    return { sharpeRatio: null, sortinoRatio: null };
+  }
   const annualization = Math.sqrt(252);
 
   const sharpeRatio = sampleVariance > 1e-12
