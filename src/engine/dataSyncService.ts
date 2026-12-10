@@ -33,15 +33,21 @@ let state: AutoDataSyncStatus = {
   intervalMinutes: 60,
 };
 
+export function resolveLatestSuccessfulSync(
+  recentRuns: Array<{ status: string; finishedAt: Date | null }>
+): Date | null {
+  const latestRun = recentRuns[0];
+  return latestRun?.status === 'SUCCESS' ? latestRun.finishedAt : null;
+}
+
 async function findLastSuccessfulSync(): Promise<Date | null> {
-  const recentRuns = await db
+  const latestRuns = await db
     .select({ status: ingestionLogs.status, finishedAt: ingestionLogs.finishedAt })
     .from(ingestionLogs)
     .where(inArray(ingestionLogs.runType, ['MANUAL_SYNC', 'INCREMENTAL_SYNC', 'FULL_HISTORICAL_SYNC']))
     .orderBy(desc(ingestionLogs.id))
-    .limit(20);
-  const successful = recentRuns.find((row) => row.status === 'SUCCESS' && row.finishedAt);
-  return successful?.finishedAt ?? null;
+    .limit(1);
+  return resolveLatestSuccessfulSync(latestRuns);
 }
 
 export function getAutoDataSyncStatus(): AutoDataSyncStatus {
