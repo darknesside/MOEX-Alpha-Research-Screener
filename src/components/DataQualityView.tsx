@@ -113,6 +113,27 @@ interface HourlyH1DiagnosticsResponse {
   limitations: string[];
 }
 
+interface FuturesRolloverDiagnosticsResponse {
+  generatedAt: string;
+  barsAnalyzed: number;
+  barsMissingContract: number;
+  instrumentsAnalyzed: number;
+  rolloverCount: number;
+  suspiciousGapCount: number;
+  rollovers: Array<{
+    secid: string;
+    timeframe: string;
+    tradeDate: string;
+    previousContractSecid: string;
+    contractSecid: string;
+    previousClose: number;
+    currentOpen: number;
+    gapBps: number;
+    suspiciousGap: boolean;
+  }>;
+  limitations: string[];
+}
+
 type MinuteH1DiagnosticsResponse = Omit<HourlyH1DiagnosticsResponse, 'timeframe'> & {
   timeframe: '1m';
 };
@@ -157,6 +178,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
   const [autoSyncStatus, setAutoSyncStatus] = useState<AutoSyncStatus | null>(null);
   const [hourlyH1Diagnostics, setHourlyH1Diagnostics] = useState<HourlyH1DiagnosticsResponse | null>(null);
   const [minuteH1Diagnostics, setMinuteH1Diagnostics] = useState<MinuteH1DiagnosticsResponse | null>(null);
+  const [rolloverDiagnostics, setRolloverDiagnostics] = useState<FuturesRolloverDiagnosticsResponse | null>(null);
   const [schedEnabled, setSchedEnabled] = useState(true);
   const [schedTimeMsk, setSchedTimeMsk] = useState('19:05');
   const [cacheRefreshing, setCacheRefreshing] = useState(false);
@@ -183,6 +205,11 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
         setMinuteH1Diagnostics(await apiFetch<MinuteH1DiagnosticsResponse>('/api/screener/minute-h1-diagnostics'));
       } catch {
         // Minute research is optional; the rest of the quality dashboard remains usable.
+      }
+      try {
+        setRolloverDiagnostics(await apiFetch<FuturesRolloverDiagnosticsResponse>('/api/screener/futures-rollover-diagnostics'));
+      } catch {
+        // Contract provenance diagnostics are optional; the rest of the dashboard remains usable.
       }
       setSchedEnabled(sStat.enabled);
       setSchedTimeMsk(sStat.runTimeMsk);
@@ -218,6 +245,11 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
         setMinuteH1Diagnostics(await apiFetch<MinuteH1DiagnosticsResponse>('/api/screener/minute-h1-diagnostics'));
       } catch {
         // Keep the last known minute diagnostics and retry on the next poll.
+      }
+      try {
+        setRolloverDiagnostics(await apiFetch<FuturesRolloverDiagnosticsResponse>('/api/screener/futures-rollover-diagnostics'));
+      } catch {
+        // Keep the last known rollover diagnostics and retry on the next poll.
       }
     }, 60000);
     return () => {
@@ -503,6 +535,51 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
           )}
           <ul className="list-disc pl-5 text-xs text-slate-500 space-y-1">
             {minuteH1Diagnostics.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+          </ul>
+        </section>
+      )}
+
+      {rolloverDiagnostics && (
+        <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Контроль склейки фьючерсов</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Фактический квартальный контракт, смены контракта и разрывы цены в непрерывном ряду.
+              </p>
+            </div>
+            <span className="text-xs font-medium px-2 py-1 rounded bg-amber-50 text-amber-800">ДИАГНОСТИКА</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+            <div><div className="text-slate-500">Баров проверено</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.barsAnalyzed.toLocaleString('ru-RU')}</div></div>
+            <div><div className="text-slate-500">Инструментов</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.instrumentsAnalyzed}</div></div>
+            <div><div className="text-slate-500">Смен контрактов</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.rolloverCount}</div></div>
+            <div><div className="text-slate-500">Разрыв от 100 б.п.</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.suspiciousGapCount}</div></div>
+            <div><div className="text-slate-500">Без contract ID</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.barsMissingContract.toLocaleString('ru-RU')}</div></div>
+          </div>
+          {rolloverDiagnostics.rollovers.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-slate-500 border-b border-slate-200">
+                  <tr><th className="py-2 pr-3">Инструмент</th><th className="py-2 pr-3">ТФ</th><th className="py-2 pr-3">Дата/время</th><th className="py-2 pr-3">Старый контракт</th><th className="py-2 pr-3">Новый контракт</th><th className="py-2">Разрыв, б.п.</th></tr>
+                </thead>
+                <tbody>
+                  {rolloverDiagnostics.rollovers.slice(0, 30).map((item) => (
+                    <tr key={item.secid + item.timeframe + item.tradeDate} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-medium">{item.secid}</td>
+                      <td className="py-2 pr-3">{item.timeframe}</td>
+                      <td className="py-2 pr-3 font-mono">{item.tradeDate}</td>
+                      <td className="py-2 pr-3 font-mono">{item.previousContractSecid}</td>
+                      <td className="py-2 pr-3 font-mono">{item.contractSecid}</td>
+                      <td className={'py-2 font-mono ' + (item.suspiciousGap ? 'text-red-700 font-semibold' : '')}>{item.gapBps.toFixed(1)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <ul className="list-disc pl-5 text-xs text-slate-500 space-y-1">
+            {rolloverDiagnostics.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
           </ul>
         </section>
       )}
