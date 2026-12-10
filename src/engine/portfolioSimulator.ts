@@ -685,7 +685,7 @@ export function runPortfolioSimulation(
       }
 
       const entryBar = dataset.barBySecidDate.get(sig.secid)?.get(nextSession);
-      if (!entryBar || entryBar.open <= 0) continue;
+      if (!entryBar || !entryBar.isValid || entryBar.open <= 0) continue;
 
       let pairEntryPrice: number | null = null;
       let pairEntryBar: typeof entryBar | undefined;
@@ -693,7 +693,7 @@ export function runPortfolioSimulation(
         const pairMap = dataset.barBySecidDate.get(sig.pairSecid);
         const pairBar = pairMap?.get(nextSession);
         pairEntryBar = pairBar;
-        if (!pairBar || pairBar.open <= 0) continue;
+        if (!pairBar || !pairBar.isValid || pairBar.open <= 0) continue;
         if (sig.strategyCode === 'H1') {
           const signalContract = pairMap?.get(today)?.contractSecid ?? null;
           const entryContract = pairBar.contractSecid ?? null;
