@@ -12,10 +12,40 @@ import {
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
   getH1LegDirections,
+  getPairPrimaryLegDirection,
+  validatePairTradeEntry,
   resolveH1DiscreteExecution,
   resolveTradeClass,
   resolveTradePnlQuality,
 } from '../src/engine/tradeAccounting.ts';
+
+describe('Валидация парных сделок', () => {
+  it('resolves the primary-leg direction for H1 and H7', () => {
+    assert.equal(getPairPrimaryLegDirection('H1', 2), 'Long');
+    assert.equal(getPairPrimaryLegDirection('H1', -2), 'Short');
+    assert.equal(getPairPrimaryLegDirection('H7', 2), 'Short');
+    assert.equal(getPairPrimaryLegDirection('H7', -2), 'Long');
+  });
+
+  it('requires the second-leg fill and source deviation; H7 also requires hedge ratio', () => {
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H1', direction: 'Pair / Spread', pairSecid: 'AFLT-FUT',
+      pairEntryPrice: null, deviationValue: 2,
+    }) ?? '', /фактическая цена входа второй ноги/);
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H1', direction: 'Pair / Spread', pairSecid: 'AFLT-FUT',
+      pairEntryPrice: 3_300, deviationValue: null,
+    }) ?? '', /исходное отклонение/);
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
+      pairEntryPrice: 250, deviationValue: 2,
+    }) ?? '', /hedge ratio/);
+    assert.equal(validatePairTradeEntry({
+      strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
+      pairEntryPrice: 250, deviationValue: 2, hedgeRatio: 1.1,
+    }), null);
+  });
+});
 
 describe('Качество PnL парных сделок', () => {
   it('does not call a pair trade exact without actual quantities for both legs', () => {
