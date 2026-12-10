@@ -15,9 +15,11 @@ function withMinuteH1History() {
     spotMap.set(timestamp, makeBar(timestamp, spot, {
       turnoverRub: 1_000_000,
     }));
-    futureMap.set(timestamp, makeBar(timestamp, spot * 100 * (1 + basisPct / 100), {
+    const futureBar = makeBar(timestamp, spot * 100 * (1 + basisPct / 100), {
       turnoverRub: 1_000_000,
-    }));
+    });
+    futureBar.contractSecid = 'SBRFZ6';
+    futureMap.set(timestamp, futureBar);
   }
   dataset.eventsBySecid.set('SBER', [{
     eventType: 'dividend',
