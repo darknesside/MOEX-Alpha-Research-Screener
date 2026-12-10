@@ -1197,6 +1197,15 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
        !Number.isFinite(pairExitPrice) || (pairExitPrice ?? 0) <= 0)) {
       return res.status(400).json({ error: 'Для закрытия парной сделки нужны фактические цены входа и выхода обеих ног.' });
     }
+    if (existing.direction === 'Pair / Spread' && (
+      (plannedPairEntryPrice !== null && (!Number.isFinite(plannedPairEntryPrice) || plannedPairEntryPrice <= 0)) ||
+      (primaryQuantity !== null && (!Number.isInteger(primaryQuantity) || primaryQuantity <= 0)) ||
+      (pairQuantity !== null && (!Number.isInteger(pairQuantity) || pairQuantity <= 0)) ||
+      (deviationValue !== null && !Number.isFinite(deviationValue)) ||
+      (hedgeRatio !== null && (!Number.isFinite(hedgeRatio) || hedgeRatio <= 0))
+    )) {
+      return res.status(400).json({ error: 'Плановая цена, количества, отклонение и hedge ratio должны быть корректными положительными значениями.' });
+    }
     const executionTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/;
     if ([primaryExitAt, pairExitAt].some((value) =>
       value !== null && (!executionTimePattern.test(value) || !Number.isFinite(Date.parse(value)))
