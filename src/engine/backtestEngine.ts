@@ -888,7 +888,7 @@ function executeTradeCore(
         for (let dIdx = i + 1; dIdx <= effectiveMaxExitIdx; dIdx++) {
           const curDate = relevantDates[dIdx];
           const curBar = spotMap?.get(curDate);
-          if (!curBar || curBar.close <= 0 || curBar.open <= 0) {
+          if (!curBar || !curBar.isValid || curBar.close <= 0 || curBar.open <= 0) {
             dailyGrossPct.push(lastKnownGross);
             continue;
           }
