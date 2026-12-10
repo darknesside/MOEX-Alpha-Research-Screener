@@ -1519,6 +1519,31 @@ async function fetchMinuteSingleStockFuturesCandles(
 
 
 /**
+ * Returns explicit coverage warnings for every configured minute H1 pair.
+ * A pair is covered only when both the underlying and its continuous future
+ * produced at least one bar in the current sync window.
+ */
+export function getMissingMinutePairCoverageErrors(
+  futures: Array<Pick<InstrumentUniverseSpec, 'secid' | 'underlyingSecid'>>,
+  spotBars: Array<Pick<typeof marketBars.$inferInsert, 'secid'>>,
+  futureBars: Array<Pick<typeof marketBars.$inferInsert, 'secid'>>
+): string[] {
+  const spotSecids = new Set(spotBars.map((bar) => bar.secid));
+  const futureSecids = new Set(futureBars.map((bar) => bar.secid));
+  const errors: string[] = [];
+  for (const future of futures) {
+    if (!future.underlyingSecid) continue;
+    if (!spotSecids.has(future.underlyingSecid)) {
+      errors.push(`${future.underlyingSecid}: no minute equity bars in the sync window`);
+    }
+    if (!futureSecids.has(future.secid)) {
+      errors.push(`${future.secid}: no minute futures bars in the sync window`);
+    }
+  }
+  return errors;
+}
+
+/**
  * Incremental one-minute sync, isolated from the heavier daily/hourly ingestion.
  * The first run backfills five calendar days; subsequent runs re-read two days
  * to repair recent gaps without repeatedly downloading the full minute window.
@@ -1563,12 +1588,7 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
     // Missing series do not necessarily mean an HTTP failure (a contract may
     // have had no trades), but they do mean the configured pair is not covered
     // by this sync window and must not be reported as a fully successful sync.
-    for (const fut of futSpecs) {
-      const hasSpot = spotBars.some((bar) => bar.secid === fut.underlyingSecid);
-      const hasFuture = futureBars.some((bar) => bar.secid === fut.secid);
-      if (!hasSpot) requestErrors.push(`${fut.underlyingSecid}: no minute equity bars in the sync window`);
-      if (!hasFuture) requestErrors.push(`${fut.secid}: no minute futures bars in the sync window`);
-    }
+    requestErrors.push(...getMissingMinutePairCoverageErrors(futSpecs, spotBars, futureBars));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     try {
