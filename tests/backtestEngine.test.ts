@@ -597,10 +597,20 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
     assert.ok(negBt.fundingCostBps > 0);
 
     const posPort = port.trades.find(
-      (t) => t.entryDate === posBt.entryDate && t.secid === 'SBER' && t.deviationValue > 1.5
+      (t) =>
+        t.entryDate === posBt.entryDate &&
+        t.secid === 'SBER' &&
+        t.deviationValue > 1.5 &&
+        t.entryPrice === posBt.entryPrice &&
+        t.pairEntryPrice === posBt.pairEntryPrice
     );
     const negPort = port.trades.find(
-      (t) => t.entryDate === negBt.entryDate && t.secid === 'SBER' && t.deviationValue < -1.5
+      (t) =>
+        t.entryDate === negBt.entryDate &&
+        t.secid === 'SBER' &&
+        t.deviationValue < -1.5 &&
+        t.entryPrice === negBt.entryPrice &&
+        t.pairEntryPrice === negBt.pairEntryPrice
     );
     assert.ok(posPort && negPort, 'Оба H1-сигнала должны присутствовать в портфельной симуляции');
     assert.equal(posPort.exitReason, 'CONTRACT_ROLL');
