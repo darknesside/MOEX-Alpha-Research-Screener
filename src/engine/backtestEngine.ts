@@ -692,6 +692,28 @@ function executeTradeCore(
         const pairEntryBar = pairMap?.get(entryDate);
         if (!pairEntryBar || !pairMeta || pairEntryBar.open <= 0) continue;
 
+        // H1 positions must stay in the exact quarterly contract used by the
+        // signal. Never price a held contract with the next contract's stitched
+        // continuous-series bars.
+        if (req.strategyCode === 'H1') {
+          const signalFutureBar = pairMap?.get(signalDate);
+          const signalContract = signalFutureBar?.contractSecid ?? null;
+          const entryContract = pairEntryBar.contractSecid ?? null;
+          if (signalContract && entryContract) {
+            if (signalContract !== entryContract) continue;
+            for (let dIdx = i + 2; dIdx <= effectiveMaxExitIdx; dIdx++) {
+              const heldBar = pairMap?.get(relevantDates[dIdx]);
+              if (!heldBar || !heldBar.contractSecid || heldBar.contractSecid !== entryContract) {
+                effectiveMaxExitIdx = dIdx - 1;
+                break;
+              }
+            }
+            if (effectiveMaxExitIdx <= i + 1) continue;
+            actualExitIdx = effectiveMaxExitIdx;
+            exitDate = relevantDates[effectiveMaxExitIdx];
+          }
+        }
+
         const pairInAdj = pairEntryBar.close > 0 ? pairEntryBar.adjClose / pairEntryBar.close : 1;
         pairEntryPrice = pairEntryBar.open * pairInAdj;
         if (pairEntryPrice <= 0) continue;
