@@ -1155,7 +1155,8 @@ async function fetchSmartLabDividendsAndPit(
 }
 
 async function fetchHourlyIntradayCandles(
-  secids: string[]
+  secids: string[],
+  errorDetails: string[] = []
 ): Promise<Array<typeof marketBars.$inferInsert>> {
   const fromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
   const out: Array<typeof marketBars.$inferInsert> = [];
@@ -1225,6 +1226,8 @@ async function fetchHourlyIntradayCandles(
         if (data.length < pageSize) break;
       }
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errorDetails.push(`1h ${secid}: ${message}`);
       console.warn(`[MOEX] Hourly candles failed for ${secid}:`, error);
     }
   });
@@ -1278,7 +1281,8 @@ function selectDominantContractFromPriorDayTurnover(
  * A short pre-window buffer supplies the selection input without look-ahead.
  */
 async function fetchHourlySingleStockFuturesCandles(
-  futSpecs: InstrumentUniverseSpec[]
+  futSpecs: InstrumentUniverseSpec[],
+  errorDetails: string[] = []
 ): Promise<Array<typeof marketBars.$inferInsert>> {
   const requestedFromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
   const fromDate = new Date(Date.now() - 45 * 86400_000).toISOString().slice(0, 10);
@@ -1409,6 +1413,11 @@ async function fetchHourlySingleStockFuturesCandles(
         if (data.length < pageSize) break;
       }
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // A generated quarterly contract may legitimately be absent on MOEX.
+      if (!/HTTP 404 from iss\.moex\.com/i.test(message)) {
+        errorDetails.push(`1h ${code} (${fut.secid}): ${message}`);
+      }
       console.warn(`[MOEX] Hourly FORTS candles failed for ${code} (${fut.secid}):`, error);
     }
   });
@@ -2563,8 +2572,13 @@ export async function syncLatestFromMoexIss(): Promise<{
   // Also refresh recent hourly candles + CBR USD/RUB + commodities
   try {
     const activeEquities = equitySpecs.map((s) => s.secid);
-    const hourlyEquities = await fetchHourlyIntradayCandles(activeEquities);
-    const hourlyFutures = await fetchHourlySingleStockFuturesCandles(futSpecs);
+    const hourlyErrors: string[] = [];
+    const hourlyEquities = await fetchHourlyIntradayCandles(activeEquities, hourlyErrors);
+    const hourlyFutures = await fetchHourlySingleStockFuturesCandles(futSpecs, hourlyErrors);
+    if (hourlyErrors.length > 0) {
+      errors += hourlyErrors.length;
+      errorDetails.push(...hourlyErrors);
+    }
     const hourly = [...hourlyEquities, ...hourlyFutures];
     fetched += hourly.length;
     provenanceUpdated += await backfillFuturesContractProvenance(hourly);
@@ -2682,8 +2696,11 @@ export async function syncLatestFromMoexIss(): Promise<{
         await db.insert(corporateEvents).values(toInsert);
       }
     }
-  } catch {
-    // non-fatal incremental supplement
+  } catch (err) {
+    // Preserve successfully ingested market bars, but expose a failed supplement.
+    errors++;
+    const message = err instanceof Error ? err.message : String(err);
+    errorDetails.push(`Incremental supplements (hourly/CBR/Smart-Lab): ${message}`);
   }
 
   await db.update(dataSources).set({ lastSyncAt: new Date() });
