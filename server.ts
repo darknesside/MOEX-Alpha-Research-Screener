@@ -227,6 +227,9 @@ app.get('/api/screener/minute-h1-diagnostics', attachWorkspace, async (_req: Wor
         .orderBy(asc(marketBars.tradeDate))
       : [];
     const minuteMaps = new Map<string, Map<string, BarPoint>>();
+    // Preserve the configured pair universe even when MOEX returned zero bars
+    // for one side; the evaluator needs empty maps to count it as a candidate.
+    for (const secid of secids) minuteMaps.set(secid, new Map());
     for (const row of rows) {
       if (!minuteMaps.has(row.secid)) minuteMaps.set(row.secid, new Map());
       minuteMaps.get(row.secid)!.set(row.tradeDate, {
