@@ -302,10 +302,6 @@ async function runPool<T, R>(items: T[], concurrency: number, worker: (item: T) 
   return results;
 }
 
-function nextWeekdayIso(dateStr: string): string {
-  return nextMoexTradingDay(dateStr);
-}
-
 function parseRuDate(ddmmyyyy: string): string | null {
   const m = ddmmyyyy.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
   if (!m) return null;
@@ -690,8 +686,10 @@ function normalizeSmartLabPeriodLabel(raw: string): string | null {
 }
 
 /**
- * Парсит HTML-таблицу фундаментальных показателей Smart-Lab (`/f/y/` или `/f/q/`),
- * корректно выравнивая столбцы с `colspan="2"` и извлекая годовые, квартальные и `LTM`-срезы без look-ahead.
+ * Парсит HTML-таблицу фундаментальных показателей Smart-Lab (`/f/y/` или `/f/q/`).
+ * Строка `Дата отчета` не подтверждает дату публичного раскрытия: она сохраняется в legacy-поле
+ * publicationDate только как неподтверждённая дата-ориентир для research-only H4.
+ * История значений не версионирована, поэтому строгий PIT по этим данным невозможен.
  */
 export function parseSmartLabFinancialTable(
   secid: string,
@@ -732,8 +730,9 @@ export function parseSmartLabFinancialTable(
     const normalized = normalizeSmartLabPeriodLabel(headerRow[col] ?? '');
     if (!normalized) continue;
 
-    const pubDate = parseRuDate(dateRow[col] ?? '');
-    if (!pubDate || pubDate < '2022-01-01' || pubDate > todayIso) continue;
+    // Smart-Lab labels this row "Дата отчета"; it is not evidence of public disclosure timing.
+    const sourceReportDate = parseRuDate(dateRow[col] ?? '');
+    if (!sourceReportDate || sourceReportDate < '2022-01-01' || sourceReportDate > todayIso) continue;
 
     const pe = peRow ? parseRuNum(peRow[col] ?? '') : null;
     if (pe === null || pe === 0) continue;
@@ -760,10 +759,11 @@ export function parseSmartLabFinancialTable(
 
     out.push({
       secid,
-      reportPeriod: normalized === 'LTM' ? `${pubDate.slice(0, 4)}-LTM` : normalized,
+      reportPeriod: normalized === 'LTM' ? `${sourceReportDate.slice(0, 4)}-LTM` : normalized,
       standard: 'IFRS',
-      publicationDate: pubDate,
-      effectiveTradeDate: nextWeekdayIso(pubDate),
+      // Legacy column: this is a Smart-Lab report-date proxy, not a verified publication date.
+      publicationDate: sourceReportDate,
+      effectiveTradeDate: nextMoexTradingDay(sourceReportDate),
       isRestatement: false,
       pe,
       evEbitda,
