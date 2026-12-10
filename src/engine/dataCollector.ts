@@ -1164,8 +1164,11 @@ async function fetchHourlySingleStockFuturesCandles(
     }
   }
 
-  const bestByInstrumentTime = new Map<string, {
+  // Keep one quarterly contract per underlying and trading day. Selecting
+  // independently per candle can splice contracts intraday and fabricate basis jumps.
+  const hourlyCandidates = new Map<string, {
     fut: InstrumentUniverseSpec;
+    code: string;
     tradeDate: string;
     open: number;
     high: number;
@@ -1174,6 +1177,7 @@ async function fetchHourlySingleStockFuturesCandles(
     volume: number;
     turnoverRub: number;
   }>();
+  const hourlyTurnoverByContractDay = new Map<string, number>();
 
   await runPool(contractJobs, 6, async ({ fut, code, from, till }) => {
     try {
@@ -1233,14 +1237,15 @@ async function fetchHourlySingleStockFuturesCandles(
             low *= splitFactor;
           }
 
-          const key = `${fut.secid}|${tradeDate}`;
-          const previous = bestByInstrumentTime.get(key);
-          if (!previous || turnoverRub > previous.turnoverRub ||
-            (turnoverRub === previous.turnoverRub && volume > previous.volume)) {
-            bestByInstrumentTime.set(key, {
-              fut, tradeDate, open, high, low, close, volume, turnoverRub,
-            });
-          }
+          const candidateKey = `${fut.secid}|${tradeDay}|${code}|${tradeDate}`;
+          hourlyCandidates.set(candidateKey, {
+            fut, code, tradeDate, open, high, low, close, volume, turnoverRub,
+          });
+          const contractDayKey = `${fut.secid}|${tradeDay}|${code}`;
+          hourlyTurnoverByContractDay.set(
+            contractDayKey,
+            (hourlyTurnoverByContractDay.get(contractDayKey) ?? 0) + turnoverRub
+          );
         }
         start += data.length;
         if (data.length < pageSize) break;
@@ -1250,21 +1255,33 @@ async function fetchHourlySingleStockFuturesCandles(
     }
   });
 
-  return Array.from(bestByInstrumentTime.values()).map((bar) => ({
-    secid: bar.fut.secid,
-    tradeDate: bar.tradeDate,
-    timeframe: '1h',
-    open: bar.open,
-    high: bar.high,
-    low: bar.low,
-    close: bar.close,
-    adjClose: bar.close,
-    volume: bar.volume,
-    turnoverRub: bar.turnoverRub,
-    openInterest: null,
-    isValid: true,
-    qualityFlag: 'OK',
-  }));
+  const dominantHourlyContractByDay = new Map<string, { code: string; turnoverRub: number }>();
+  for (const [key, turnoverRub] of hourlyTurnoverByContractDay) {
+    const [secid, tradeDay, code] = key.split('|');
+    const dayKey = `${secid}|${tradeDay}`;
+    const current = dominantHourlyContractByDay.get(dayKey);
+    if (!current || turnoverRub > current.turnoverRub) {
+      dominantHourlyContractByDay.set(dayKey, { code, turnoverRub });
+    }
+  }
+
+  return Array.from(hourlyCandidates.values())
+    .filter((bar) => dominantHourlyContractByDay.get(`${bar.fut.secid}|${bar.tradeDate.slice(0, 10)}`)?.code === bar.code)
+    .map((bar) => ({
+      secid: bar.fut.secid,
+      tradeDate: bar.tradeDate,
+      timeframe: '1h',
+      open: bar.open,
+      high: bar.high,
+      low: bar.low,
+      close: bar.close,
+      adjClose: bar.close,
+      volume: bar.volume,
+      turnoverRub: bar.turnoverRub,
+      openInterest: null,
+      isValid: true,
+      qualityFlag: 'OK',
+    }));
 }
 
 /**
@@ -1402,8 +1419,11 @@ async function fetchMinuteSingleStockFuturesCandles(
 
   let failedContracts = 0;
   const errors: string[] = [];
-  const bestByInstrumentTime = new Map<string, {
+  // Select one dominant quarterly contract for the whole trading day,
+  // not independently for every minute candle.
+  const minuteCandidates = new Map<string, {
     fut: InstrumentUniverseSpec;
+    code: string;
     tradeDate: string;
     open: number;
     high: number;
@@ -1412,6 +1432,7 @@ async function fetchMinuteSingleStockFuturesCandles(
     volume: number;
     turnoverRub: number;
   }>();
+  const minuteTurnoverByContractDay = new Map<string, number>();
 
   await runPool(contractJobs, 6, async ({ fut, code, from, till }) => {
     try {
@@ -1471,14 +1492,15 @@ async function fetchMinuteSingleStockFuturesCandles(
             low *= splitFactor;
           }
 
-          const key = `${fut.secid}|${tradeDate}`;
-          const previous = bestByInstrumentTime.get(key);
-          if (!previous || turnoverRub > previous.turnoverRub ||
-            (turnoverRub === previous.turnoverRub && volume > previous.volume)) {
-            bestByInstrumentTime.set(key, {
-              fut, tradeDate, open, high, low, close, volume, turnoverRub,
-            });
-          }
+          const candidateKey = `${fut.secid}|${tradeDay}|${code}|${tradeDate}`;
+          minuteCandidates.set(candidateKey, {
+            fut, code, tradeDate, open, high, low, close, volume, turnoverRub,
+          });
+          const contractDayKey = `${fut.secid}|${tradeDay}|${code}`;
+          minuteTurnoverByContractDay.set(
+            contractDayKey,
+            (minuteTurnoverByContractDay.get(contractDayKey) ?? 0) + turnoverRub
+          );
         }
         start += data.length;
         if (data.length < pageSize) break;
@@ -1495,21 +1517,33 @@ async function fetchMinuteSingleStockFuturesCandles(
     throw new Error(`MOEX returned no minute futures data: all ${contractJobs.length} contract requests failed`);
   }
 
-  const bars = Array.from(bestByInstrumentTime.values()).map((bar) => ({
-    secid: bar.fut.secid,
-    tradeDate: bar.tradeDate,
-    timeframe: '1m',
-    open: bar.open,
-    high: bar.high,
-    low: bar.low,
-    close: bar.close,
-    adjClose: bar.close,
-    volume: bar.volume,
-    turnoverRub: bar.turnoverRub,
-    openInterest: null,
-    isValid: true,
-    qualityFlag: 'OK',
-  }));
+  const dominantMinuteContractByDay = new Map<string, { code: string; turnoverRub: number }>();
+  for (const [key, turnoverRub] of minuteTurnoverByContractDay) {
+    const [secid, tradeDay, code] = key.split('|');
+    const dayKey = `${secid}|${tradeDay}`;
+    const current = dominantMinuteContractByDay.get(dayKey);
+    if (!current || turnoverRub > current.turnoverRub) {
+      dominantMinuteContractByDay.set(dayKey, { code, turnoverRub });
+    }
+  }
+
+  const bars = Array.from(minuteCandidates.values())
+    .filter((bar) => dominantMinuteContractByDay.get(`${bar.fut.secid}|${bar.tradeDate.slice(0, 10)}`)?.code === bar.code)
+    .map((bar) => ({
+      secid: bar.fut.secid,
+      tradeDate: bar.tradeDate,
+      timeframe: '1m',
+      open: bar.open,
+      high: bar.high,
+      low: bar.low,
+      close: bar.close,
+      adjClose: bar.close,
+      volume: bar.volume,
+      turnoverRub: bar.turnoverRub,
+      openInterest: null,
+      isValid: true,
+      qualityFlag: 'OK',
+    }));
   return { bars, errors };
 }
 
