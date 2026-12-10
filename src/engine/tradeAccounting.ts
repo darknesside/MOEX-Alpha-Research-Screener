@@ -61,7 +61,10 @@ export function computeTradeGrossReturnRatio(params: {
   pairExitPrice?: number | null;
   deviationValue?: number;
   hedgeRatio?: number | null;
-  /** Actual H1 quantities; when supplied, P&L is calculated from discrete legs. */
+  /** Actual executed units for both legs; required for exact journal P&L. */
+  primaryQuantity?: number;
+  pairQuantity?: number;
+  /** Actual H1 quantities; retained for discrete H1 accounting compatibility. */
   spotQuantity?: number;
   futuresContractsCount?: number;
   referenceNotionalRub?: number;
@@ -78,6 +81,8 @@ export function computeTradeGrossReturnRatio(params: {
     spotQuantity,
     futuresContractsCount,
     referenceNotionalRub,
+    primaryQuantity,
+    pairQuantity,
   } = params;
 
   if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice < 0) {
@@ -108,6 +113,16 @@ export function computeTradeGrossReturnRatio(params: {
     const rPair = pairExitPrice / pairEntryPrice - 1;
 
     if (strategyCode === 'H7') {
+      if (
+        Number.isFinite(primaryQuantity) && primaryQuantity! > 0 &&
+        Number.isInteger(pairQuantity) && pairQuantity! > 0 &&
+        Number.isFinite(referenceNotionalRub) && referenceNotionalRub! > 0
+      ) {
+        const sign = deviationValue > 0 ? -1 : 1;
+        const primaryPnlRub = primaryQuantity! * (exitPrice - entryPrice);
+        const pairPnlRub = pairQuantity! * (pairExitPrice - pairEntryPrice);
+        return (sign * (primaryPnlRub - pairPnlRub)) / referenceNotionalRub!;
+      }
       const h = hedgeRatio && hedgeRatio > 0 ? hedgeRatio : 1;
       const wA = 1 / (1 + h);
       const wB = h / (1 + h);
