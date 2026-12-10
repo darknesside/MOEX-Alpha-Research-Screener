@@ -250,7 +250,7 @@ export function evaluateMinuteH1Diagnostics(
   }
 
   const dataAgeMinutes = latestBarAt
-    ? Math.max(0, Math.round((now.getTime() - Date.parse(latestBarAt.replace(' ', 'T'))) / 60_000))
+    ? Math.max(0, Math.round((now.getTime() - Date.parse(`${latestBarAt.replace(' ', 'T')}+03:00`)) / 60_000))
     : null;
 
   return {
