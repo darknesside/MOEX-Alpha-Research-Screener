@@ -16,7 +16,12 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
   const [closingId, setClosingId] = useState<number | null>(null);
   const [exitPriceInput, setExitPriceInput] = useState<string>('');
   const [pairEntryInput, setPairEntryInput] = useState<string>('');
+  const [plannedPairEntryInput, setPlannedPairEntryInput] = useState<string>('');
   const [pairExitInput, setPairExitInput] = useState<string>('');
+  const [primaryQuantityInput, setPrimaryQuantityInput] = useState<string>('');
+  const [pairQuantityInput, setPairQuantityInput] = useState<string>('');
+  const [deviationInput, setDeviationInput] = useState<string>('');
+  const [hedgeRatioInput, setHedgeRatioInput] = useState<string>('');
   const [exitDateInput, setExitDateInput] = useState<string>(new Date().toISOString().slice(0, 10));
   const [tradeMsg, setTradeMsg] = useState<string | null>(null);
 
@@ -63,12 +68,24 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
       return;
     }
     const pEntry = pairEntryInput ? Number(pairEntryInput) : undefined;
+    const plannedPEntry = plannedPairEntryInput ? Number(plannedPairEntryInput) : undefined;
     const pExit = pairExitInput ? Number(pairExitInput) : undefined;
+    const primaryQty = primaryQuantityInput ? Number(primaryQuantityInput) : undefined;
+    const pairQty = pairQuantityInput ? Number(pairQuantityInput) : undefined;
+    const deviation = deviationInput ? Number(deviationInput) : undefined;
+    const hedgeRatio = hedgeRatioInput ? Number(hedgeRatioInput) : undefined;
     const closingTrade = trades.find((trade) => trade.id === id);
     if (closingTrade?.direction === 'Pair / Spread' &&
-      ((closingTrade.pairEntryPrice == null && (!pEntry || !Number.isFinite(pEntry) || pEntry <= 0)) ||
-       (!pExit || !Number.isFinite(pExit) || pExit <= 0))) {
-      setTradeMsg('Для закрытия парной сделки укажите фактические цены входа и выхода второй ноги.');
+      ((!pEntry && closingTrade.pairEntryPrice == null) ||
+       (!pExit || !Number.isFinite(pExit) || pExit <= 0) ||
+       (!plannedPEntry && closingTrade.plannedPairEntryPrice == null) ||
+       (!primaryQty && closingTrade.primaryQuantity == null) ||
+       (!pairQty && closingTrade.pairQuantity == null) ||
+       (!deviation && closingTrade.deviationValue == null) ||
+       (closingTrade.strategyCode === 'H7' && !hedgeRatio && closingTrade.hedgeRatio == null) ||
+       !Number.isInteger(primaryQty ?? closingTrade.primaryQuantity) ||
+       !Number.isInteger(pairQty ?? closingTrade.pairQuantity))) {
+      setTradeMsg('Для точного PnL заполните плановую и фактическую цену второй ноги, количества обеих ног, отклонение и hedge ratio для H7.');
       return;
     }
     setTradeMsg(null);
@@ -79,6 +96,11 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
           status: 'CLOSED',
           actualExitPrice: px,
           ...(pEntry && pEntry > 0 ? { pairEntryPrice: pEntry } : {}),
+          ...(plannedPEntry && plannedPEntry > 0 ? { plannedPairEntryPrice: plannedPEntry } : {}),
+          ...(primaryQty && primaryQty > 0 ? { primaryQuantity: primaryQty } : {}),
+          ...(pairQty && pairQty > 0 ? { pairQuantity: pairQty } : {}),
+          ...(deviation !== undefined ? { deviationValue: deviation } : {}),
+          ...(hedgeRatio !== undefined ? { hedgeRatio } : {}),
           ...(pExit && pExit > 0 ? { pairExitPrice: pExit } : {}),
           exitDate: exitDateInput,
         }),
@@ -86,7 +108,12 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
       setClosingId(null);
       setExitPriceInput('');
       setPairEntryInput('');
+      setPlannedPairEntryInput('');
       setPairExitInput('');
+      setPrimaryQuantityInput('');
+      setPairQuantityInput('');
+      setDeviationInput('');
+      setHedgeRatioInput('');
       await loadAll();
     } catch (err) {
       setTradeMsg(err instanceof Error ? err.message : 'Ошибка закрытия сделки');
@@ -306,8 +333,13 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               onClick={() => {
                                 setClosingId(closingId === tr.id ? null : tr.id);
                                 setExitPriceInput(String(tr.actualEntryPrice));
-                                setPairEntryInput('');
+                                setPairEntryInput(tr.pairEntryPrice == null ? '' : String(tr.pairEntryPrice));
+                                setPlannedPairEntryInput(tr.plannedPairEntryPrice == null ? '' : String(tr.plannedPairEntryPrice));
                                 setPairExitInput('');
+                                setPrimaryQuantityInput(tr.primaryQuantity == null ? '' : String(tr.primaryQuantity));
+                                setPairQuantityInput(tr.pairQuantity == null ? '' : String(tr.pairQuantity));
+                                setDeviationInput(tr.deviationValue == null ? '' : String(tr.deviationValue));
+                                setHedgeRatioInput(tr.hedgeRatio == null ? '' : String(tr.hedgeRatio));
                               }}
                               className="text-blue-700 hover:text-blue-900 font-medium"
                             >
