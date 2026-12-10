@@ -195,7 +195,11 @@ describe('Движок бэктестинга и оптимизатор сетк
             high = 285;
             close = 280;
           }
-          return makeBar(d, close, { open, high, low, turnoverRub: 10_000_000_000 });
+          return makeBar(d, close, {
+            open, high, low, turnoverRub: 10_000_000_000,
+            // A corrupted OHLC bar must not trigger a stop even when its prices cross the threshold.
+            isValid: idx !== 33,
+          });
         },
       },
     });
@@ -231,6 +235,10 @@ describe('Движок бэктестинга и оптимизатор сетк
     });
 
     assert.ok(res.tradesCount > 0);
+    const invalidSessionTrade = res.sampleTrades.find((trade) => trade.signalDate === ds.allDates[32]);
+    assert.ok(invalidSessionTrade, 'the controlled signal must be present in the trade sample');
+    assert.notEqual(invalidSessionTrade.exitDate, ds.allDates[33],
+      'an invalid OHLC bar must not trigger a stop-loss exit');
     assert.ok(res.brokerComparison.length >= 8);
     assert.equal(res.costSensitivity.length, 7, 'default commission sensitivity spans 0..15 bps in 2.5 bps steps');
     assert.equal(res.withoutBestTrades.length, 3);
