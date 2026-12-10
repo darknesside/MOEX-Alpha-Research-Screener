@@ -46,6 +46,8 @@ describe('minute H1 research diagnostics', () => {
     assert.equal(result.mode, 'research_only');
     assert.equal(result.timeframe, '1m');
     assert.equal(result.synchronizedPairs, 1);
+    // MOEX timestamps are Moscow local time (UTC+3), independent of host timezone.
+    assert.equal(result.dataAgeMinutes, 181);
     assert.equal(result.zScoreThresholdPassed, 1);
     assert.equal(result.researchCandidates, 1);
     assert.equal(result.pairs[0].status, 'RESEARCH_CANDIDATE');
