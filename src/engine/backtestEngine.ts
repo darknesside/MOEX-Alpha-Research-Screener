@@ -60,6 +60,40 @@ export function computeSlippageBpsPerSide(
 }
 
 /**
+ * Estimate exit slippage from the 20 completed sessions preceding the exit.
+ * The exit session itself is excluded because its final turnover is not known
+ * when a stop, take-profit, or closing fill is executed.
+ */
+export function resolveBacktestExitSlippageBps(
+  dataset: MarketDataset,
+  strategyCode: string,
+  secid: string,
+  pairSecid: string | null,
+  exitDate: string,
+  model: 'fixed' | 'liquidity' | 'stress',
+  baseBps: number
+): number {
+  const averageTurnover = (instrumentSecid: string): number => {
+    const bars = dataset.barsBySecid.get(instrumentSecid) ?? [];
+    const index = dataset.barIdxMapBySecid.get(instrumentSecid)?.get(exitDate) ?? -1;
+    const endIndex = index - 1;
+    if (endIndex < 0) return 0;
+    const values = bars.slice(Math.max(0, endIndex - 19), endIndex + 1)
+      .filter((bar) => bar.isValid)
+      .map((bar) => bar.turnoverRub);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+  };
+
+  const primaryTurnover = averageTurnover(secid);
+  const isTwoLeg = (strategyCode === 'H1' || strategyCode === 'H7') &&
+    pairSecid !== null && dataset.barsBySecid.has(pairSecid);
+  const pairTurnover = isTwoLeg ? averageTurnover(pairSecid!) : primaryTurnover;
+  return computeSlippageBpsPerSide(model, baseBps, isTwoLeg
+    ? Math.min(primaryTurnover, pairTurnover)
+    : primaryTurnover);
+}
+
+/**
  * Определяет годовую ставку фондирования (РЕПО для шортов/короткой ноги) на дату `dateStr`:
  * в режиме `cbr_dynamic` складывает историческую ключевую ставку ЦБ РФ и спред брокера.
  */
