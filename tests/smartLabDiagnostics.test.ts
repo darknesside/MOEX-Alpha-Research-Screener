@@ -49,7 +49,7 @@ describe('Smart-Lab fetch diagnostics', () => {
     ]);
   });
 
-  it('caps each diagnostic category to 30 entries', () => {
+  it('caps warning details but preserves the full unavailable-page count', () => {
     const warnings: string[] = [];
     const unavailable: string[] = [];
     for (let index = 0; index < 35; index++) {
