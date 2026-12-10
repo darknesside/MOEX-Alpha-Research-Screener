@@ -29,6 +29,7 @@ import { validateH4EarningsSensitivity } from './h4EarningsSensitivity.ts';
 import { calcTradeExecutionCosts, computeTradeBorrowFraction } from './tradeAccounting.ts';
 import { getScreenerSettings } from './screenerSettings.ts';
 
+
 /** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
 function getNextBusinessDate(dateStr: string): string {
   return nextMoexTradingDay(dateStr);
@@ -98,6 +99,25 @@ export function resolveTickerVerificationStatus(
     return 'Ticker OOS not confirmed';
   }
   return strategyStatus;
+}
+
+export function isResearchOnlyStrategy(strategy: { isClosed: boolean; status: string }): boolean {
+  return strategy.isClosed || strategy.status === 'Archived';
+}
+
+export function shouldEvaluateScreenerStrategy(
+  strategy: { isClosed: boolean; status: string },
+  includeArchivedStrategies: boolean
+): boolean {
+  return includeArchivedStrategies || !isResearchOnlyStrategy(strategy);
+}
+
+export function resolveScreenerVerificationStatus(
+  researchOnly: boolean,
+  strategyStatus: string,
+  evidence: ReturnType<typeof resolveTickerHistoricalEvidence>
+): string {
+  return researchOnly ? 'Research only' : resolveTickerVerificationStatus(strategyStatus, evidence);
 }
 
 let refreshLock: Promise<{ signalDate: string; signalsGenerated: number }> | null = null;
@@ -241,8 +261,8 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           .where(eq(researchExperiments.id, existingSeedExp[0].id));
       }
 
-      const researchOnly = strat.isClosed || strat.status === 'Archived';
-      if (researchOnly && !includeArchivedStrategies) continue;
+      const researchOnly = isResearchOnlyStrategy(strat);
+      if (!shouldEvaluateScreenerStrategy(strat, includeArchivedStrategies)) continue;
 
       // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening.
       // Keep the full filter funnel so "zero signals" can be explained rather than guessed.
@@ -350,9 +370,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           histMeanNetReturnPct: Number(histMeanNet.toFixed(2)),
           histWinRatePct: Number(histWinRate.toFixed(1)),
           sampleSize,
-          verificationStatus: researchOnly
-            ? 'Research only'
-            : resolveTickerVerificationStatus(signalStrategyStatus, evidence),
+          verificationStatus: resolveScreenerVerificationStatus(researchOnly, signalStrategyStatus, evidence),
           researchOnly,
           dataQualityFlag: sig.dataQualityFlag,
           reasonSummary: sig.reasonSummary,
