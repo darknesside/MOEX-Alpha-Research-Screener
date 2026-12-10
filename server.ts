@@ -1246,6 +1246,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       hedgeRatio: resolvedHedgeRatio,
       primaryQuantity: existing.primaryQuantity,
       pairQuantity: existing.pairQuantity,
+      referenceNotionalRub: existing.notionalRub,
     });
     if (pnlQuality === 'EXACT' && validateH1PairPriceMovement({
       strategyCode: existing.strategyCode,
