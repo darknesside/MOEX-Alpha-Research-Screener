@@ -86,6 +86,7 @@ export const marketBars = pgTable(
     secid: text('secid').notNull(),
     tradeDate: text('trade_date').notNull(), // YYYY-MM-DD
     timeframe: text('timeframe').notNull().default('1d'),
+    contractSecid: text('contract_secid'), // Actual quarterly FORTS contract behind a continuous-futures bar
     open: doublePrecision('open').notNull(),
     high: doublePrecision('high').notNull(),
     low: doublePrecision('low').notNull(),
@@ -118,7 +119,7 @@ export const corporateEvents = pgTable('corporate_events', {
   adjustmentFactor: doublePrecision('adjustment_factor').notNull().default(1),
 });
 
-/** Point-in-Time финансовая отчётность МСФО строго по датам публичного раскрытия (без look-ahead). */
+/** Текущие исторические срезы Smart-Lab; дата строки отчёта не подтверждает disclosure date или revision history. */
 export const pitFinancials = pgTable(
   'pit_financials',
   {
@@ -128,6 +129,7 @@ export const pitFinancials = pgTable(
     standard: text('standard').notNull().default('IFRS'), // IFRS | RAS
     publicationDate: text('publication_date').notNull(),
     effectiveTradeDate: text('effective_trade_date').notNull(),
+    // Legacy flag only: false means no restatement was identified, not that the source is revision-verified.
     isRestatement: boolean('is_restatement').notNull().default(false),
     pe: doublePrecision('pe').notNull(),
     evEbitda: doublePrecision('ev_ebitda'),

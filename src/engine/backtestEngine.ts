@@ -60,6 +60,40 @@ export function computeSlippageBpsPerSide(
 }
 
 /**
+ * Estimate exit slippage from the 20 completed sessions preceding the exit.
+ * The exit session itself is excluded because its final turnover is not known
+ * when a stop, take-profit, or closing fill is executed.
+ */
+export function resolveBacktestExitSlippageBps(
+  dataset: MarketDataset,
+  strategyCode: string,
+  secid: string,
+  pairSecid: string | null,
+  exitDate: string,
+  model: 'fixed' | 'liquidity' | 'stress',
+  baseBps: number
+): number {
+  const averageTurnover = (instrumentSecid: string): number => {
+    const bars = dataset.barsBySecid.get(instrumentSecid) ?? [];
+    const index = dataset.barIdxMapBySecid.get(instrumentSecid)?.get(exitDate) ?? -1;
+    const endIndex = index - 1;
+    if (endIndex < 0) return 0;
+    const values = bars.slice(Math.max(0, endIndex - 19), endIndex + 1)
+      .filter((bar) => bar.isValid)
+      .map((bar) => bar.turnoverRub);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+  };
+
+  const primaryTurnover = averageTurnover(secid);
+  const isTwoLeg = (strategyCode === 'H1' || strategyCode === 'H7') &&
+    pairSecid !== null && dataset.barsBySecid.has(pairSecid);
+  const pairTurnover = isTwoLeg ? averageTurnover(pairSecid!) : primaryTurnover;
+  return computeSlippageBpsPerSide(model, baseBps, isTwoLeg
+    ? Math.min(primaryTurnover, pairTurnover)
+    : primaryTurnover);
+}
+
+/**
  * Определяет годовую ставку фондирования (РЕПО для шортов/короткой ноги) на дату `dateStr`:
  * в режиме `cbr_dynamic` складывает историческую ключевую ставку ЦБ РФ и спред брокера.
  */
@@ -289,6 +323,8 @@ function computeStatisticalTests(
   regimeFilteredCount: number,
   dividendFilteredCount: number,
   atrFilteredCount: number,
+  contractProvenanceFilteredCount: number,
+  contractRollExitCount: number,
   allTrades: InternalTrade[],
   fundingMode: BacktestRequest['fundingMode'],
   latestKeyRatePct: number | null,
@@ -335,6 +371,8 @@ function computeStatisticalTests(
       regimeFilteredCount,
       dividendFilteredCount,
       atrFilteredCount,
+      contractProvenanceFilteredCount,
+      contractRollExitCount,
       stopLossExits,
       takeProfitExits,
       avgFundingCostBps,
@@ -389,6 +427,8 @@ function computeStatisticalTests(
     regimeFilteredCount,
     dividendFilteredCount,
     atrFilteredCount,
+    contractProvenanceFilteredCount,
+    contractRollExitCount,
     stopLossExits,
     takeProfitExits,
     avgFundingCostBps,
@@ -600,6 +640,8 @@ function executeTradeCore(
   regimeFilteredCount: number;
   dividendFilteredCount: number;
   atrFilteredCount: number;
+  contractProvenanceFilteredCount: number;
+  contractRollExitCount: number;
   signalCountsByYear: Record<string, number>;
   testSignalCountsByYear: Record<string, number>;
 } {
@@ -618,6 +660,8 @@ function executeTradeCore(
   let regimeFilteredCount = 0;
   let dividendFilteredCount = 0;
   let atrFilteredCount = 0;
+  let contractProvenanceFilteredCount = 0;
+  let contractRollExitCount = 0;
 
   for (let i = 0; i < relevantDates.length - holdingDays - 1; i++) {
     const signalDate = relevantDates[i];
@@ -634,6 +678,7 @@ function executeTradeCore(
     regimeFilteredCount += evalRes.regimeFilteredCount;
     dividendFilteredCount += evalRes.dividendFilteredCount;
     atrFilteredCount += evalRes.atrFilteredCount;
+    contractProvenanceFilteredCount += evalRes.contractProvenanceFilteredCount;
 
     for (const sig of evalRes.signals) {
       const signalYear = signalDate.slice(0, 4);
@@ -651,7 +696,7 @@ function executeTradeCore(
 
       const spotMap = dataset.barBySecidDate.get(sig.secid);
       const entryBar = spotMap?.get(entryDate);
-      if (!entryBar || entryBar.open <= 0) continue;
+      if (!entryBar || !entryBar.isValid || entryBar.open <= 0) continue;
 
       const entryAdjFactor = entryBar.close > 0 ? entryBar.adjClose / entryBar.close : 1;
       const entryPrice = entryBar.open * entryAdjFactor;
@@ -690,7 +735,56 @@ function executeTradeCore(
         const pairMap = dataset.barBySecidDate.get(sig.pairSecid);
         const pairMeta = dataset.instrumentsBySecid.get(sig.pairSecid);
         const pairEntryBar = pairMap?.get(entryDate);
-        if (!pairEntryBar || !pairMeta || pairEntryBar.open <= 0) continue;
+        if (!pairEntryBar || !pairMeta || !pairEntryBar.isValid || pairEntryBar.open <= 0) continue;
+
+        // H1 positions must stay in the exact quarterly contract used by the
+        // signal. Never price a held contract with the next contract's stitched
+        // continuous-series bars.
+        let stoppedAtContractBoundary = false;
+        if (req.strategyCode === 'H1') {
+          const signalFutureBar = pairMap?.get(signalDate);
+          const signalContract = signalFutureBar?.contractSecid ?? null;
+          const entryContract = pairEntryBar.contractSecid ?? null;
+          // Without provenance we cannot prove that continuous-series prices
+          // belong to the same tradable quarterly contract. Exclude the trade.
+          if (!signalContract || !entryContract || signalContract !== entryContract) {
+            contractProvenanceFilteredCount++;
+            continue;
+          }
+
+          for (let dIdx = i + 2; dIdx <= effectiveMaxExitIdx; dIdx++) {
+            const boundaryDate = relevantDates[dIdx];
+            const heldBar = pairMap?.get(boundaryDate);
+            const heldSpotBar = spotMap?.get(boundaryDate);
+            if (
+              !heldBar || !heldBar.isValid || heldBar.close <= 0 ||
+              !heldBar.contractSecid || heldBar.contractSecid !== entryContract ||
+              !heldSpotBar || !heldSpotBar.isValid || heldSpotBar.close <= 0
+            ) {
+              // Walk back to the last jointly valid spot/futures close in the
+              // entered contract; the immediately preceding calendar session
+              // may itself have a data gap.
+              let lastSafeIdx = dIdx - 1;
+              while (lastSafeIdx >= i + 1) {
+                const closeDate = relevantDates[lastSafeIdx];
+                const safeSpot = spotMap?.get(closeDate);
+                const safeFuture = pairMap?.get(closeDate);
+                if (
+                  safeSpot?.isValid && safeSpot.close > 0 &&
+                  safeFuture?.isValid && safeFuture.close > 0 &&
+                  safeFuture.contractSecid === entryContract
+                ) break;
+                lastSafeIdx--;
+              }
+              effectiveMaxExitIdx = lastSafeIdx;
+              stoppedAtContractBoundary = true;
+              break;
+            }
+          }
+          if (effectiveMaxExitIdx < i + 1) continue;
+          actualExitIdx = effectiveMaxExitIdx;
+          exitDate = relevantDates[effectiveMaxExitIdx];
+        }
 
         const pairInAdj = pairEntryBar.close > 0 ? pairEntryBar.adjClose / pairEntryBar.close : 1;
         pairEntryPrice = pairEntryBar.open * pairInAdj;
@@ -702,7 +796,7 @@ function executeTradeCore(
           const curDate = relevantDates[dIdx];
           const sBar = spotMap?.get(curDate);
           const pBar = pairMap?.get(curDate);
-          if (!sBar || !pBar || sBar.close <= 0 || pBar.close <= 0) {
+          if (!sBar || !pBar || !sBar.isValid || !pBar.isValid || sBar.close <= 0 || pBar.close <= 0) {
             dailyGrossPct.push(lastKnownGross);
             continue;
           }
@@ -750,11 +844,12 @@ function executeTradeCore(
             exitPrice = sPrice;
             pairExitPrice = pPrice;
             grossReturnPct = stepGross;
-            exitReason = 'HOLDING_EXPIRY';
+            exitReason = stoppedAtContractBoundary ? 'CONTRACT_ROLL' : 'HOLDING_EXPIRY';
             resolved = true;
           }
         }
         if (!resolved) continue;
+        if (exitReason === 'CONTRACT_ROLL') contractRollExitCount++;
       } else if (sig.direction === 'Long' || sig.direction === 'Short') {
         const isLong = sig.direction === 'Long';
         const stopPrice =
@@ -892,6 +987,15 @@ function executeTradeCore(
         req.slippageBps,
         sig.avgTurnoverRub
       );
+      const exitSlipPerSide = resolveBacktestExitSlippageBps(
+        dataset,
+        req.strategyCode,
+        sig.secid,
+        sig.pairSecid,
+        exitDate,
+        req.slippageModel,
+        req.slippageBps
+      );
 
       const costs = calcTradeExecutionCosts({
         strategyCode: req.strategyCode,
@@ -904,6 +1008,7 @@ function executeTradeCore(
         exchangeFeeBps: req.exchangeFeeBps,
         futuresContractFeeRub: req.futuresContractFeeRub,
         slippageBpsPerSide: slipPerSide,
+        exitSlippageBpsPerSide: exitSlipPerSide,
       });
 
       // Daily overnight REPO funding accrual matching calendar days and daily CBR Key Rate
@@ -1015,6 +1120,8 @@ function executeTradeCore(
     regimeFilteredCount,
     dividendFilteredCount,
     atrFilteredCount,
+    contractProvenanceFilteredCount,
+    contractRollExitCount,
     signalCountsByYear,
     testSignalCountsByYear,
   };
@@ -1081,7 +1188,7 @@ export function runBacktestOnDataset(
   const paramsHash = hashBacktestParams(req);
 
   const relevantDates = dataset.allDates.filter((d) => d >= req.dateFrom && d <= req.dateTo);
-  const { trades, regimeFilteredCount, dividendFilteredCount, atrFilteredCount, signalCountsByYear, testSignalCountsByYear } = executeTradeCore(
+  const { trades, regimeFilteredCount, dividendFilteredCount, atrFilteredCount, contractProvenanceFilteredCount, contractRollExitCount, signalCountsByYear, testSignalCountsByYear } = executeTradeCore(
     dataset,
     req,
     relevantDates
@@ -1189,6 +1296,8 @@ export function runBacktestOnDataset(
     regimeFilteredCount,
     dividendFilteredCount,
     atrFilteredCount,
+    contractProvenanceFilteredCount,
+    contractRollExitCount,
     trades,
     req.fundingMode ?? 'cbr_dynamic',
     latestKeyRate,

@@ -204,6 +204,7 @@ export interface SignalEvaluationResult {
   candidateCount: number;
   validDataCount: number;
   insufficientHistoryCount: number;
+  contractProvenanceFilteredCount: number;
   liquidityFilteredCount: number;
   modelDataFilteredCount: number;
   correlationFilteredCount: number;
@@ -237,6 +238,7 @@ export function evaluateSignalsWithStats(
   let regimeFilteredCount = 0;
   let dividendFilteredCount = 0;
   let atrFilteredCount = 0;
+  let contractProvenanceFilteredCount = 0;
   let candidateCount = 0;
   let validDataCount = 0;
   let insufficientHistoryCount = 0;
@@ -252,7 +254,7 @@ export function evaluateSignalsWithStats(
   const rviBar = dataset.barBySecidDate.get('RVI')?.get(dateStr);
   const currentRvi = rviBar?.close ?? null;
   if (useRegimeFilter && currentRvi !== null && currentRvi > maxRvi) {
-    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0, candidateCount: 0, validDataCount: 0, insufficientHistoryCount: 0, liquidityFilteredCount: 0, modelDataFilteredCount: 0, correlationFilteredCount: 0, zScoreEvaluatedCount: 0, thresholdPassedCount: 0, temporalGapFilteredCount: 0, staleFxObservationCount: 0 };
+    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0, candidateCount: 0, validDataCount: 0, insufficientHistoryCount: 0, contractProvenanceFilteredCount: 0, liquidityFilteredCount: 0, modelDataFilteredCount: 0, correlationFilteredCount: 0, zScoreEvaluatedCount: 0, thresholdPassedCount: 0, temporalGapFilteredCount: 0, staleFxObservationCount: 0 };
   }
 
   // Evaluate Equities for H2, H3, H4, H5, H6
@@ -534,8 +536,20 @@ export function evaluateSignalsWithStats(
 
       // --- H4: Stock vs Own Historical PIT Valuation ---
       if (strategyCode === 'H4') {
+        // Smart-Lab does not expose revision-versioned historical snapshots. Without an
+        // explicit research opt-in, H4 must not emit actionable/backtest signals from data
+        // whose historical values may include later restatements.
+        if (params.allowUnverifiedPitResearch !== true) {
+          modelDataFilteredCount++;
+          continue;
+        }
+
         const availableSnapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
-          .filter((p) => p.effectiveTradeDate <= dateStr);
+          .filter((p) =>
+            p.publicationDate <= dateStr &&
+            p.effectiveTradeDate > p.publicationDate &&
+            p.effectiveTradeDate <= dateStr
+          );
         const snapshots = deduplicateH4PitSnapshots(availableSnapshots);
         if (snapshots.length < 2) { modelDataFilteredCount++; continue; }
 
@@ -607,10 +621,10 @@ export function evaluateSignalsWithStats(
             turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
             avgTurnoverRub: Math.round(avgTurn20),
             atrPct,
-            reasonSummary: `Текущий PIT P/E=${impliedPeToday.toFixed(2)}x ниже исторического среднего ${meanPe.toFixed(2)}x (Z=${peZ.toFixed(2)}) по отчётности ${latestPit.reportPeriod}, раскрытой ${latestPit.publicationDate}.`,
+            reasonSummary: `Текущий PIT P/E=${impliedPeToday.toFixed(2)}x ниже исторического среднего ${meanPe.toFixed(2)}x (Z=${peZ.toFixed(2)}) по значениям Smart-Lab за период ${latestPit.reportPeriod} (дата строки отчёта ${latestPit.publicationDate}).`,
             riskNotes: [
-              `Использована отчётность ${latestPit.standard} за ${latestPit.reportPeriod} (дата в источнике ${latestPit.publicationDate}; применение с ${latestPit.effectiveTradeDate})`,
-              'Источник Smart-Lab отдаёт текущую таблицу исторических показателей без доступной истории версий; ретроспективные пересчёты/рестейтменты не исключены, строгий PIT не подтверждён',
+              `Использована отчётность ${latestPit.standard} за ${latestPit.reportPeriod} (дата строки «Дата отчёта» в Smart-Lab: ${latestPit.publicationDate}; расчётная следующая сессия: ${latestPit.effectiveTradeDate})`,
+              'Дата «Дата отчёта» не подтверждает момент публичного раскрытия; значения Smart-Lab не имеют доступной истории версий, поэтому возможны look-ahead и ретроспективные restatements. Это только исследовательская оценка, строгий PIT не подтверждён.',
               'Implied P/E пересчитывается пропорционально изменению цены при предположении неизменной EPS после отчёта; фактическая прибыль могла измениться',
               'Исторический P/E сравнивается только с отчётными периодами той же частоты; источники не предоставляют полную историю версий',
               'Фундаментальная недооценка может сохраняться дольше горизонта сделки',
@@ -622,6 +636,7 @@ export function evaluateSignalsWithStats(
               pitSnapshotsAvailable: availableSnapshots.length,
               pitSnapshotsAfterDeduplication: snapshots.length,
               publicationDate: latestPit.publicationDate,
+              pitDateSemantics: 'SMARTLAB_REPORT_DATE_UNVERIFIED',
               pitSourceVersioned: false,
               strictPitVerified: false,
               epsAssumedUnchangedSinceReport: true,
@@ -806,6 +821,7 @@ export function evaluateSignalsWithStats(
         rawBasisPct: number;
         pvDividendPct: number;
         excessBasisPct: number;
+        contractSecid: string | null;
       }> = [];
       for (let k = fIdx - lookback + 1; k <= fIdx; k++) {
         const fb = futBars[k];
@@ -823,19 +839,27 @@ export function evaluateSignalsWithStats(
           rawBasisPct,
           pvDividendPct,
           excessBasisPct: rawBasisPct - fairBasis,
+          contractSecid: fb.contractSecid ?? null,
         });
       }
       if (windowPoints.length < 15) { insufficientHistoryCount++; continue; }
 
-      // Isolate post-roll contract regime if a quarterly roll caused a basis discontinuity (> 1.8%) around prevExpiryDate
+      // H1 is tradable only when every observation has verified quarterly
+      // contract provenance. Legacy stitched rows without IDs are research-only:
+      // price-gap/expiry heuristics cannot prove that two bars are the same contract.
+      if (windowPoints.some((point) => !point.contractSecid)) {
+        insufficientHistoryCount++;
+        contractProvenanceFilteredCount++;
+        continue;
+      }
+
       let activePoints = windowPoints;
-      const rollSplitIdx = windowPoints.findIndex(
-        (pt, idx) =>
-          idx > 0 &&
-          pt.date >= prevExpiryDate &&
-          windowPoints[idx - 1].date < prevExpiryDate &&
-          Math.abs(pt.rawBasisPct - windowPoints[idx - 1].rawBasisPct) > 1.8
-      );
+      let rollSplitIdx = -1;
+      for (let idx = 1; idx < windowPoints.length; idx++) {
+        if (windowPoints[idx].contractSecid !== windowPoints[idx - 1].contractSecid) {
+          rollSplitIdx = idx;
+        }
+      }
       if (rollSplitIdx >= 0) {
         const postRoll = windowPoints.slice(rollSplitIdx);
         if (postRoll.length < 10) {
@@ -1116,6 +1140,7 @@ export function evaluateSignalsWithStats(
     candidateCount,
     validDataCount,
     insufficientHistoryCount,
+    contractProvenanceFilteredCount,
     liquidityFilteredCount,
     modelDataFilteredCount,
     correlationFilteredCount,

@@ -28,6 +28,8 @@ interface OpenPosition {
   tradeId: number;
   secid: string;
   pairSecid: string | null;
+  /** Exact quarterly contract entered for H1; prevents synthetic-series roll valuation. */
+  pairContractSecid: string | null;
   strategyCode: string;
   direction: SignalDirection;
   signalDate: string;
@@ -88,11 +90,11 @@ export function hasCompletePortfolioExitBars(
   date: string
 ): boolean {
   const spotBar = dataset.barBySecidDate.get(secid)?.get(date);
-  if (!spotBar || !Number.isFinite(spotBar.adjClose) || spotBar.adjClose <= 0) return false;
+  if (!spotBar || !spotBar.isValid || !Number.isFinite(spotBar.adjClose) || spotBar.adjClose <= 0) return false;
   const isTwoLeg = (strategyCode === 'H1' || strategyCode === 'H7') && pairSecid !== null;
   if (!isTwoLeg) return true;
   const pairBar = dataset.barBySecidDate.get(pairSecid)?.get(date);
-  return Boolean(pairBar && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0);
+  return Boolean(pairBar && pairBar.isValid && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0);
 }
 
 /**
@@ -263,11 +265,30 @@ export function runPortfolioSimulation(
       brokerBorrowSpreadPct
     );
     for (const pos of openPositions) {
-      if (today > pos.lastFundingDate) {
+      const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
+      const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
+      const h1ContractBoundary = pos.strategyCode === 'H1' && Boolean(pos.pairSecid) &&
+        (!spotBar || !spotBar.isValid || !Number.isFinite(spotBar.adjClose) || spotBar.adjClose <= 0 ||
+          !pairBar || !pairBar.isValid || !Number.isFinite(pairBar.adjClose) || pairBar.adjClose <= 0 ||
+          !pairBar.contractSecid || pairBar.contractSecid !== pos.pairContractSecid);
+      // A roll/missing-leg exit is executed at the last jointly observed close.
+      // Do not charge overnight funding after that close merely because the
+      // boundary is discovered on a later session.
+      const fundingAccrualDate = h1ContractBoundary ? pos.lastMarkDate : today;
+      if (fundingAccrualDate > pos.lastFundingDate) {
+        const fundingRatePct = fundingAccrualDate === today
+          ? todayFundingRatePct
+          : resolveEffectiveFundingRatePct(
+            dataset,
+            fundingAccrualDate,
+            fundingMode,
+            fixedFundingRatePct,
+            brokerBorrowSpreadPct
+          );
         const deltaCalDays = Math.max(
           1,
           Math.round(
-            (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${pos.lastFundingDate}T00:00:00Z`)) /
+            (Date.parse(`${fundingAccrualDate}T00:00:00Z`) - Date.parse(`${pos.lastFundingDate}T00:00:00Z`)) /
               86400_000
           )
         );
@@ -280,14 +301,14 @@ export function runPortfolioSimulation(
         if (borrowFraction > 0) {
           const dailyFundingRub =
             pos.notionalRub *
-            (todayFundingRatePct / 100) *
+            (fundingRatePct / 100) *
             (deltaCalDays / 365) *
             borrowFraction;
           pos.accruedFundingRub += dailyFundingRub;
           cashRub -= dailyFundingRub;
           totalFundingRub += dailyFundingRub;
         }
-        pos.lastFundingDate = today;
+        pos.lastFundingDate = fundingAccrualDate;
       }
     }
 
@@ -296,26 +317,51 @@ export function runPortfolioSimulation(
       const pos = openPositions[pIdx];
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
       const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
-      if (spotBar && Number.isFinite(spotBar.adjClose) && spotBar.adjClose > 0) {
-        pos.lastMarkPrice = spotBar.adjClose;
-        pos.lastMarkDate = today;
-      }
-      if (pairBar && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0) {
-        pos.lastPairMarkPrice = pairBar.adjClose;
-        pos.lastPairMarkDate = today;
+      const h1ContractBoundary = pos.strategyCode === 'H1' && Boolean(pos.pairSecid) &&
+        (!spotBar || !spotBar.isValid || !Number.isFinite(spotBar.adjClose) || spotBar.adjClose <= 0 ||
+          !pairBar || !pairBar.isValid || !Number.isFinite(pairBar.adjClose) || pairBar.adjClose <= 0 ||
+          !pairBar.contractSecid || pairBar.contractSecid !== pos.pairContractSecid);
+      // On a roll/missing-provenance day, use the last jointly observed close.
+      // Never combine today's stock close with a different/unknown futures contract.
+      if (!h1ContractBoundary) {
+        if (spotBar?.isValid && Number.isFinite(spotBar.adjClose) && spotBar.adjClose > 0) {
+          pos.lastMarkPrice = spotBar.adjClose;
+          pos.lastMarkDate = today;
+        }
+        if (pairBar?.isValid && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0) {
+          pos.lastPairMarkPrice = pairBar.adjClose;
+          pos.lastPairMarkDate = today;
+        }
       }
       const isExpiry = today >= pos.exitDate;
 
-      let shouldExit = isExpiry && hasCompletePortfolioExitBars(dataset, pos.strategyCode, pos.secid, pos.pairSecid, today);
-      let fillExitPrice = spotBar && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
-      let fillPairExitPrice: number | null = pairBar && pairBar.adjClose > 0
-        ? pairBar.adjClose
-        : pos.lastPairMarkPrice;
+      let shouldExit = h1ContractBoundary ||
+        (isExpiry && hasCompletePortfolioExitBars(dataset, pos.strategyCode, pos.secid, pos.pairSecid, today));
+      let fillExitPrice = h1ContractBoundary
+        ? pos.lastMarkPrice
+        : spotBar?.isValid && Number.isFinite(spotBar.adjClose) && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
+      let fillPairExitPrice: number | null = h1ContractBoundary
+        ? pos.lastPairMarkPrice
+        : pairBar?.isValid && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0 ? pairBar.adjClose : pos.lastPairMarkPrice;
       let grossReturnRatio: number | null = null;
-      let exitReason: PortfolioTradeExitReason = 'HOLDING_EXPIRY';
+      let exitReason: PortfolioTradeExitReason = h1ContractBoundary ? 'CONTRACT_ROLL' : 'HOLDING_EXPIRY';
 
-      if (pos.direction === 'Pair / Spread' && pos.pairSecid) {
-        const curPairPrice = pairBar && pairBar.adjClose > 0
+      if (h1ContractBoundary && pos.pairEntryPrice && fillPairExitPrice && fillExitPrice > 0) {
+        grossReturnRatio = computeTradeGrossReturnRatio({
+          strategyCode: pos.strategyCode,
+          direction: pos.direction,
+          entryPrice: pos.entryPrice,
+          exitPrice: fillExitPrice,
+          pairEntryPrice: pos.pairEntryPrice,
+          pairExitPrice: fillPairExitPrice,
+          deviationValue: pos.deviationValue,
+          hedgeRatio: pos.hedgeRatio,
+          spotQuantity: pos.stockQuantity ?? undefined,
+          futuresContractsCount: pos.futuresContractsCount ?? undefined,
+          referenceNotionalRub: pos.notionalRub,
+        });
+      } else if (pos.direction === 'Pair / Spread' && pos.pairSecid) {
+        const curPairPrice = pairBar?.isValid && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0
           ? pairBar.adjClose
           : pos.lastPairMarkPrice ?? pos.pairEntryPrice ?? pos.entryPrice;
         fillPairExitPrice = curPairPrice;
@@ -323,9 +369,11 @@ export function runPortfolioSimulation(
         if (
           pos.pairEntryPrice &&
           pos.pairEntryPrice > 0 &&
-          spotBar &&
+          spotBar?.isValid &&
+          Number.isFinite(spotBar.adjClose) &&
           spotBar.adjClose > 0 &&
-          pairBar &&
+          pairBar?.isValid &&
+          Number.isFinite(pairBar.adjClose) &&
           pairBar.adjClose > 0
         ) {
           const stepRatio = computeTradeGrossReturnRatio({
@@ -359,7 +407,7 @@ export function runPortfolioSimulation(
         }
       } else if (
         (pos.direction === 'Long' || pos.direction === 'Short') &&
-        spotBar &&
+        spotBar?.isValid &&
         spotBar.close > 0 &&
         spotBar.open > 0
       ) {
@@ -416,7 +464,7 @@ export function runPortfolioSimulation(
             exitPrice: fillExitPrice,
           });
         }
-      } else if (isExpiry && spotBar && spotBar.adjClose > 0) {
+      } else if (isExpiry && spotBar?.isValid && spotBar.adjClose > 0) {
         grossReturnRatio = computeTradeGrossReturnRatio({
           strategyCode: pos.strategyCode,
           direction: pos.direction,
@@ -427,6 +475,8 @@ export function runPortfolioSimulation(
       }
 
       if (shouldExit && grossReturnRatio !== null) {
+        const recordedExitDate = h1ContractBoundary ? pos.lastMarkDate : today;
+        const recordedExitIdx = Math.max(pos.entryBarIdx, dates.indexOf(recordedExitDate));
         const exitCosts = calcTradeExecutionCosts({
           strategyCode: pos.strategyCode,
           direction: pos.direction,
@@ -446,9 +496,9 @@ export function runPortfolioSimulation(
             pos.strategyCode,
             pos.secid,
             pos.pairSecid,
-            today,
+            recordedExitDate,
             req.slippageBps,
-            exitReason !== 'HOLDING_EXPIRY'
+            true
           ),
         });
 
@@ -482,8 +532,8 @@ export function runPortfolioSimulation(
           direction: pos.direction,
           signalDate: pos.signalDate,
           entryDate: pos.entryDate,
-          exitDate: today,
-          holdingDays: Math.max(1, i - pos.entryBarIdx + 1),
+          exitDate: recordedExitDate,
+          holdingDays: Math.max(1, recordedExitIdx - pos.entryBarIdx + 1),
           entryPrice: Number(pos.entryPrice.toFixed(2)),
           exitPrice: Number(fillExitPrice.toFixed(2)),
           pairEntryPrice: pos.pairEntryPrice !== null ? Number(pos.pairEntryPrice.toFixed(2)) : null,
@@ -514,9 +564,9 @@ export function runPortfolioSimulation(
     let marginUsedRub = 0;
     for (const pos of openPositions) {
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(today);
-      const curPrice = spotBar && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
+      const curPrice = spotBar?.isValid && Number.isFinite(spotBar.adjClose) && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
       const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(today) : undefined;
-      const curPairPrice = pairBar && pairBar.adjClose > 0
+      const curPairPrice = pairBar?.isValid && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0
         ? pairBar.adjClose
         : pos.lastPairMarkPrice ?? pos.pairEntryPrice;
 
@@ -588,6 +638,9 @@ export function runPortfolioSimulation(
       const baseParams = stratMeta.defaultParams as StrategyParamSchema;
       const mergedParams: StrategyParamSchema = {
         ...baseParams,
+        // Portfolio simulation has no per-run research-only PIT opt-in. Never inherit
+        // this permission from persisted strategy defaults or stale workspace settings.
+        allowUnverifiedPitResearch: false,
         skipDividendCutoffDays,
         useRegimeFilter,
         maxRviThreshold,
@@ -657,14 +710,20 @@ export function runPortfolioSimulation(
       }
 
       const entryBar = dataset.barBySecidDate.get(sig.secid)?.get(nextSession);
-      if (!entryBar || entryBar.open <= 0) continue;
+      if (!entryBar || !entryBar.isValid || entryBar.open <= 0) continue;
 
       let pairEntryPrice: number | null = null;
       let pairEntryBar: typeof entryBar | undefined;
       if (sig.direction === 'Pair / Spread' && sig.pairSecid) {
-        const pairBar = dataset.barBySecidDate.get(sig.pairSecid)?.get(nextSession);
+        const pairMap = dataset.barBySecidDate.get(sig.pairSecid);
+        const pairBar = pairMap?.get(nextSession);
         pairEntryBar = pairBar;
-        if (!pairBar || pairBar.open <= 0) continue;
+        if (!pairBar || !pairBar.isValid || pairBar.open <= 0) continue;
+        if (sig.strategyCode === 'H1') {
+          const signalContract = pairMap?.get(today)?.contractSecid ?? null;
+          const entryContract = pairBar.contractSecid ?? null;
+          if (!signalContract || !entryContract || signalContract !== entryContract) continue;
+        }
         const pAdj = pairBar.close > 0 ? pairBar.adjClose / pairBar.close : 1;
         pairEntryPrice = pairBar.open * pAdj;
       }
@@ -744,6 +803,7 @@ export function runPortfolioSimulation(
         tradeId: nextTradeId++,
         secid: sig.secid,
         pairSecid: sig.pairSecid,
+        pairContractSecid: sig.strategyCode === 'H1' ? pairEntryBar?.contractSecid ?? null : null,
         strategyCode: sig.strategyCode,
         direction: sig.direction,
         signalDate: today,
@@ -786,9 +846,9 @@ export function runPortfolioSimulation(
     const lastDate = dates[lastIdx];
     for (const pos of openPositions) {
       const spotBar = dataset.barBySecidDate.get(pos.secid)?.get(lastDate);
-      const curPrice = spotBar && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
+      const curPrice = spotBar?.isValid && Number.isFinite(spotBar.adjClose) && spotBar.adjClose > 0 ? spotBar.adjClose : pos.lastMarkPrice;
       const pairBar = pos.pairSecid ? dataset.barBySecidDate.get(pos.pairSecid)?.get(lastDate) : undefined;
-      const curPairPrice = pairBar && pairBar.adjClose > 0
+      const curPairPrice = pairBar?.isValid && Number.isFinite(pairBar.adjClose) && pairBar.adjClose > 0
         ? pairBar.adjClose
         : pos.lastPairMarkPrice ?? pos.pairEntryPrice;
 

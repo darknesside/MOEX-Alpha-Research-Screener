@@ -4,7 +4,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
-import { getBacktestTradeLockKeys } from '../src/engine/backtestEngine.ts';
+import { getBacktestTradeLockKeys, resolveBacktestExitSlippageBps } from '../src/engine/backtestEngine.ts';
+import { calcTradeExecutionCosts } from '../src/engine/tradeAccounting.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Портфельный симулятор (portfolioSimulator)', () => {
@@ -140,6 +141,34 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.ok(illiquidOut.skippedDueToLiquidity > 0);
   });
 
+  it('never inherits the H4 unverified-PIT research opt-in from persisted strategy defaults', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 45 });
+    const h4 = ds.strategiesList.find((strategy) => strategy.code === 'H4');
+    assert.ok(h4);
+    h4.defaultParams = {
+      ...(h4.defaultParams as Record<string, unknown>),
+      allowUnverifiedPitResearch: true,
+    };
+
+    const out = runPortfolioSimulation(ds, {
+      name: 'H4 PIT safety',
+      initialCapitalRub: 1_000_000,
+      positionSizePct: 10,
+      maxSingleStockPct: 20,
+      maxStrategyPct: 50,
+      maxConcurrentPositions: 4,
+      maxAdvParticipationPct: 2,
+      commissionBps: 6,
+      slippageBps: 3,
+      strategyCodes: ['H4'],
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+    });
+
+    assert.equal(out.executedTradesCount, 0);
+    assert.equal(out.trades.length, 0);
+  });
+
   it('uses turnover-sensitive liquidity slippage for both legs and the less-liquid leg controls H7', () => {
     const illiquid = createTestMarketDataset({
       sessionsCount: 30,
@@ -160,6 +189,28 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.equal(illiquidBps, 9);
     assert.equal(liquidBps, 2.6);
     assert.ok(illiquidBps > liquidBps);
+
+    const exitBps = resolveBacktestExitSlippageBps(
+      illiquid, 'H7', 'SBER', 'SBERP', illiquid.allDates[29], 'liquidity', 3
+    );
+    assert.equal(exitBps, resolvePortfolioSlippageBps(
+      illiquid, 'H7', 'SBER', 'SBERP', illiquid.allDates[29], 3, true
+    ), 'Backtest and portfolio must use the same prior-session exit liquidity');
+
+    const splitSlippage = calcTradeExecutionCosts({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      deviationValue: 1,
+      hedgeRatio: 1,
+      commissionBuyBps: 0,
+      commissionSellBps: 0,
+      exchangeFeeBps: 0,
+      futuresContractFeeRub: 0,
+      slippageBpsPerSide: 3,
+      exitSlippageBpsPerSide: exitBps,
+    });
+    assert.equal(splitSlippage.entrySlippageBps, 3);
+    assert.equal(splitSlippage.exitSlippageBps, 9);
   });
 
   it('does not execute scheduled exits without fresh prices for every position leg', () => {
@@ -184,6 +235,39 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date),
       false,
       'A pair must not be closed using a stale price for its missing leg'
+    );
+
+    const invalidSpot = makeBar(date, 280);
+    invalidSpot.isValid = false;
+    ds.barBySecidDate.get('SBER')!.set(date, invalidSpot);
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H2', 'SBER', null, date),
+      false,
+      'A present but invalid primary bar is not an executable exit price'
+    );
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date),
+      false,
+      'A pair exit requires a valid primary bar'
+    );
+
+    ds.barBySecidDate.get('SBER')!.set(date, makeBar(date, 280));
+    const invalidPair = makeBar(date, 278);
+    invalidPair.isValid = false;
+    ds.barBySecidDate.get('SBERP')!.set(date, invalidPair);
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H7', 'SBER', 'SBERP', date),
+      false,
+      'A present but invalid second-leg bar is not an executable exit price'
+    );
+
+    const nonFiniteSpot = makeBar(date, 280);
+    nonFiniteSpot.adjClose = Number.NaN;
+    ds.barBySecidDate.get('SBER')!.set(date, nonFiniteSpot);
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H2', 'SBER', null, date),
+      false,
+      'A bar with a non-finite adjusted close is not an executable exit price'
     );
   });
 

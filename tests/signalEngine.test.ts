@@ -54,7 +54,9 @@ describe('Движок сигналов H1–H7 и защитные фильтр
         'SBRF-FUT': (idx, d) => {
           const spot = 280 + Math.sin(idx * 0.5) * 1.2;
           const basisPct = idx === 55 ? 0.085 : 0.02 + Math.sin(idx * 0.6) * 0.002;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = 'SBRFH4';
+          return bar;
         },
       },
     });
@@ -71,6 +73,18 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.ok(sberFutSig.deviationValue > 1.5);
     assert.ok(typeof sberFutSig.paramsSnapshot.keyRatePct === 'number');
     assert.ok(typeof sberFutSig.paramsSnapshot.fairBasisPct === 'number');
+
+    // Legacy continuous futures bars without an exact quarterly ID must be
+    // excluded and reported separately from generic insufficient history.
+    for (const bar of ds.barsBySecid.get('SBRF-FUT') ?? []) bar.contractSecid = null;
+    const rejected = evaluateSignalsWithStats(
+      ds,
+      'H1',
+      { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000 },
+      sigDate
+    );
+    assert.equal(rejected.signals.some((signal) => signal.pairSecid === 'SBRF-FUT'), false);
+    assert.ok(rejected.contractProvenanceFilteredCount > 0);
   });
 
   it('не подменяет отсутствующие секторные данные нулевой доходностью', () => {
@@ -202,6 +216,23 @@ describe('Движок сигналов H1–H7 и защитные фильтр
       debtEbitda: 0.4,
       roe: 18,
     });
+    // Contradictory PIT row: the effective date is earlier, but publication is after the signal date.
+    // It must not be visible to the historical signal.
+    pitList.push({
+      secid: 'LKOH',
+      reportPeriod: '2025-Q2-FUTURE-PUBLICATION',
+      standard: 'МСФО',
+      publicationDate: futureDate,
+      effectiveTradeDate: ds.allDates[45],
+      isRestatement: false,
+      pe: 2.0,
+      evEbitda: 1.0,
+      pb: 0.5,
+      evSales: 0.3,
+      fcfYield: 20,
+      debtEbitda: 0.1,
+      roe: 30,
+    });
 
     const sigDate = ds.allDates[55];
     const h3 = evaluateSignalsForDate(
@@ -215,20 +246,32 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.equal(lkohH3.pairSecid, 'BRENT+USDRUB');
     assert.equal(lkohH3.direction, 'Long');
 
-    const h4 = evaluateSignalsForDate(
+    const h4Default = evaluateSignalsWithStats(
       ds,
       'H4',
       { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
+    assert.equal(h4Default.signals.some((signal) => signal.secid === 'LKOH'), false);
+    assert.ok(h4Default.modelDataFilteredCount > 0, 'unversioned PIT candidates must be explicitly filtered by default');
+
+    const h4 = evaluateSignalsForDate(
+      ds,
+      'H4',
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      sigDate
+    );
     const lkohH4 = h4.find((s) => s.secid === 'LKOH');
     assert.ok(lkohH4);
     assert.equal(lkohH4.direction, 'Long');
+    assert.equal(lkohH4.paramsSnapshot.pitDateSemantics, 'SMARTLAB_REPORT_DATE_UNVERIFIED');
     assert.equal(lkohH4.paramsSnapshot.pitSourceVersioned, false);
     assert.equal(lkohH4.paramsSnapshot.strictPitVerified, false);
     assert.equal(lkohH4.paramsSnapshot.epsAssumedUnchangedSinceReport, true);
     assert.equal(lkohH4.paramsSnapshot.pitReportingFrequency, 'nine_month');
     assert.ok(typeof lkohH4.paramsSnapshot.pitSnapshotsAfterDeduplication === 'number');
+    assert.ok(lkohH4.riskNotes.some((note) => note.includes('Дата «Дата отчёта» не подтверждает момент публичного раскрытия')));
     assert.ok(lkohH4.riskNotes.some((note) => note.includes('строгий PIT не подтверждён')));
     assert.ok(lkohH4.riskNotes.some((note) => note.includes('неизменной EPS')));
     // Будущий PIT-снимок не должен протекать в сигнал на sigDate
@@ -254,7 +297,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const h4Loss = evaluateSignalsForDate(
       ds,
       'H4',
-      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
     assert.equal(h4Loss.some((s) => s.secid === 'LKOH'), false);
@@ -537,7 +581,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const netCashH4 = evaluateSignalsForDate(
       ds,
       'H4',
-      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
     const lkohNetCash = netCashH4.find((s) => s.secid === 'LKOH');
@@ -566,7 +611,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const negEbitdaH4 = evaluateSignalsForDate(
       ds,
       'H4',
-      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
     assert.equal(negEbitdaH4.some((s) => s.secid === 'LKOH'), false);
@@ -592,7 +638,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const staleH4 = evaluateSignalsForDate(
       ds,
       'H4',
-      { lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
+      {
+        allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 },
       sigDate
     );
     assert.equal(staleH4.some((s) => s.secid === 'LKOH'), false);
@@ -640,7 +687,9 @@ describe('Движок сигналов H1–H7 и защитные фильтр
         'SBRF-FUT': (idx, d) => {
           const spot = 280 + Math.sin(idx * 0.5) * 1.2;
           const basisPct = idx === 55 ? -0.055 : 0.02 + Math.sin(idx * 0.6) * 0.002;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = 'SBRFH4';
+          return bar;
         },
       },
     });
@@ -671,7 +720,9 @@ describe('Движок сигналов H1–H7 и защитные фильтр
           const spot = 280 + Math.sin(idx * 0.4) * 1.0;
           // Рынок торгует с дисконтом -5% из-за дивиденда 20 ₽; на 55-й день базис расширяется до -1.5%
           const basisPct = idx === 55 ? -0.015 : -0.05 + Math.sin(idx * 0.6) * 0.002;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = 'SBRFM4';
+          return bar;
         },
       },
     });
@@ -713,6 +764,7 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     const barSpot55 = divDs.barBySecidDate.get('SBER')!.get(d55)!;
     const futBars = divDs.barsBySecid.get('SBRF-FUT')!;
     futBars[55] = makeBar(d55, barSpot55.adjClose * 100 * 0.951, { turnoverRub: 4_000_000_000 });
+    futBars[55].contractSecid = 'SBRFM4';
     divDs.barBySecidDate.get('SBRF-FUT')!.set(d55, futBars[55]);
 
     const stepStats = evaluateSignalsWithStats(

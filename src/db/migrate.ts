@@ -139,6 +139,26 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0003_backtest_capacity_diagnostics.sql');
     }
 
+    const futuresProvenanceColumn = await client.query<{ has_column: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'market_bars'
+           AND column_name = 'contract_secid'
+       ) AS has_column`,
+    );
+    if (!futuresProvenanceColumn.rows[0]?.has_column) {
+      const futuresProvenanceSql = await readFile(
+        new URL('./migrations/0004_futures_contract_provenance.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(futuresProvenanceSql);
+      console.info('Applied database migration: 0004_futures_contract_provenance.sql');
+    } else {
+      console.info('Database migration already applied: 0004_futures_contract_provenance.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);

@@ -396,7 +396,9 @@ describe('Движок бэктестинга и оптимизатор сетк
         'SBRF-FUT': (idx, d) => {
           const spot = 280 + Math.sin(idx * 0.4) * 1.2;
           const basisPct = idx === 48 || idx === 78 ? 0.085 : 0.02 + Math.sin(idx * 0.5) * 0.002;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = d < '2024-03-21' ? 'SBRFH4' : 'SBRFM4';
+          return bar;
         },
       },
     });
@@ -529,7 +531,9 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
           let basisPct = 0.02 + Math.sin(idx * 0.4) * 0.002;
           if (idx === 35) basisPct = 0.085;
           if (idx === 62) basisPct = -0.035;
-          return makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          const bar = makeBar(d, spot * 100 * (1 + basisPct), { turnoverRub: 4_000_000_000 });
+          bar.contractSecid = idx < 37 ? 'SBRFH4' : 'SBRFM4';
+          return bar;
         },
       },
     });
@@ -539,14 +543,14 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
       ...(h1Meta.defaultParams as Record<string, unknown>),
       lookbackDays: 20,
       zScoreThreshold: 1.5,
-      holdingDays: 5,
+      holdingDays: 10,
       minTurnoverRub: 300_000_000,
       skipDividendCutoffDays: 2,
     };
 
     const btTrades = runCanonicalBacktestTrades(ds, {
       strategyCode: 'H1',
-      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, skipDividendCutoffDays: 2 },
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 10, minTurnoverRub: 300_000_000, skipDividendCutoffDays: 2 },
       dateFrom: ds.allDates[0],
       dateTo: ds.allDates[ds.allDates.length - 1],
       trainEndDate: ds.allDates[45],
@@ -582,18 +586,39 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
       dateTo: ds.allDates[ds.allDates.length - 1],
     });
 
-    const posBt = btTrades.find((t) => t.deviationValue > 1.5);
-    const negBt = btTrades.find((t) => t.deviationValue < -1.5 && t.entryDate >= '2024-04-01');
+    const posBt = btTrades.find((t) => t.deviationValue > 1.5 && t.exitReason === 'CONTRACT_ROLL');
+    const negBt = btTrades.find((t) => t.deviationValue < -1.5 && t.fundingCostBps > 0);
     assert.ok(posBt, 'Должен присутствовать H1-трейд с Z > 0');
-    assert.ok(negBt, 'Должен присутствовать H1-трейд с Z < 0 после idx=62');
+    assert.ok(negBt, 'Должен присутствовать H1-трейд с Z < 0 и положительным РЕПО-фондированием');
+    assert.equal(posBt.exitDate, ds.allDates[36], 'H1 backtest must close at the last close before a contract roll');
     // Для Z > 0 (Long Spot + Short Fut) заимствование акций = 0 -> fundingCostBps === 0
     assert.equal(posBt.fundingCostBps, 0);
     // Для Z < 0 (Short Spot + Long Fut) РЕПО-фондирование > 0
     assert.ok(negBt.fundingCostBps > 0);
 
-    const posPort = port.trades.find((t) => t.entryDate === posBt.entryDate && t.secid === 'SBER');
-    const negPort = port.trades.find((t) => t.entryDate === negBt.entryDate && t.secid === 'SBER');
+    const posPort = port.trades.find(
+      (t) =>
+        t.signalDate === posBt.signalDate &&
+        t.entryDate === posBt.entryDate &&
+        t.secid === 'SBER' &&
+        t.deviationValue > 1.5 &&
+        t.entryPrice === posBt.entryPrice &&
+        t.pairEntryPrice === posBt.pairEntryPrice &&
+        Number(t.deviationValue.toFixed(2)) === Number(posBt.deviationValue.toFixed(2))
+    );
+    const negPort = port.trades.find(
+      (t) =>
+        t.signalDate === negBt.signalDate &&
+        t.entryDate === negBt.entryDate &&
+        t.secid === 'SBER' &&
+        t.deviationValue < -1.5 &&
+        t.entryPrice === negBt.entryPrice &&
+        t.pairEntryPrice === negBt.pairEntryPrice &&
+        Number(t.deviationValue.toFixed(2)) === Number(negBt.deviationValue.toFixed(2))
+    );
     assert.ok(posPort && negPort, 'Оба H1-сигнала должны присутствовать в портфельной симуляции');
+    assert.equal(posPort.exitReason, 'CONTRACT_ROLL');
+    assert.equal(posPort.exitDate, ds.allDates[36], 'Portfolio must use the last common close before a contract roll');
     assert.equal(Math.sign(posPort.grossPnlRub), Math.sign(posBt.grossReturnPct));
     assert.equal(Math.sign(negPort.grossPnlRub), Math.sign(negBt.grossReturnPct));
     assert.equal(posPort.fundingCostRub, 0);

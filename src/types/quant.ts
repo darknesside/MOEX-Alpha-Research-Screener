@@ -33,7 +33,7 @@ export type StopLossTakeProfitMode = 'none' | 'atr' | 'pct';
 export type PairUniverseMode = 'ord_pref' | 'sector_peers' | 'all';
 
 /** Причина закрытия позиции в историческом тесте. */
-export type ExitReason = 'HOLDING_EXPIRY' | 'STOP_LOSS' | 'TAKE_PROFIT' | 'GAP_STOP' | 'GAP_TAKE';
+export type ExitReason = 'HOLDING_EXPIRY' | 'STOP_LOSS' | 'TAKE_PROFIT' | 'GAP_STOP' | 'GAP_TAKE' | 'CONTRACT_ROLL';
 
 /** Параметры расчёта сигналов и риск-фильтров торговой стратегии. */
 export interface StrategyParamSchema {
@@ -53,6 +53,8 @@ export interface StrategyParamSchema {
   turnoverRatioThreshold?: number;
   consecutiveDays?: number;
   allowShort?: boolean;
+  /** Explicit research-only opt-in for H4 while Smart-Lab history is not revision-versioned. Defaults to false. */
+  allowUnverifiedPitResearch?: boolean;
   skipDividendCutoffDays?: number;
   useRegimeFilter?: boolean;
   maxRviThreshold?: number;
@@ -272,6 +274,10 @@ export interface BacktestOutput {
     regimeFilteredCount: number;
     dividendFilteredCount: number;
     atrFilteredCount?: number;
+    /** H1 candidates rejected because signal/entry futures contract provenance is absent or mismatched. */
+    contractProvenanceFilteredCount?: number;
+    /** H1 positions closed before a quarterly contract transition or missing-provenance bar. */
+    contractRollExitCount?: number;
     stopLossExits?: number;
     takeProfitExits?: number;
     avgFundingCostBps: number;
@@ -510,6 +516,10 @@ export interface CacheStatusInfo {
   loadDurationMs: number;
   instrumentsCount: number;
   dailyBarsCount: number;
+  hourlyBarsCount: number;
+  hourlyH1PairsCount: number;
+  hourlyH1MatchedBarsCount: number;
+  latestHourlyBarAt: string | null;
   keyRatePointsCount: number;
   latestKeyRatePct: number | null;
   latestKeyRateDate: string | null;

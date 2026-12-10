@@ -1,7 +1,7 @@
 /**
  * @file Коллектор и ETL-пайплайн строго реальных рыночных данных:
  * MOEX ISS (TQBR акции, индексы SNDX/RTSI, склейка квартальных фьючерсов RFUD, CNY/RUB, часовые свечи 1h),
- * Банк России (USD/RUB, ключевая ставка ЦБ РФ), Yahoo Finance (сырьё) и Smart-Lab (дивиденды + PIT МСФО).
+ * Банк России (USD/RUB, ключевая ставка ЦБ РФ), Yahoo Finance (сырьё) и Smart-Lab (дивиденды + текущие финансовые срезы, не versioned PIT).
  */
 import crypto from 'node:crypto';
 import { db } from '../db/index.ts';
@@ -29,6 +29,65 @@ import { pitPeriodRank } from './moexCalendar.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
 
+/**
+ * Reconciles existing continuous-futures bars with the selected actual contract.
+ * When a corrected roll decision changes contract_secid, refresh the OHLCV too;
+ * otherwise an old same-day turnover decision would survive ON CONFLICT DO NOTHING.
+ */
+async function backfillFuturesContractProvenance(
+  bars: Array<typeof marketBars.$inferInsert>,
+): Promise<number> {
+  const rows = bars.filter((bar) => typeof bar.contractSecid === 'string' && bar.contractSecid.length > 0);
+  let updated = 0;
+  for (let i = 0; i < rows.length; i += 500) {
+    const chunk = rows.slice(i, i + 500);
+    const values = chunk.map((bar) => sql`(
+      ${bar.secid}, ${bar.tradeDate}, ${bar.timeframe ?? '1d'}, ${bar.contractSecid},
+      ${bar.open}, ${bar.high}, ${bar.low}, ${bar.close}, ${bar.adjClose},
+      ${bar.volume}, ${bar.turnoverRub}, CAST(${bar.openInterest ?? null} AS double precision),
+      ${bar.isValid ?? true}, ${bar.qualityFlag ?? 'OK'}
+    )`);
+    const result = await db.execute(sql`
+      UPDATE market_bars AS target
+      SET contract_secid = incoming.contract_secid,
+          open = incoming.open,
+          high = incoming.high,
+          low = incoming.low,
+          close = incoming.close,
+          adj_close = incoming.adj_close,
+          volume = incoming.volume,
+          turnover_rub = incoming.turnover_rub,
+          open_interest = incoming.open_interest,
+          is_valid = incoming.is_valid,
+          quality_flag = incoming.quality_flag,
+          fetched_at = NOW()
+      FROM (VALUES ${sql.join(values, sql`, `)}) AS incoming(
+        secid, trade_date, timeframe, contract_secid, open, high, low, close,
+        adj_close, volume, turnover_rub, open_interest, is_valid, quality_flag
+      )
+      WHERE target.secid = incoming.secid
+        AND target.trade_date = incoming.trade_date
+        AND target.timeframe = incoming.timeframe
+        AND incoming.contract_secid IS NOT NULL
+        AND (
+          target.contract_secid IS DISTINCT FROM incoming.contract_secid
+          OR target.open IS DISTINCT FROM incoming.open
+          OR target.high IS DISTINCT FROM incoming.high
+          OR target.low IS DISTINCT FROM incoming.low
+          OR target.close IS DISTINCT FROM incoming.close
+          OR target.adj_close IS DISTINCT FROM incoming.adj_close
+          OR target.volume IS DISTINCT FROM incoming.volume
+          OR target.turnover_rub IS DISTINCT FROM incoming.turnover_rub
+          OR target.open_interest IS DISTINCT FROM incoming.open_interest
+          OR target.is_valid IS DISTINCT FROM incoming.is_valid
+          OR target.quality_flag IS DISTINCT FROM incoming.quality_flag
+        )
+    `);
+    updated += Number(result.rowCount ?? 0);
+  }
+  return updated;
+}
+
 const VALID_SECID = /^[A-Z0-9._-]{1,20}$/;
 const HISTORY_START_DATE = '2022-01-03';
 
@@ -49,7 +108,39 @@ interface InstrumentUniverseSpec {
   moexMarket?: string;
   moexBoard?: string;
   futPrefix?: string;
+  futContractVariants?: Array<{ prefix: string; from: string; till?: string; priceFactor: number }>;
   yahooSymbol?: string;
+}
+
+/**
+ * MOEX single-stock futures expire on the third Thursday of the settlement month.
+ * Return the ISO date in UTC so contract windows are independent of host timezone.
+ */
+function getThirdThursdayOfMonth(year: number, month: number): Date {
+  const firstDay = new Date(Date.UTC(year, month - 1, 1));
+  const daysUntilThursday = (4 - firstDay.getUTCDay() + 7) % 7;
+  return new Date(Date.UTC(year, month - 1, 1 + daysUntilThursday + 14));
+}
+
+function getFuturesContractVariants(
+  futSpec: InstrumentUniverseSpec
+): Array<{ prefix: string; from: string; till?: string; priceFactor: number }> {
+  if (futSpec.futContractVariants) return futSpec.futContractVariants;
+  return futSpec.futPrefix
+    ? [{ prefix: futSpec.futPrefix, from: futSpec.listingStartDate, priceFactor: 1 }]
+    : [];
+}
+
+function getNextSingleStockFuturesExpiryDate(now = new Date()): string {
+  const quarterMonths = [3, 6, 9, 12];
+  const today = now.toISOString().slice(0, 10);
+  for (let year = now.getUTCFullYear(); year <= now.getUTCFullYear() + 1; year++) {
+    for (const month of quarterMonths) {
+      const expiryIso = getThirdThursdayOfMonth(year, month).toISOString().slice(0, 10);
+      if (expiryIso >= today) return expiryIso;
+    }
+  }
+  throw new Error("Unable to determine next single-stock futures expiry date");
 }
 
 const UNIVERSE_SPECS: InstrumentUniverseSpec[] = [
@@ -159,30 +250,33 @@ const UNIVERSE_SPECS: InstrumentUniverseSpec[] = [
   { secid: 'SMLT', name: 'ГК Самолет ПАО ао', shortName: 'Самолет', assetType: 'stock', sector: 'Недвижимость', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
 
   // Continuous Front-Month Single-Stock Futures (stitched from real MOEX RFUD quarterly contracts)
-  { secid: 'SBRF-FUT', name: 'Фьючерс на акции Сбербанка (непрерывн. FORTS)', shortName: 'SBER Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBER', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SR' },
-  { secid: 'SBERP-FUT', name: 'Фьючерс на ап Сбербанка (непрерывн. FORTS)', shortName: 'SBERP Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBERP', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SP' },
-  { secid: 'VTBR-FUT', name: 'Фьючерс на акции ВТБ (непрерывн. FORTS)', shortName: 'VTBR Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'VTBR', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VB' },
-  { secid: 'MOEX-FUT', name: 'Фьючерс на акции МосБиржи (непрерывн. FORTS)', shortName: 'MOEX Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'MOEX', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ME' },
-  { secid: 'T-FUT', name: 'Фьючерс на акции Т-Технологии (непрерывн. FORTS)', shortName: 'T Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 10, underlyingSecid: 'T', expiryDate: '2026-12-17', listingStartDate: '2024-11-28', isActive: true, futPrefix: 'TB' },
-  { secid: 'GAZR-FUT', name: 'Фьючерс на акции Газпрома (непрерывн. FORTS)', shortName: 'GAZP Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'GAZP', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GZ' },
-  { secid: 'LKOH-FUT', name: 'Фьючерс на акции ЛУКОЙЛа (непрерывн. FORTS)', shortName: 'LKOH Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'LKOH', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'LK' },
-  { secid: 'ROSN-FUT', name: 'Фьючерс на акции Роснефти (непрерывн. FORTS)', shortName: 'ROSN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'ROSN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RN' },
-  { secid: 'TATN-FUT', name: 'Фьючерс на акции Татнефти (непрерывн. FORTS)', shortName: 'TATN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'TATN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'TT' },
-  { secid: 'NVTK-FUT', name: 'Фьючерс на акции НОВАТЭК (непрерывн. FORTS)', shortName: 'NVTK Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'NVTK', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NV' },
-  { secid: 'SNGR-FUT', name: 'Фьючерс на акции СургутНГ (непрерывн. FORTS)', shortName: 'SNGS Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1000, underlyingSecid: 'SNGS', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SN' },
-  { secid: 'GMKN-FUT', name: 'Фьючерс на акции Норникеля (непрерывн. FORTS)', shortName: 'GMKN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, underlyingSecid: 'GMKN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GK' },
-  { secid: 'ALRS-FUT', name: 'Фьючерс на акции АЛРОСА (непрерывн. FORTS)', shortName: 'ALRS Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'ALRS', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AL' },
-  { secid: 'NLMK-FUT', name: 'Фьючерс на акции НЛМК (непрерывн. FORTS)', shortName: 'NLMK Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'NLMK', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NM' },
-  { secid: 'MAGN-FUT', name: 'Фьючерс на акции ММК (непрерывн. FORTS)', shortName: 'MAGN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1000, underlyingSecid: 'MAGN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MG' },
-  { secid: 'RUAL-FUT', name: 'Фьючерс на акции РУСАЛ (непрерывн. FORTS)', shortName: 'RUAL Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'RUAL', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RL' },
-  { secid: 'MGNT-FUT', name: 'Фьючерс на акции Магнита (непрерывн. FORTS)', shortName: 'MGNT Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'MGNT', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MN' },
-  { secid: 'OZON-FUT', name: 'Фьючерс на расписки/акции OZON (непрерывн. FORTS)', shortName: 'OZON Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'OZON', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ON' },
-  { secid: 'MTSS-FUT', name: 'Фьючерс на акции МТС (непрерывн. FORTS)', shortName: 'MTSS Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 100, underlyingSecid: 'MTSS', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MT' },
-  { secid: 'YDEX-FUT', name: 'Фьючерс на акции Яндекса (непрерывн. FORTS)', shortName: 'YDEX Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, underlyingSecid: 'YDEX', expiryDate: '2026-12-17', listingStartDate: '2024-07-24', isActive: true, futPrefix: 'YD' },
-  { secid: 'VKCO-FUT', name: 'Фьючерс на акции ВК (непрерывн. FORTS)', shortName: 'VKCO Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 10, underlyingSecid: 'VKCO', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VK' },
-  { secid: 'IRAO-FUT', name: 'Фьючерс на акции Интер РАО (непрерывн. FORTS)', shortName: 'IRAO Fut', assetType: 'future', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 10000, underlyingSecid: 'IRAO', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'IR' },
-  { secid: 'AFLT-FUT', name: 'Фьючерс на акции Аэрофлота (непрерывн. FORTS)', shortName: 'AFLT Fut', assetType: 'future', sector: 'Транспорт', currency: 'RUB', lotSize: 100, underlyingSecid: 'AFLT', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AF' },
-  { secid: 'PHOR-FUT', name: 'Фьючерс на акции ФосАгро (непрерывн. FORTS)', shortName: 'PHOR Fut', assetType: 'future', sector: 'Химия', currency: 'RUB', lotSize: 1, underlyingSecid: 'PHOR', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'PH' },
+  { secid: 'SBRF-FUT', name: 'Фьючерс на акции Сбербанка (непрерывн. FORTS)', shortName: 'SBER Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBER', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SR' },
+  { secid: 'SBERP-FUT', name: 'Фьючерс на ап Сбербанка (непрерывн. FORTS)', shortName: 'SBERP Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBERP', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SP' },
+  { secid: 'VTBR-FUT', name: 'Фьючерс на акции ВТБ (непрерывн. FORTS)', shortName: 'VTBR Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'VTBR', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VB' },
+  { secid: 'MOEX-FUT', name: 'Фьючерс на акции МосБиржи (непрерывн. FORTS)', shortName: 'MOEX Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'MOEX', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ME' },
+  { secid: 'T-FUT', name: 'Фьючерс на акции Т-Технологии (непрерывн. FORTS)', shortName: 'T Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 10, underlyingSecid: 'T', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2024-11-28', isActive: true, futPrefix: 'TB' },
+  { secid: 'GAZR-FUT', name: 'Фьючерс на акции Газпрома (непрерывн. FORTS)', shortName: 'GAZP Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'GAZP', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GZ' },
+  { secid: 'LKOH-FUT', name: 'Фьючерс на акции ЛУКОЙЛа (непрерывн. FORTS)', shortName: 'LKOH Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'LKOH', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'LK' },
+  { secid: 'ROSN-FUT', name: 'Фьючерс на акции Роснефти (непрерывн. FORTS)', shortName: 'ROSN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'ROSN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RN' },
+  { secid: 'TATN-FUT', name: 'Фьючерс на акции Татнефти (непрерывн. FORTS)', shortName: 'TATN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'TATN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'TT' },
+  { secid: 'NVTK-FUT', name: 'Фьючерс на акции НОВАТЭК (непрерывн. FORTS)', shortName: 'NVTK Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'NVTK', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NV', futContractVariants: [
+     { prefix: 'NK', from: '2022-01-03', till: '2025-12-18', priceFactor: 0.1 },
+     { prefix: 'NV', from: '2025-11-25', priceFactor: 1 },
+   ] },
+  { secid: 'SNGR-FUT', name: 'Фьючерс на акции СургутНГ (непрерывн. FORTS)', shortName: 'SNGS Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1000, underlyingSecid: 'SNGS', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SN' },
+  { secid: 'GMKN-FUT', name: 'Фьючерс на акции Норникеля (непрерывн. FORTS)', shortName: 'GMKN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, underlyingSecid: 'GMKN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GK' },
+  { secid: 'ALRS-FUT', name: 'Фьючерс на акции АЛРОСА (непрерывн. FORTS)', shortName: 'ALRS Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'ALRS', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AL' },
+  { secid: 'NLMK-FUT', name: 'Фьючерс на акции НЛМК (непрерывн. FORTS)', shortName: 'NLMK Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'NLMK', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NM' },
+  { secid: 'MAGN-FUT', name: 'Фьючерс на акции ММК (непрерывн. FORTS)', shortName: 'MAGN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1000, underlyingSecid: 'MAGN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MG' },
+  { secid: 'RUAL-FUT', name: 'Фьючерс на акции РУСАЛ (непрерывн. FORTS)', shortName: 'RUAL Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'RUAL', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RL' },
+  { secid: 'MGNT-FUT', name: 'Фьючерс на акции Магнита (непрерывн. FORTS)', shortName: 'MGNT Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'MGNT', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MN' },
+  { secid: 'OZON-FUT', name: 'Фьючерс на расписки/акции OZON (непрерывн. FORTS)', shortName: 'OZON Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'OZON', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ON' },
+  { secid: 'MTSS-FUT', name: 'Фьючерс на акции МТС (непрерывн. FORTS)', shortName: 'MTSS Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 100, underlyingSecid: 'MTSS', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MT' },
+  { secid: 'YDEX-FUT', name: 'Фьючерс на акции Яндекса (непрерывн. FORTS)', shortName: 'YDEX Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, underlyingSecid: 'YDEX', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2024-07-24', isActive: true, futPrefix: 'YD' },
+  { secid: 'VKCO-FUT', name: 'Фьючерс на акции ВК (непрерывн. FORTS)', shortName: 'VKCO Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 10, underlyingSecid: 'VKCO', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VK' },
+  { secid: 'IRAO-FUT', name: 'Фьючерс на акции Интер РАО (непрерывн. FORTS)', shortName: 'IRAO Fut', assetType: 'future', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 10000, underlyingSecid: 'IRAO', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'IR' },
+  { secid: 'AFLT-FUT', name: 'Фьючерс на акции Аэрофлота (непрерывн. FORTS)', shortName: 'AFLT Fut', assetType: 'future', sector: 'Транспорт', currency: 'RUB', lotSize: 100, underlyingSecid: 'AFLT', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AF' },
+  { secid: 'PHOR-FUT', name: 'Фьючерс на акции ФосАгро (непрерывн. FORTS)', shortName: 'PHOR Fut', assetType: 'future', sector: 'Химия', currency: 'RUB', lotSize: 1, underlyingSecid: 'PHOR', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'PH' },
 ];
 
 function applyEquitySplitAdjustment(secid: string, tradeDate: string, close: number): number {
@@ -206,10 +300,6 @@ async function runPool<T, R>(items: T[], concurrency: number, worker: (item: T) 
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => next()));
   return results;
-}
-
-function nextWeekdayIso(dateStr: string): string {
-  return nextMoexTradingDay(dateStr);
 }
 
 function parseRuDate(ddmmyyyy: string): string | null {
@@ -441,7 +531,7 @@ async function fetchQuarterlyFuturesSeries(
   spotCloseByDate: Map<string, number>,
   fromDateLimit?: string
 ): Promise<Array<typeof marketBars.$inferInsert>> {
-  const prefix = futSpec.futPrefix!;
+  const contractVariants = getFuturesContractVariants(futSpec);
   const quarters = [
     { m: 'H', month: 3 },
     { m: 'M', month: 6 },
@@ -453,23 +543,31 @@ async function fetchQuarterlyFuturesSeries(
   for (let y = 2022; y <= maxYear; y++) years.push(y);
   const cutoffFutureIso = new Date(Date.now() + 110 * 86400_000).toISOString().slice(0, 10);
 
-  const contracts: Array<{ code: string; from: string; till: string }> = [];
+  const contracts: Array<{ code: string; from: string; till: string; priceFactor: number; variantFrom: string; variantTill?: string }> = [];
   for (const year of years) {
     const yDigit = String(year).slice(-1);
     for (let qi = 0; qi < quarters.length; qi++) {
       const q = quarters[qi];
-      // Active front-month window: ~95 days before mid-month expiry up to ~20th of expiry month
-      const exp = new Date(Date.UTC(year, q.month - 1, 20));
+      // Active contract window: 100 days before the MOEX third-Thursday last trading day.
+      const exp = getThirdThursdayOfMonth(year, q.month);
       const start = new Date(exp.getTime() - 100 * 86400_000);
       const from = start.toISOString().slice(0, 10);
       const till = exp.toISOString().slice(0, 10);
       if (from > cutoffFutureIso) continue;
-      if (fromDateLimit && till < fromDateLimit) continue;
-      contracts.push({
-        code: `${prefix}${q.m}${yDigit}`,
-        from: fromDateLimit && fromDateLimit > from ? fromDateLimit : from,
-        till,
-      });
+      for (const variant of contractVariants) {
+        const variantFrom = from > variant.from ? from : variant.from;
+        const variantTill = variant.till && variant.till < till ? variant.till : till;
+        const requestFrom = fromDateLimit && fromDateLimit > variantFrom ? fromDateLimit : variantFrom;
+        if (requestFrom > variantTill || (fromDateLimit && variantTill < fromDateLimit)) continue;
+        contracts.push({
+          code: `${variant.prefix}${q.m}${yDigit}`,
+          from: requestFrom,
+          till: variantTill,
+          priceFactor: variant.priceFactor,
+          variantFrom: variant.from,
+          variantTill: variant.till,
+        });
+      }
     }
   }
 
@@ -477,18 +575,18 @@ async function fetchQuarterlyFuturesSeries(
   const fetchedList = await runPool(contracts, 6, async (c) => {
     try {
       const rows = await fetchMoexHistoryPaginated('futures', 'forts', 'RFUD', c.code, c.from, c.till);
-      return { code: c.code, rows };
+      return { ...c, rows };
     } catch {
-      return { code: c.code, rows: [] };
+      return { ...c, rows: [] };
     }
   });
 
   const bestByDate = new Map<
     string,
-    { open: number; high: number; low: number; close: number; volume: number; turnoverRub: number; openInterest: number }
+    { contractSecid: string; open: number; high: number; low: number; close: number; volume: number; turnoverRub: number; openInterest: number }
   >();
 
-  for (const { rows } of fetchedList) {
+  for (const { code, rows, priceFactor, variantFrom, variantTill } of fetchedList) {
     for (const r of rows) {
       const tradeDate = String(r.TRADEDATE ?? '');
       const close = Number(r.CLOSE ?? 0);
@@ -501,13 +599,13 @@ async function fetchQuarterlyFuturesSeries(
       if (!tradeDate || tradeDate < HISTORY_START_DATE || close <= 0 || turnoverRub <= 0 || !isTradingWeekday(tradeDate)) continue;
 
       // Filter contract dates to futSpec listing window (e.g. YDEX-FUT / T-FUT)
-      if (tradeDate < futSpec.listingStartDate) continue;
+      if (tradeDate < futSpec.listingStartDate || tradeDate < variantFrom || (variantTill && tradeDate > variantTill)) continue;
 
       // Normalize contract unit price to match InstrumentSpec.lotSize so H1 basis stays apples-to-apples across splits
-      let normalizedClose = close;
-      let normalizedOpen = open;
-      let normalizedHigh = high;
-      let normalizedLow = low;
+      let normalizedClose = close * priceFactor;
+      let normalizedOpen = open * priceFactor;
+      let normalizedHigh = high * priceFactor;
+      let normalizedLow = low * priceFactor;
       if (futSpec.secid === 'GMKN-FUT' && tradeDate < '2024-04-04') {
         // Pre-split GK contract lot was 1 old share (= 100 post-split shares -> 10x lotSize=10)
         normalizedClose = close * 0.1;
@@ -525,6 +623,7 @@ async function fetchQuarterlyFuturesSeries(
       const existing = bestByDate.get(tradeDate);
       if (!existing || turnoverRub > existing.turnoverRub) {
         bestByDate.set(tradeDate, {
+          contractSecid: code,
           open: normalizedOpen,
           high: normalizedHigh,
           low: normalizedLow,
@@ -545,7 +644,8 @@ async function fetchQuarterlyFuturesSeries(
         secid: futSpec.secid,
         tradeDate,
         timeframe: '1d',
-        open: Number(b.open.toFixed(2)),
+        contractSecid: b.contractSecid,
+        open: Number(b.open.toFixed(2)), 
         high: Number(b.high.toFixed(2)),
         low: Number(b.low.toFixed(2)),
         close: Number(b.close.toFixed(2)),
@@ -586,8 +686,10 @@ function normalizeSmartLabPeriodLabel(raw: string): string | null {
 }
 
 /**
- * Парсит HTML-таблицу фундаментальных показателей Smart-Lab (`/f/y/` или `/f/q/`),
- * корректно выравнивая столбцы с `colspan="2"` и извлекая годовые, квартальные и `LTM`-срезы без look-ahead.
+ * Парсит HTML-таблицу фундаментальных показателей Smart-Lab (`/f/y/` или `/f/q/`).
+ * Строка `Дата отчета` не подтверждает дату публичного раскрытия: она сохраняется в legacy-поле
+ * publicationDate только как неподтверждённая дата-ориентир для research-only H4.
+ * История значений не версионирована, поэтому строгий PIT по этим данным невозможен.
  */
 export function parseSmartLabFinancialTable(
   secid: string,
@@ -615,10 +717,11 @@ export function parseSmartLabFinancialTable(
 
   const findPrevMetricValue = (row: string[] | undefined, col: number): number | null => {
     if (!row) return null;
+    // Compare only with the immediately preceding reported period. Skipping a missing
+    // value silently changes the comparison horizon and can manufacture misleading growth.
     for (let p = col - 1; p >= 1; p--) {
       if (!normalizeSmartLabPeriodLabel(headerRow[p] ?? '')) continue;
-      const val = parseRuNum(row[p] ?? '');
-      if (val !== null) return val;
+      return parseRuNum(row[p] ?? '');
     }
     return null;
   };
@@ -628,8 +731,9 @@ export function parseSmartLabFinancialTable(
     const normalized = normalizeSmartLabPeriodLabel(headerRow[col] ?? '');
     if (!normalized) continue;
 
-    const pubDate = parseRuDate(dateRow[col] ?? '');
-    if (!pubDate || pubDate < '2022-01-01' || pubDate > todayIso) continue;
+    // Smart-Lab labels this row "Дата отчета"; it is not evidence of public disclosure timing.
+    const sourceReportDate = parseRuDate(dateRow[col] ?? '');
+    if (!sourceReportDate || sourceReportDate < '2022-01-01' || sourceReportDate > todayIso) continue;
 
     const pe = peRow ? parseRuNum(peRow[col] ?? '') : null;
     if (pe === null || pe === 0) continue;
@@ -656,10 +760,11 @@ export function parseSmartLabFinancialTable(
 
     out.push({
       secid,
-      reportPeriod: normalized === 'LTM' ? `${pubDate.slice(0, 4)}-LTM` : normalized,
+      reportPeriod: normalized === 'LTM' ? `${sourceReportDate.slice(0, 4)}-LTM` : normalized,
       standard: 'IFRS',
-      publicationDate: pubDate,
-      effectiveTradeDate: nextWeekdayIso(pubDate),
+      // Legacy column: this is a Smart-Lab report-date proxy, not a verified publication date.
+      publicationDate: sourceReportDate,
+      effectiveTradeDate: nextMoexTradingDay(sourceReportDate),
       isRestatement: false,
       pe,
       evEbitda,
@@ -682,7 +787,7 @@ function pitPeriodPriority(reportPeriod: string): number {
   return 1;
 }
 
-/** Объединяет и дедуплицирует годовые, квартальные и `LTM`-срезы МСФО по дате публикации (`secid|publicationDate`). */
+/** Объединяет и дедуплицирует текущие годовые, квартальные и `LTM`-срезы Smart-Lab по дате строки отчёта (`secid|report-date proxy`). */
 export function mergeSmartLabPitSnapshots(
   rows: Array<typeof pitFinancials.$inferInsert>
 ): Array<typeof pitFinancials.$inferInsert> {
@@ -1009,7 +1114,8 @@ async function fetchSmartLabDividendsAndPit(
       // Ignore individual ticker HTML fetch failure cleanly
     }
 
-    // 2. Real Point-in-Time IFRS Financials (annual /f/y/ + quarterly /f/q/ + LTM)
+    // 2. Current Smart-Lab IFRS report-date snapshots (annual /f/y/ + quarterly /f/q/ + LTM).
+    // These are not revision-versioned and must remain research-only; report dates are not verified disclosure dates.
     try {
       let parsedAnnual: Array<typeof pitFinancials.$inferInsert> = [];
       let parsedQuarterly: Array<typeof pitFinancials.$inferInsert> = [];
@@ -1126,15 +1232,621 @@ async function fetchHourlyIntradayCandles(
   return out;
 }
 
+/**
+ * Selects the contract for each trading day using only the previous observed
+ * trading day's turnover. This prevents intraday look-ahead from using the
+ * current session's final liquidity to decide which contract was active.
+ */
+function selectDominantContractFromPriorDayTurnover(
+  turnoverByContractDay: Map<string, number>
+): Map<string, string> {
+  const turnoverByInstrument = new Map<string, Map<string, Map<string, number>>>();
+  for (const [key, turnoverRub] of turnoverByContractDay) {
+    const [secid, tradeDay, code] = key.split('|');
+    if (!secid || !tradeDay || !code) continue;
+    const days = turnoverByInstrument.get(secid) ?? new Map<string, Map<string, number>>();
+    const contracts = days.get(tradeDay) ?? new Map<string, number>();
+    contracts.set(code, turnoverRub);
+    days.set(tradeDay, contracts);
+    turnoverByInstrument.set(secid, days);
+  }
+
+  const selected = new Map<string, string>();
+  for (const [secid, days] of turnoverByInstrument) {
+    const orderedDays = Array.from(days.keys()).sort();
+    for (let index = 1; index < orderedDays.length; index++) {
+      const priorDay = orderedDays[index - 1];
+      const currentDay = orderedDays[index];
+      const priorContracts = days.get(priorDay);
+      if (!priorContracts || priorContracts.size === 0) continue;
+      let dominantCode: string | null = null;
+      let dominantTurnover = -1;
+      for (const [code, turnoverRub] of priorContracts) {
+        if (turnoverRub > dominantTurnover) {
+          dominantCode = code;
+          dominantTurnover = turnoverRub;
+        }
+      }
+      if (dominantCode) selected.set(`${secid}|${currentDay}`, dominantCode);
+    }
+  }
+  return selected;
+}
+
+/**
+ * Loads hourly candles using the prior trading day's completed contract turnover.
+ * A short pre-window buffer supplies the selection input without look-ahead.
+ */
+async function fetchHourlySingleStockFuturesCandles(
+  futSpecs: InstrumentUniverseSpec[]
+): Promise<Array<typeof marketBars.$inferInsert>> {
+  const requestedFromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
+  const fromDate = new Date(Date.now() - 45 * 86400_000).toISOString().slice(0, 10);
+  const tillDate = new Date().toISOString().slice(0, 10);
+  const quarterCodes = [
+    { month: 3, code: 'H' },
+    { month: 6, code: 'M' },
+    { month: 9, code: 'U' },
+    { month: 12, code: 'Z' },
+  ];
+  const contractJobs: Array<{ fut: InstrumentUniverseSpec; code: string; from: string; till: string; priceFactor: number; variantFrom: string; variantTill?: string }> = [];
+
+  for (const fut of futSpecs) {
+    const variants = getFuturesContractVariants(fut);
+    if (variants.length === 0) continue;
+    const firstYear = new Date(`${fromDate}T00:00:00Z`).getUTCFullYear() - 1;
+    const lastYear = new Date(`${tillDate}T00:00:00Z`).getUTCFullYear() + 1;
+    for (let year = firstYear; year <= lastYear; year++) {
+      for (const quarter of quarterCodes) {
+        const expiry = getThirdThursdayOfMonth(year, quarter.month);
+        const activeFrom = new Date(expiry.getTime() - 100 * 86400_000).toISOString().slice(0, 10);
+        const activeTill = expiry.toISOString().slice(0, 10);
+        if (activeTill < fromDate || activeFrom > tillDate) continue;
+        for (const variant of variants) {
+          const variantFrom = activeFrom > variant.from ? activeFrom : variant.from;
+          const variantTill = variant.till && variant.till < activeTill ? variant.till : activeTill;
+          const requestFrom = variantFrom > fromDate ? variantFrom : fromDate;
+          const requestTill = variantTill < tillDate ? variantTill : tillDate;
+          if (requestFrom > requestTill) continue;
+          contractJobs.push({
+            fut,
+            code: `${variant.prefix}${quarter.code}${String(year).slice(-1)}`,
+            from: requestFrom,
+            till: requestTill,
+            priceFactor: variant.priceFactor,
+            variantFrom: variant.from,
+            variantTill: variant.till,
+          });
+        }
+      }
+    }
+  }
+
+  // Keep one quarterly contract per underlying and trading day. Selecting
+  // independently per candle can splice contracts intraday and fabricate basis jumps.
+  const hourlyCandidates = new Map<string, {
+    fut: InstrumentUniverseSpec;
+    code: string;
+    tradeDate: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+    turnoverRub: number;
+  }>();
+  const hourlyTurnoverByContractDay = new Map<string, number>();
+
+  await runPool(contractJobs, 6, async ({ fut, code, from, till, priceFactor, variantFrom, variantTill }) => {
+    try {
+      const baseUrl = `https://iss.moex.com/iss/engines/futures/markets/forts/boards/RFUD/securities/${encodeURIComponent(code)}/candles.json`;
+      const pageSize = 500;
+      for (let page = 0, start = 0; page < 20; page++) {
+        const url = new URL(baseUrl);
+        url.searchParams.set('from', from);
+        url.searchParams.set('till', till);
+        url.searchParams.set('interval', '60');
+        url.searchParams.set('start', String(start));
+        url.searchParams.set('iss.meta', 'off');
+        url.searchParams.set('iss.only', 'candles');
+        const json = await fetchAllowlistedJson<{
+          candles?: { columns?: string[]; data?: Array<Array<string | number | null>> };
+        }>(url.toString(), 12000);
+        const cols = json.candles?.columns ?? [];
+        const data = json.candles?.data ?? [];
+        if (data.length === 0) break;
+
+        const idxOpen = cols.indexOf('open');
+        const idxClose = cols.indexOf('close');
+        const idxHigh = cols.indexOf('high');
+        const idxLow = cols.indexOf('low');
+        const idxValue = cols.indexOf('value');
+        const idxVol = cols.indexOf('volume');
+        const idxBegin = cols.indexOf('begin');
+        if ([idxOpen, idxClose, idxHigh, idxLow, idxValue, idxVol, idxBegin].some((i) => i < 0)) {
+          throw new Error(`Unexpected MOEX FORTS hourly candle columns for ${code}`);
+        }
+
+        for (const row of data) {
+          const begin = String(row[idxBegin] ?? '');
+          let open = Number(row[idxOpen] ?? 0);
+          let close = Number(row[idxClose] ?? 0);
+          let high = Number(row[idxHigh] ?? 0);
+          let low = Number(row[idxLow] ?? 0);
+          const turnoverRub = Number(row[idxValue] ?? 0);
+          const volume = Number(row[idxVol] ?? 0);
+          if (!begin || open <= 0 || close <= 0 || high < low || (turnoverRub <= 0 && volume <= 0)) continue;
+          const tradeDate = begin.slice(0, 16);
+          const tradeDay = tradeDate.slice(0, 10);
+          if (tradeDay < fut.listingStartDate || tradeDay < variantFrom || (variantTill && tradeDay > variantTill) || (fut.delistingDate && tradeDay > fut.delistingDate)) continue;
+
+          // Keep the hourly continuous-futures series on the same post-split
+          // share basis as fetchQuarterlyFuturesSeries() daily bars.
+          let splitFactor = priceFactor;
+          if (fut.secid === 'GMKN-FUT' && tradeDay < '2024-04-04') {
+            splitFactor = 0.1;
+          } else if (fut.secid === 'VTBR-FUT' && tradeDay < '2024-07-15') {
+            splitFactor = 5;
+          }
+          if (splitFactor !== 1) {
+            open *= splitFactor;
+            close *= splitFactor;
+            high *= splitFactor;
+            low *= splitFactor;
+          }
+
+          const candidateKey = `${fut.secid}|${tradeDay}|${code}|${tradeDate}`;
+          hourlyCandidates.set(candidateKey, {
+            fut, code, tradeDate, open, high, low, close, volume, turnoverRub,
+          });
+          const contractDayKey = `${fut.secid}|${tradeDay}|${code}`;
+          hourlyTurnoverByContractDay.set(
+            contractDayKey,
+            (hourlyTurnoverByContractDay.get(contractDayKey) ?? 0) + turnoverRub
+          );
+        }
+        start += data.length;
+        if (data.length < pageSize) break;
+      }
+    } catch (error) {
+      console.warn(`[MOEX] Hourly FORTS candles failed for ${code} (${fut.secid}):`, error);
+    }
+  });
+
+  const dominantHourlyContractByDay = selectDominantContractFromPriorDayTurnover(hourlyTurnoverByContractDay);
+
+  return Array.from(hourlyCandidates.values())
+    .filter((bar) => bar.tradeDate.slice(0, 10) >= requestedFromDate)
+    .filter((bar) => dominantHourlyContractByDay.get(`${bar.fut.secid}|${bar.tradeDate.slice(0, 10)}`) === bar.code)
+    .map((bar) => ({
+      secid: bar.fut.secid,
+      tradeDate: bar.tradeDate,
+      timeframe: '1h',
+      contractSecid: bar.code,
+      open: bar.open,
+      high: bar.high,
+      low: bar.low,
+      close: bar.close,
+      adjClose: bar.close,
+      volume: bar.volume,
+      turnoverRub: bar.turnoverRub,
+      openInterest: null,
+      isValid: true,
+      qualityFlag: 'OK',
+    }));
+}
+
+/**
+ * Minute data covers every configured single-stock futures pair in the H1
+ * universe. Five calendar days are re-read on first sync; subsequent syncs
+ * repair the latest two days. The unique market-bar key makes this idempotent.
+ */
+
+async function fetchMinuteIntradayCandles(
+  secids: string[],
+  lookbackDays = 2
+): Promise<{ bars: Array<typeof marketBars.$inferInsert>; errors: string[] }> {
+  const fromDate = new Date(Date.now() - lookbackDays * 86400_000).toISOString().slice(0, 10);
+  const out: Array<typeof marketBars.$inferInsert> = [];
+  const pageSize = 500;
+  const maxPages = 20;
+  let failedInstruments = 0;
+  const errors: string[] = [];
+
+  await runPool(secids, 6, async (secid) => {
+    try {
+      const baseUrl = `https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(secid)}/candles.json`;
+
+      for (let page = 0, start = 0; page < maxPages; page++) {
+        const url = new URL(baseUrl);
+        url.searchParams.set('from', fromDate);
+        url.searchParams.set('interval', '1');
+        url.searchParams.set('start', String(start));
+        url.searchParams.set('iss.meta', 'off');
+        url.searchParams.set('iss.only', 'candles');
+
+        const json = await fetchAllowlistedJson<{
+          candles?: { columns?: string[]; data?: Array<Array<string | number | null>> };
+        }>(url.toString(), 12000);
+
+        const cols = json.candles?.columns ?? [];
+        const data = json.candles?.data ?? [];
+        if (data.length === 0) break;
+
+        const idxOpen = cols.indexOf('open');
+        const idxClose = cols.indexOf('close');
+        const idxHigh = cols.indexOf('high');
+        const idxLow = cols.indexOf('low');
+        const idxValue = cols.indexOf('value');
+        const idxVol = cols.indexOf('volume');
+        const idxBegin = cols.indexOf('begin');
+
+        if ([idxOpen, idxClose, idxHigh, idxLow, idxValue, idxVol, idxBegin].some((i) => i < 0)) {
+          throw new Error(`Unexpected MOEX candles columns for ${secid}`);
+        }
+
+        for (const r of data) {
+          const beginStr = String(r[idxBegin] ?? '');
+          const open = Number(r[idxOpen] ?? 0);
+          const close = Number(r[idxClose] ?? 0);
+          const high = Number(r[idxHigh] ?? 0);
+          const low = Number(r[idxLow] ?? 0);
+          const turnoverRub = Number(r[idxValue] ?? 0);
+          const volume = Number(r[idxVol] ?? 0);
+          if (!beginStr || open <= 0 || close <= 0 || high < low || (turnoverRub <= 0 && volume <= 0)) continue;
+
+          out.push({
+            secid,
+            tradeDate: beginStr.slice(0, 16),
+            timeframe: '1m',
+            open,
+            high,
+            low,
+            close,
+            adjClose: close,
+            volume,
+            turnoverRub,
+            openInterest: null,
+            isValid: true,
+            qualityFlag: 'OK',
+          });
+        }
+
+        start += data.length;
+        if (data.length < pageSize) break;
+      }
+    } catch (error) {
+      failedInstruments++;
+      const message = error instanceof Error ? error.message : String(error);
+      errors.push(`${secid}: ${message}`);
+      console.warn(`[MOEX] Minute candles failed for ${secid}:`, error);
+    }
+  });
+  if (secids.length > 0 && failedInstruments === secids.length) {
+    throw new Error(`MOEX returned no minute data: all ${secids.length} equity requests failed`);
+  }
+
+  return { bars: out, errors };
+}
+
+/**
+ * Loads minute candles using the prior observed trading day's contract turnover.
+ * A pre-window buffer supplies the selection input; the current session's
+ * completed turnover is never used to choose its own contract.
+ */
+async function fetchMinuteSingleStockFuturesCandles(
+  futSpecs: InstrumentUniverseSpec[],
+  lookbackDays = 2
+): Promise<{ bars: Array<typeof marketBars.$inferInsert>; errors: string[] }> {
+  const requestedFromDate = new Date(Date.now() - lookbackDays * 86400_000).toISOString().slice(0, 10);
+  // Include a prior-week buffer so the first requested session can be selected
+  // from already-completed trading-day liquidity rather than same-day turnover.
+  const fromDate = new Date(Date.now() - (lookbackDays + 7) * 86400_000).toISOString().slice(0, 10);
+  const tillDate = new Date().toISOString().slice(0, 10);
+  const quarterCodes = [
+    { month: 3, code: 'H' },
+    { month: 6, code: 'M' },
+    { month: 9, code: 'U' },
+    { month: 12, code: 'Z' },
+  ];
+  const contractJobs: Array<{ fut: InstrumentUniverseSpec; code: string; from: string; till: string; priceFactor: number; variantFrom: string; variantTill?: string }> = [];
+
+  for (const fut of futSpecs) {
+    const variants = getFuturesContractVariants(fut);
+    if (variants.length === 0) continue;
+    const firstYear = new Date(`${fromDate}T00:00:00Z`).getUTCFullYear() - 1;
+    const lastYear = new Date(`${tillDate}T00:00:00Z`).getUTCFullYear() + 1;
+    for (let year = firstYear; year <= lastYear; year++) {
+      for (const quarter of quarterCodes) {
+        const expiry = getThirdThursdayOfMonth(year, quarter.month);
+        const activeFrom = new Date(expiry.getTime() - 100 * 86400_000).toISOString().slice(0, 10);
+        const activeTill = expiry.toISOString().slice(0, 10);
+        if (activeTill < fromDate || activeFrom > tillDate) continue;
+        for (const variant of variants) {
+          const variantFrom = activeFrom > variant.from ? activeFrom : variant.from;
+          const variantTill = variant.till && variant.till < activeTill ? variant.till : activeTill;
+          const requestFrom = variantFrom > fromDate ? variantFrom : fromDate;
+          const requestTill = variantTill < tillDate ? variantTill : tillDate;
+          if (requestFrom > requestTill) continue;
+          contractJobs.push({
+            fut,
+            code: `${variant.prefix}${quarter.code}${String(year).slice(-1)}`,
+            from: requestFrom,
+            till: requestTill,
+            priceFactor: variant.priceFactor,
+            variantFrom: variant.from,
+            variantTill: variant.till,
+          });
+        }
+      }
+    }
+  }
+
+  let failedContracts = 0;
+  const errors: string[] = [];
+  // Select one dominant quarterly contract for the whole trading day,
+  // not independently for every minute candle.
+  const minuteCandidates = new Map<string, {
+    fut: InstrumentUniverseSpec;
+    code: string;
+    tradeDate: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+    turnoverRub: number;
+  }>();
+  const minuteTurnoverByContractDay = new Map<string, number>();
+
+  await runPool(contractJobs, 6, async ({ fut, code, from, till, priceFactor, variantFrom, variantTill }) => {
+    try {
+      const baseUrl = `https://iss.moex.com/iss/engines/futures/markets/forts/boards/RFUD/securities/${encodeURIComponent(code)}/candles.json`;
+      const pageSize = 500;
+      for (let page = 0, start = 0; page < 20; page++) {
+        const url = new URL(baseUrl);
+        url.searchParams.set('from', from);
+        url.searchParams.set('till', till);
+        url.searchParams.set('interval', '1');
+        url.searchParams.set('start', String(start));
+        url.searchParams.set('iss.meta', 'off');
+        url.searchParams.set('iss.only', 'candles');
+        const json = await fetchAllowlistedJson<{
+          candles?: { columns?: string[]; data?: Array<Array<string | number | null>> };
+        }>(url.toString(), 12000);
+        const cols = json.candles?.columns ?? [];
+        const data = json.candles?.data ?? [];
+        if (data.length === 0) break;
+
+        const idxOpen = cols.indexOf('open');
+        const idxClose = cols.indexOf('close');
+        const idxHigh = cols.indexOf('high');
+        const idxLow = cols.indexOf('low');
+        const idxValue = cols.indexOf('value');
+        const idxVol = cols.indexOf('volume');
+        const idxBegin = cols.indexOf('begin');
+        if ([idxOpen, idxClose, idxHigh, idxLow, idxValue, idxVol, idxBegin].some((i) => i < 0)) {
+          throw new Error(`Unexpected MOEX FORTS minute candle columns for ${code}`);
+        }
+
+        for (const row of data) {
+          const begin = String(row[idxBegin] ?? '');
+          let open = Number(row[idxOpen] ?? 0);
+          let close = Number(row[idxClose] ?? 0);
+          let high = Number(row[idxHigh] ?? 0);
+          let low = Number(row[idxLow] ?? 0);
+          const turnoverRub = Number(row[idxValue] ?? 0);
+          const volume = Number(row[idxVol] ?? 0);
+          if (!begin || open <= 0 || close <= 0 || high < low || (turnoverRub <= 0 && volume <= 0)) continue;
+          const tradeDate = begin.slice(0, 16);
+          const tradeDay = tradeDate.slice(0, 10);
+          if (tradeDay < fut.listingStartDate || tradeDay < variantFrom || (variantTill && tradeDay > variantTill) || (fut.delistingDate && tradeDay > fut.delistingDate)) continue;
+
+          // Keep the minute continuous-futures series on the same post-split
+          // share basis as fetchQuarterlyFuturesSeries() daily bars.
+          let splitFactor = priceFactor;
+          if (fut.secid === 'GMKN-FUT' && tradeDay < '2024-04-04') {
+            splitFactor = 0.1;
+          } else if (fut.secid === 'VTBR-FUT' && tradeDay < '2024-07-15') {
+            splitFactor = 5;
+          }
+          if (splitFactor !== 1) {
+            open *= splitFactor;
+            close *= splitFactor;
+            high *= splitFactor;
+            low *= splitFactor;
+          }
+
+          const candidateKey = `${fut.secid}|${tradeDay}|${code}|${tradeDate}`;
+          minuteCandidates.set(candidateKey, {
+            fut, code, tradeDate, open, high, low, close, volume, turnoverRub,
+          });
+          const contractDayKey = `${fut.secid}|${tradeDay}|${code}`;
+          minuteTurnoverByContractDay.set(
+            contractDayKey,
+            (minuteTurnoverByContractDay.get(contractDayKey) ?? 0) + turnoverRub
+          );
+        }
+        start += data.length;
+        if (data.length < pageSize) break;
+      }
+    } catch (error) {
+      failedContracts++;
+      const message = error instanceof Error ? error.message : String(error);
+      // A 404 is expected for a generated quarterly code that is not listed by MOEX.
+      if (!/HTTP 404 from iss\.moex\.com/i.test(message)) errors.push(`${code} (${fut.secid}): ${message}`);
+      console.warn(`[MOEX] Minute FORTS candles failed for ${code} (${fut.secid}):`, error);
+    }
+  });
+  if (contractJobs.length > 0 && failedContracts === contractJobs.length) {
+    throw new Error(`MOEX returned no minute futures data: all ${contractJobs.length} contract requests failed`);
+  }
+
+  const dominantMinuteContractByDay = selectDominantContractFromPriorDayTurnover(minuteTurnoverByContractDay);
+
+  const bars = Array.from(minuteCandidates.values())
+    .filter((bar) => bar.tradeDate.slice(0, 10) >= requestedFromDate)
+    .filter((bar) => dominantMinuteContractByDay.get(`${bar.fut.secid}|${bar.tradeDate.slice(0, 10)}`) === bar.code)
+    .map((bar) => ({
+      secid: bar.fut.secid,
+      tradeDate: bar.tradeDate,
+      timeframe: '1m',
+      contractSecid: bar.code,
+      open: bar.open,
+      high: bar.high,
+      low: bar.low,
+      close: bar.close,
+      adjClose: bar.close,
+      volume: bar.volume,
+      turnoverRub: bar.turnoverRub,
+      openInterest: null,
+      isValid: true,
+      qualityFlag: 'OK',
+    }));
+  return { bars, errors };
+}
+
+
+/**
+ * Returns explicit coverage warnings for every configured minute H1 pair.
+ * A pair is covered only when both the underlying and its continuous future
+ * produced at least one bar in the current sync window.
+ */
+export function getMissingMinutePairCoverageErrors(
+  futures: Array<Pick<InstrumentUniverseSpec, 'secid' | 'underlyingSecid'>>,
+  spotBars: Array<Pick<typeof marketBars.$inferInsert, 'secid'>>,
+  futureBars: Array<Pick<typeof marketBars.$inferInsert, 'secid'>>
+): string[] {
+  const spotSecids = new Set(spotBars.map((bar) => bar.secid));
+  const futureSecids = new Set(futureBars.map((bar) => bar.secid));
+  const errors: string[] = [];
+  for (const future of futures) {
+    if (!future.underlyingSecid) continue;
+    if (!spotSecids.has(future.underlyingSecid)) {
+      errors.push(`${future.underlyingSecid}: no minute equity bars in the sync window`);
+    }
+    if (!futureSecids.has(future.secid)) {
+      errors.push(`${future.secid}: no minute futures bars in the sync window`);
+    }
+  }
+  return errors;
+}
+
+/**
+ * Incremental one-minute sync, isolated from the heavier daily/hourly ingestion.
+ * The first run backfills five calendar days; subsequent runs re-read two days
+ * to repair recent gaps without repeatedly downloading the full minute window.
+ */
+export async function syncMinuteCandlesFromMoexIss(): Promise<{
+  fetched: number;
+  inserted: number;
+  duplicates: number;
+  summary: string;
+}> {
+  const startedAt = new Date();
+  const [existing] = await db
+    .select({ total: count() })
+    .from(marketBars)
+    .where(eq(marketBars.timeframe, '1m'));
+  const lookbackDays = Number(existing?.total ?? 0) > 0 ? 2 : 5;
+  // Derive spot coverage from the configured continuous single-stock futures
+  // instead of maintaining a second, narrower whitelist of 11 underlyings.
+  const futSpecs = UNIVERSE_SPECS.filter(
+    (spec) => spec.assetType === 'future' && spec.isActive &&
+      spec.futPrefix && spec.underlyingSecid
+  );
+  const minuteUnderlyings = new Set(futSpecs.map((spec) => spec.underlyingSecid!));
+  const equitySpecs = UNIVERSE_SPECS.filter(
+    (spec) => (spec.assetType === 'stock' || spec.assetType === 'pref') &&
+      spec.isActive && minuteUnderlyings.has(spec.secid)
+  );
+  let spotBars: Array<typeof marketBars.$inferInsert>;
+  let futureBars: Array<typeof marketBars.$inferInsert>;
+  let requestErrors: string[] = [];
+  try {
+    const [spotResult, futureResult] = await Promise.all([
+      fetchMinuteIntradayCandles(equitySpecs.map((spec) => spec.secid), lookbackDays),
+      fetchMinuteSingleStockFuturesCandles(futSpecs, lookbackDays),
+    ]);
+    spotBars = spotResult.bars;
+    futureBars = futureResult.bars;
+    requestErrors = [...spotResult.errors, ...futureResult.errors];
+    if (spotBars.length === 0) {
+      throw new Error('MOEX returned zero equity minute bars for the configured H1 universe');
+    }
+    if (futureBars.length === 0) {
+      throw new Error('MOEX returned zero futures minute bars for the configured H1 universe');
+    }
+
+    // Missing series do not necessarily mean an HTTP failure (a contract may
+    // have had no trades), but they do mean the configured pair is not covered
+    // by this sync window and must not be reported as a fully successful sync.
+    requestErrors.push(...getMissingMinutePairCoverageErrors(futSpecs, spotBars, futureBars));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    try {
+      await db.insert(ingestionLogs).values({
+        sourceCode: 'MOEX_ISS_TQBR',
+        runType: 'MINUTE_SYNC',
+        startedAt,
+        finishedAt: new Date(),
+        recordsFetched: 0,
+        recordsInserted: 0,
+        duplicatesSkipped: 0,
+        warningsCount: 0,
+        errorsCount: 1,
+        status: 'FAILED',
+        summary: `MOEX ISS 1m: ошибка загрузки — ${message}`,
+        errorDetails: [{ message }],
+      });
+    } catch (logError) {
+      console.error('[MOEX] Failed to persist minute sync error log:', logError);
+    }
+    throw error;
+  }
+  const bars = [...spotBars, ...futureBars];
+  const provenanceUpdated = await backfillFuturesContractProvenance(bars);
+  let inserted = 0;
+  let duplicates = 0;
+  for (let i = 0; i < bars.length; i += 500) {
+    const chunk = bars.slice(i, i + 500);
+    const result = await db
+      .insert(marketBars)
+      .values(chunk)
+      .onConflictDoNothing()
+      .returning({ id: marketBars.id });
+    inserted += result.length;
+    duplicates += chunk.length - result.length;
+  }
+  invalidateMarketCache();
+  const status = requestErrors.length > 0 ? 'PARTIAL' : 'SUCCESS';
+  const summary = `MOEX ISS 1m: получено ${bars.length}, новых ${inserted}, дублей ${duplicates}, согласовано баров фьючерсов ${provenanceUpdated}; окно ${lookbackDays} дн., пар ${futSpecs.length}; ошибок запросов ${requestErrors.length}.`;
+  await db.insert(ingestionLogs).values({
+    sourceCode: 'MOEX_ISS_TQBR',
+    runType: 'MINUTE_SYNC',
+    startedAt,
+    finishedAt: new Date(),
+    recordsFetched: bars.length,
+    recordsInserted: inserted,
+    duplicatesSkipped: duplicates,
+    warningsCount: requestErrors.length,
+    errorsCount: requestErrors.length,
+    status,
+    summary,
+    errorDetails: requestErrors,
+  });
+  return { fetched: bars.length, inserted, duplicates, summary };
+}
+
 async function seedStaticMetadata() {
   const sourcesSeed = [
     {
       code: 'MOEX_ISS_TQBR',
       name: 'MOEX ISS — Основной рынок акций (TQBR)',
       category: 'Биржевые котировки',
-      dataComposition: 'Дневные (1d) и часовые (1h) свечи OHLCV, оборот в рублях, статус бумаги, лотность',
+      dataComposition: 'Дневные (1d), часовые (1h) и ограниченный набор минутных (1m) свечей OHLCV, оборот в рублях, статус бумаги, лотность',
       historicalDepth: '2022-01-03 — текущая дата (100% реальная история iss.moex.com)',
-      updateFrequency: 'Ежедневно после 19:05 МСК и часовые свечи в течение сессии',
+      updateFrequency: 'Ежедневная история, часовые свечи и минутный набор H1 с обновлением каждые 15 минут',
       qualityRating: 'Эталонное (официальный биржевой фид MOEX ISS)',
       termsOfUse: 'Публичный API iss.moex.com (TLS Russian Trusted Root CA)',
       knownLimitations: 'Приостановка торгов 25.02–23.03.2022; учтены архивные тикеры POLY, YNDX, FIVE, TCSG, HHRU и сплиты GMKN, TRNFP, VTBR, BELU, PLZL, T',
@@ -1145,9 +1857,9 @@ async function seedStaticMetadata() {
       code: 'MOEX_ISS_FORTS',
       name: 'MOEX ISS — Срочный рынок фьючерсов (RFUD)',
       category: 'Срочный рынок',
-      dataComposition: '24 склеенных одноименных фьючерса (SR, SP, VB, ME, TB, GZ, LK, RN, TT, NV, SN, GK, AL, NM, MG, RL, MN, ON, MT, YD, VK, IR, AF, PH), открытый интерес',
+      dataComposition: '24 склеенных одноименных фьючерса (SR, SP, VB, ME, TB, GZ, LK, RN, TT, NV, SN, GK, AL, NM, MG, RL, MN, ON, MT, YD, VK, IR, AF, PH), часовые и ограниченные минутные серии H1, открытый интерес',
       historicalDepth: '2022-01-03 — текущая дата (реальные квартальные серии H/M/U/Z)',
-      updateFrequency: 'Ежедневно после вечернего клиринга 23:55 МСК',
+      updateFrequency: 'Дневные ряды, часовые свечи за 40 дней, минутные свечи по 11 H1-парам каждые 15 минут',
       qualityRating: 'Высокое (реальные биржевые цены RFUD)',
       termsOfUse: 'Публичный API iss.moex.com/iss/engines/futures',
       knownLimitations: 'Склейка самого ликвидного контракта; нормализация лотности GMKN и VTBR после сплитов',
@@ -1182,14 +1894,14 @@ async function seedStaticMetadata() {
     },
     {
       code: 'CORP_DISCLOSURE_PIT',
-      name: 'Раскрытие МСФО и реестр дивидендов (Smart-Lab / MOEX)',
+      name: 'Финансовые срезы и дивидендный календарь (Smart-Lab)',
       category: 'Фундаментальные данные и КД',
-      dataComposition: 'Реальные даты публикации отчётности МСФО (P/E, EV/EBITDA, FCF, ROE) и даты дивидендных отсечек Т-1',
-      historicalDepth: '2022 — текущий период',
-      updateFrequency: 'По факту публикации отчётности и рекомендаций СД',
-      qualityRating: 'Высокое (строго по фактическим датам публикации без look-ahead)',
-      termsOfUse: 'Открытые сводные раскрытия эмитентов',
-      knownLimitations: 'Часть компаний не публиковала промежуточную МСФО в 2022–2023 гг.',
+      dataComposition: 'Текущие исторические таблицы Smart-Lab (P/E, EV/EBITDA, FCF, ROE) с неподтверждённой датой строки отчёта; календарь дивидендов с датой наблюдения',
+      historicalDepth: 'Текущие доступные срезы; история версий не сохраняется',
+      updateFrequency: 'При ежедневной синхронизации данных',
+      qualityRating: 'Ограниченное (только research; строгий PIT не подтверждён)',
+      termsOfUse: 'Публичные страницы Smart-Lab; условия и ограничения источника применяются',
+      knownLimitations: 'Дата «Дата отчёта» не является подтверждённой датой публичного раскрытия; исторические значения не versioned, предыдущие снимки заменяются. Не использовать для подтверждённого PIT-бэктеста.',
       lastSyncAt: new Date(),
       status: 'Active',
     },
@@ -1444,7 +2156,7 @@ async function seedStaticMetadata() {
   }
 }
 
-/** Загружает полную реальную историю с 2022 года из MOEX ISS, ЦБ РФ, Yahoo Finance и Smart-Lab. */
+/** Загружает рыночную историю с 2022 года из MOEX ISS, ЦБ РФ, Yahoo Finance и текущие финансовые срезы Smart-Lab. */
 export async function syncFullHistoricalDataFromMoex(options?: {
   purgeExisting?: boolean;
 }): Promise<{
@@ -1471,6 +2183,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
 
   let fetched = 0;
   let inserted = 0;
+  let provenanceUpdated = 0;
   let errors = 0;
   const errorDetails: string[] = [];
   const allBarRows: Array<typeof marketBars.$inferInsert> = [];
@@ -1585,11 +2298,14 @@ export async function syncFullHistoricalDataFromMoex(options?: {
   const activeStockSecids = UNIVERSE_SPECS.filter(
     (s) => (s.assetType === 'stock' || s.assetType === 'pref') && s.isActive
   ).map((s) => s.secid);
-  const hourlyBars = await fetchHourlyIntradayCandles(activeStockSecids);
+  const hourlyEquityBars = await fetchHourlyIntradayCandles(activeStockSecids);
+  const hourlyFutureBars = await fetchHourlySingleStockFuturesCandles(futSpecs);
+  const hourlyBars = [...hourlyEquityBars, ...hourlyFutureBars];
   fetched += hourlyBars.length;
 
   // Insert 1d and 1h bars in batches
   const combinedBars = [...allBarRows, ...hourlyBars];
+  provenanceUpdated += await backfillFuturesContractProvenance(combinedBars);
   for (let i = 0; i < combinedBars.length; i += 1000) {
     const chunk = combinedBars.slice(i, i + 1000);
     const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
@@ -1624,7 +2340,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
     UPDATE data_sources SET last_sync_at = NOW()
   `);
 
-  const summary = `Загружена 100% реальная история MOEX ISS + ЦБ РФ + Smart-Lab (2022–н.в.): получено ${fetched} баров (1d + 1h), записано ${inserted}, дивидендов/КД: ${events.length}, PIT-отчётов МСФО: ${pitRows.length}.`;
+  const summary = `Загружена 100% реальная история MOEX ISS + ЦБ РФ + Smart-Lab (2022–н.в.): получено ${fetched} баров (1d + 1h), записано ${inserted}, согласовано баров фьючерсов ${provenanceUpdated}, дивидендов/КД: ${events.length}, снимков финансовых таблиц Smart-Lab (не versioned PIT): ${pitRows.length}.`;
 
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
@@ -1733,6 +2449,7 @@ export async function syncLatestFromMoexIss(): Promise<{
   let fetched = 0;
   let inserted = 0;
   let duplicates = 0;
+  let provenanceUpdated = 0;
   let warnings = 0;
   let errors = 0;
   let sourceReached = false;
@@ -1829,6 +2546,7 @@ export async function syncLatestFromMoexIss(): Promise<{
       const spotMap = spotCloseByDate.get(fut.underlyingSecid ?? 'SBER') ?? new Map<string, number>();
       const futBars = await fetchQuarterlyFuturesSeries(fut, spotMap, fromDate);
       fetched += futBars.length;
+      provenanceUpdated += await backfillFuturesContractProvenance(futBars);
       for (let i = 0; i < futBars.length; i += 500) {
         const chunk = futBars.slice(i, i + 500);
         const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
@@ -1844,8 +2562,11 @@ export async function syncLatestFromMoexIss(): Promise<{
   // Also refresh recent hourly candles + CBR USD/RUB + commodities
   try {
     const activeEquities = equitySpecs.map((s) => s.secid);
-    const hourly = await fetchHourlyIntradayCandles(activeEquities);
+    const hourlyEquities = await fetchHourlyIntradayCandles(activeEquities);
+    const hourlyFutures = await fetchHourlySingleStockFuturesCandles(futSpecs);
+    const hourly = [...hourlyEquities, ...hourlyFutures];
     fetched += hourly.length;
+    provenanceUpdated += await backfillFuturesContractProvenance(hourly);
     for (let i = 0; i < hourly.length; i += 500) {
       const res = await db.insert(marketBars).values(hourly.slice(i, i + 500)).onConflictDoNothing().returning({ id: marketBars.id });
       inserted += res.length;
@@ -1873,6 +2594,8 @@ export async function syncLatestFromMoexIss(): Promise<{
     if (pitRows.length > 0) {
       const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
       await db.transaction(async (tx) => {
+        // Replace the current Smart-Lab snapshot set for each refreshed issuer. This intentionally
+        // does not preserve prior source revisions; the table is not an append-only PIT archive.
         await tx.delete(pitFinancials).where(inArray(pitFinancials.secid, refreshedSecids));
         for (let i = 0; i < pitRows.length; i += 500) {
           await tx.insert(pitFinancials).values(pitRows.slice(i, i + 500));
@@ -1979,7 +2702,7 @@ export async function syncLatestFromMoexIss(): Promise<{
   invalidateMarketCache();
 
   const summary = sourceReached
-    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, предупреждений ${warnings}.`
+    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, согласовано баров фьючерсов ${provenanceUpdated}, предупреждений ${warnings}.`
     : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи.`;
 
   await db.insert(ingestionLogs).values({
@@ -2136,34 +2859,34 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
 
   if (pitLookaheadViolations === 0) {
     findings.push({
-      secid: 'PIT-IFRS',
-      check: 'Point-in-Time отчётность (H4)',
-      severity: 'OK',
-      details: `Все ${pitRows.length} реальных МСФО-снимков вступают в силу строго после даты публикации (0 нарушений look-ahead). Актуальная отчётность (< 550д): ${freshPitCount} из ${activeEquities.length} активных акций${netCashTickers.length > 0 ? ` · Чистый кэш (EV/EBITDA < 0): ${netCashTickers.join(', ')}` : ''}.`,
+      secid: 'SMARTLAB-FINANCIAL-SNAPSHOTS',
+      check: 'Согласованность дат строк Smart-Lab (не проверка PIT)',
+      severity: 'WARNING',
+      details: `Во всех ${pitRows.length} снимках дата расчётного применения позже даты строки «Дата отчёта»; это проверяет только внутреннюю согласованность proxy-дат и не подтверждает момент публичного раскрытия или историю версий. Срезы с датой строки < 550 дней: ${freshPitCount} из ${activeEquities.length}; H4 остаётся research-only и заблокирован по умолчанию.${netCashTickers.length > 0 ? ` · Чистый кэш (EV/EBITDA < 0): ${netCashTickers.join(', ')}` : ''}`,
     });
   } else {
     findings.push({
-      secid: 'PIT-IFRS',
-      check: 'Point-in-Time отчётность (H4)',
+      secid: 'SMARTLAB-FINANCIAL-SNAPSHOTS',
+      check: 'Некорректная последовательность дат Smart-Lab',
       severity: 'ERROR',
-      details: `Обнаружено ${pitLookaheadViolations} снимков с датой действия <= даты публикации.`,
+      details: `Обнаружено ${pitLookaheadViolations} снимков, где расчётная дата применения не позже даты строки отчёта.`,
     });
   }
 
   if (missingPitTickers.length > 0) {
     findings.push({
       secid: 'PIT-GAP',
-      check: 'Отсутствующие МСФО-отчёты Smart-Lab',
+      check: 'Отсутствующие финансовые срезы Smart-Lab',
       severity: 'WARNING',
-      details: `Нет снимков PIT для: ${missingPitTickers.join(', ')}. Стратегия H4 автоматически пропускает эти бумаги.`,
+      details: `Нет финансовых срезов Smart-Lab для: ${missingPitTickers.join(', ')}. H4 автоматически пропускает эти бумаги.`,
     });
   }
   for (const st of stalePitTickers) {
     findings.push({
       secid: st.secid,
-      check: 'Устаревшая отчётность МСФО (H4)',
+      check: 'Устаревшая дата строки отчёта Smart-Lab (не дата раскрытия)',
       severity: 'WARNING',
-      details: `Последний доступный отчёт Smart-Lab ${st.period} от ${st.pubDate} (> 550д назад — эмитент не публикует свежую МСФО; H4 заблокирован).`,
+      details: `Последний доступный срез Smart-Lab для ${st.secid}: период ${st.period}, дата строки отчёта ${st.pubDate} (> 550 дней). Это не доказывает отсутствие свежего раскрытия эмитента; дата не подтверждена как disclosure date, H4 не допускается к строгому PIT.`,
     });
   }
 

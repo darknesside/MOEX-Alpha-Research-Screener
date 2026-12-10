@@ -70,6 +70,9 @@ interface DataOverviewResponse {
   qualitySummary: {
     total_bars: number;
     hourly_bars?: number;
+    minute_bars?: number;
+    minute_instruments?: number;
+    latest_minute_at?: string | null;
     ok_bars: number;
     warning_bars: number;
     excluded_bars: number;
@@ -77,6 +80,63 @@ interface DataOverviewResponse {
     max_date: string;
   };
 }
+
+interface HourlyH1DiagnosticsResponse {
+  generatedAt: string;
+  timeframe: '1h';
+  mode: 'research_only';
+  latestBarAt: string | null;
+  dataAgeMinutes: number | null;
+  candidatePairs: number;
+  synchronizedPairs: number;
+  insufficientHistoryPairs: number;
+  liquidityFilteredPairs: number;
+  zScoreThresholdPassed: number;
+  costFilteredPairs: number;
+  researchCandidates: number;
+  estimatedRoundTripCostBpsPerLeg: number;
+  pairs: Array<{
+    secid: string;
+    pairSecid: string;
+    timestamp: string;
+    basisPct: number;
+    fairBasisPct: number;
+    excessBasisPct: number;
+    rollingMeanExcessBasisPct: number;
+    knownDividendCount: number;
+    rateFallbackUsed: boolean;
+    basisDeviationBps: number;
+    zScore: number;
+    estimatedTwoLegRoundTripCostBps: number;
+    status: 'RESEARCH_CANDIDATE' | 'FILTERED_COSTS' | 'FILTERED_LIQUIDITY';
+  }>;
+  limitations: string[];
+}
+
+interface FuturesRolloverDiagnosticsResponse {
+  generatedAt: string;
+  barsAnalyzed: number;
+  barsMissingContract: number;
+  instrumentsAnalyzed: number;
+  rolloverCount: number;
+  suspiciousGapCount: number;
+  rollovers: Array<{
+    secid: string;
+    timeframe: string;
+    tradeDate: string;
+    previousContractSecid: string;
+    contractSecid: string;
+    previousClose: number;
+    currentOpen: number;
+    gapBps: number;
+    suspiciousGap: boolean;
+  }>;
+  limitations: string[];
+}
+
+type MinuteH1DiagnosticsResponse = Omit<HourlyH1DiagnosticsResponse, 'timeframe'> & {
+  timeframe: '1m';
+};
 
 interface AutoSyncStatus {
   state: 'CHECKING' | 'SYNCING' | 'CURRENT' | 'ERROR';
@@ -116,6 +176,9 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
   const [cacheStatus, setCacheStatus] = useState<CacheStatusInfo | null>(null);
   const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatusRow | null>(null);
   const [autoSyncStatus, setAutoSyncStatus] = useState<AutoSyncStatus | null>(null);
+  const [hourlyH1Diagnostics, setHourlyH1Diagnostics] = useState<HourlyH1DiagnosticsResponse | null>(null);
+  const [minuteH1Diagnostics, setMinuteH1Diagnostics] = useState<MinuteH1DiagnosticsResponse | null>(null);
+  const [rolloverDiagnostics, setRolloverDiagnostics] = useState<FuturesRolloverDiagnosticsResponse | null>(null);
   const [schedEnabled, setSchedEnabled] = useState(true);
   const [schedTimeMsk, setSchedTimeMsk] = useState('19:05');
   const [cacheRefreshing, setCacheRefreshing] = useState(false);
@@ -133,6 +196,21 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
       setData(res);
       setCacheStatus(cStat);
       setSchedulerStatus(sStat);
+      try {
+        setHourlyH1Diagnostics(await apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics'));
+      } catch {
+        // Daily data, cache and scheduler status remain available if hourly diagnostics fail.
+      }
+      try {
+        setMinuteH1Diagnostics(await apiFetch<MinuteH1DiagnosticsResponse>('/api/screener/minute-h1-diagnostics'));
+      } catch {
+        // Minute research is optional; the rest of the quality dashboard remains usable.
+      }
+      try {
+        setRolloverDiagnostics(await apiFetch<FuturesRolloverDiagnosticsResponse>('/api/screener/futures-rollover-diagnostics'));
+      } catch {
+        // Contract provenance diagnostics are optional; the rest of the dashboard remains usable.
+      }
       setSchedEnabled(sStat.enabled);
       setSchedTimeMsk(sStat.runTimeMsk);
       try {
@@ -157,7 +235,27 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
         // Keep the last known state visible and retry on the next poll.
       }
     }, 15000);
-    return () => window.clearInterval(poll);
+    const hourlyPoll = window.setInterval(async () => {
+      try {
+        setHourlyH1Diagnostics(await apiFetch<HourlyH1DiagnosticsResponse>('/api/screener/hourly-h1-diagnostics'));
+      } catch {
+        // Keep the last known hourly diagnostics and retry on the next poll.
+      }
+      try {
+        setMinuteH1Diagnostics(await apiFetch<MinuteH1DiagnosticsResponse>('/api/screener/minute-h1-diagnostics'));
+      } catch {
+        // Keep the last known minute diagnostics and retry on the next poll.
+      }
+      try {
+        setRolloverDiagnostics(await apiFetch<FuturesRolloverDiagnosticsResponse>('/api/screener/futures-rollover-diagnostics'));
+      } catch {
+        // Keep the last known rollover diagnostics and retry on the next poll.
+      }
+    }, 60000);
+    return () => {
+      window.clearInterval(poll);
+      window.clearInterval(hourlyPoll);
+    };
   }, []);
 
   const handleAutoSyncCheck = async () => {
@@ -338,13 +436,161 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
         </div>
       )}
 
+      {hourlyH1Diagnostics && (
+        <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Часовая диагностика H1 · 1h</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Исследовательские кандидаты, не торговые сигналы. Обновление вместе с авто-проверкой.
+              </p>
+            </div>
+            <span className="text-xs font-medium px-2 py-1 rounded bg-amber-50 text-amber-800">RESEARCH ONLY</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3 text-xs">
+            <div><div className="text-slate-500">Пар в справочнике</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.candidatePairs}</div></div>
+            <div><div className="text-slate-500">Синхронных пар</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.synchronizedPairs}</div></div>
+            <div><div className="text-slate-500">Недостаточно истории</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.insufficientHistoryPairs}</div></div>
+            <div><div className="text-slate-500">Прошли Z-score</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.zScoreThresholdPassed}</div></div>
+            <div><div className="text-slate-500">Отсев по ликвидности</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.liquidityFilteredPairs}</div></div>
+            <div><div className="text-slate-500">Отсев по издержкам</div><div className="font-semibold tabular-nums">{hourlyH1Diagnostics.costFilteredPairs}</div></div>
+            <div><div className="text-slate-500">Исследовательских кандидатов</div><div className="font-semibold tabular-nums text-emerald-700">{hourlyH1Diagnostics.researchCandidates}</div></div>
+          </div>
+          <div className="text-xs text-slate-600">
+            Последний часовой бар: <span className="font-mono">{hourlyH1Diagnostics.latestBarAt ?? 'нет данных'}</span>
+            {hourlyH1Diagnostics.dataAgeMinutes != null && <> · Возраст: {hourlyH1Diagnostics.dataAgeMinutes} мин.</>}
+            {' '}· Расчёт: {new Date(hourlyH1Diagnostics.generatedAt).toLocaleString('ru-RU')}
+          </div>
+          {hourlyH1Diagnostics.pairs.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-slate-500 border-b border-slate-200">
+                  <tr><th className="py-2 pr-3">Пара</th><th className="py-2 pr-3">Z-score</th><th className="py-2 pr-3">Отклонение, б.п.</th><th className="py-2 pr-3">Fair basis, %</th><th className="py-2 pr-3">PIT див.</th><th className="py-2 pr-3">Издержки, б.п.</th><th className="py-2">Статус</th></tr>
+                </thead>
+                <tbody>
+                  {hourlyH1Diagnostics.pairs.map((pair) => (
+                    <tr key={pair.secid + pair.pairSecid} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-medium">{pair.secid} / {pair.pairSecid}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.zScore.toFixed(2)}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.basisDeviationBps.toFixed(1)}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.fairBasisPct.toFixed(3)}</td>
+                      <td className="py-2 pr-3">{pair.knownDividendCount}{pair.rateFallbackUsed ? ' · fallback ставки' : ''}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.estimatedTwoLegRoundTripCostBps.toFixed(1)}</td>
+                      <td className="py-2">{pair.status === 'RESEARCH_CANDIDATE' ? 'Кандидат' : pair.status === 'FILTERED_COSTS' ? 'Издержки' : 'Ликвидность'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <ul className="list-disc pl-5 text-xs text-slate-500 space-y-1">
+            {hourlyH1Diagnostics.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+          </ul>
+        </section>
+      )}
+
+      {minuteH1Diagnostics && (
+        <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Минутная диагностика H1 · 1m</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Скользящее отклонение базиса на минутных данных с учётом PIT-дивидендов, ставки и издержек.
+              </p>
+            </div>
+            <span className="text-xs font-medium px-2 py-1 rounded bg-amber-50 text-amber-800">RESEARCH ONLY</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-3 text-xs">
+            <div><div className="text-slate-500">Пар в выборке</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.candidatePairs}</div></div>
+            <div><div className="text-slate-500">Синхронных пар</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.synchronizedPairs}</div></div>
+            <div><div className="text-slate-500">Недостаточно истории</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.insufficientHistoryPairs}</div></div>
+            <div><div className="text-slate-500">Прошли Z-score</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.zScoreThresholdPassed}</div></div>
+            <div><div className="text-slate-500">Отсев по ликвидности</div><div className="font-semibold tabular-nums">{minuteH1Diagnostics.liquidityFilteredPairs}</div></div>
+            <div><div className="text-slate-500">Кандидаты</div><div className="font-semibold tabular-nums text-emerald-700">{minuteH1Diagnostics.researchCandidates}</div></div>
+          </div>
+          <div className="text-xs text-slate-600">
+            Последняя синхронная минутка: <span className="font-mono">{minuteH1Diagnostics.latestBarAt ?? 'нет данных'}</span>
+            {minuteH1Diagnostics.dataAgeMinutes != null && <> · Возраст: {minuteH1Diagnostics.dataAgeMinutes} мин.</>}
+            {' '}· Расчёт: {new Date(minuteH1Diagnostics.generatedAt).toLocaleString('ru-RU')}
+          </div>
+          {minuteH1Diagnostics.pairs.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-slate-500 border-b border-slate-200">
+                  <tr><th className="py-2 pr-3">Пара</th><th className="py-2 pr-3">Z-score</th><th className="py-2 pr-3">Отклонение, б.п.</th><th className="py-2 pr-3">Издержки, б.п.</th><th className="py-2">Статус</th></tr>
+                </thead>
+                <tbody>
+                  {minuteH1Diagnostics.pairs.map((pair) => (
+                    <tr key={pair.secid + pair.pairSecid} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-medium">{pair.secid} / {pair.pairSecid}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.zScore.toFixed(2)}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.basisDeviationBps.toFixed(1)}</td>
+                      <td className="py-2 pr-3 font-mono">{pair.estimatedTwoLegRoundTripCostBps.toFixed(1)}</td>
+                      <td className="py-2">{pair.status === 'RESEARCH_CANDIDATE' ? 'Кандидат' : pair.status === 'FILTERED_COSTS' ? 'Издержки' : 'Ликвидность'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <ul className="list-disc pl-5 text-xs text-slate-500 space-y-1">
+            {minuteH1Diagnostics.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+          </ul>
+        </section>
+      )}
+
+      {rolloverDiagnostics && (
+        <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Контроль склейки фьючерсов</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Фактический квартальный контракт, смены контракта и разрывы цены в непрерывном ряду.
+              </p>
+            </div>
+            <span className="text-xs font-medium px-2 py-1 rounded bg-amber-50 text-amber-800">ДИАГНОСТИКА</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+            <div><div className="text-slate-500">Баров проверено</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.barsAnalyzed.toLocaleString('ru-RU')}</div></div>
+            <div><div className="text-slate-500">Инструментов</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.instrumentsAnalyzed}</div></div>
+            <div><div className="text-slate-500">Смен контрактов</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.rolloverCount}</div></div>
+            <div><div className="text-slate-500">Разрыв от 100 б.п.</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.suspiciousGapCount}</div></div>
+            <div><div className="text-slate-500">Без contract ID</div><div className="font-semibold tabular-nums">{rolloverDiagnostics.barsMissingContract.toLocaleString('ru-RU')}</div></div>
+          </div>
+          {rolloverDiagnostics.rollovers.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-slate-500 border-b border-slate-200">
+                  <tr><th className="py-2 pr-3">Инструмент</th><th className="py-2 pr-3">ТФ</th><th className="py-2 pr-3">Дата/время</th><th className="py-2 pr-3">Старый контракт</th><th className="py-2 pr-3">Новый контракт</th><th className="py-2">Разрыв, б.п.</th></tr>
+                </thead>
+                <tbody>
+                  {rolloverDiagnostics.rollovers.slice(0, 30).map((item) => (
+                    <tr key={item.secid + item.timeframe + item.tradeDate} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-medium">{item.secid}</td>
+                      <td className="py-2 pr-3">{item.timeframe}</td>
+                      <td className="py-2 pr-3 font-mono">{item.tradeDate}</td>
+                      <td className="py-2 pr-3 font-mono">{item.previousContractSecid}</td>
+                      <td className="py-2 pr-3 font-mono">{item.contractSecid}</td>
+                      <td className={'py-2 font-mono ' + (item.suspiciousGap ? 'text-red-700 font-semibold' : '')}>{item.gapBps.toFixed(1)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <ul className="list-disc pl-5 text-xs text-slate-500 space-y-1">
+            {rolloverDiagnostics.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+          </ul>
+        </section>
+      )}
+
       {/* In-Memory Cache & Daily Auto-Scheduler Strip */}
       <div className="bg-white border border-slate-200 rounded-md grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
         <div className="p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <Cpu className="w-4 h-4 text-slate-700" />
-              Кэш MarketDataset в памяти (O(1) Grid-Search)
+              Кэш рыночных данных в памяти
             </div>
             <button
               type="button"
@@ -355,7 +601,7 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
               {cacheRefreshing ? 'Загрузка...' : 'Обновить кэш'}
             </button>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs pt-1">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3 text-xs pt-1">
             <div>
               <div className="text-slate-500">Статус / Версия</div>
               <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
@@ -367,9 +613,27 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
               </div>
             </div>
             <div>
-              <div className="text-slate-500">Баров / Инструментов</div>
+              <div className="text-slate-500">Дневные бары / Инструменты</div>
               <div className="font-mono tabular-nums text-slate-900 mt-0.5">
                 {cacheStatus ? `${cacheStatus.dailyBarsCount.toLocaleString('ru-RU')} / ${cacheStatus.instrumentsCount}` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Часовые бары в RAM</div>
+              <div className="font-mono tabular-nums text-slate-900 mt-0.5">
+                {cacheStatus ? cacheStatus.hourlyBarsCount.toLocaleString('ru-RU') : '—'}
+              </div>
+              <div className="text-slate-500 mt-0.5">
+                Последний: {cacheStatus?.latestHourlyBarAt ?? 'нет данных'}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Синхронные пары H1 (акция + фьючерс)</div>
+              <div className="font-mono tabular-nums text-slate-900 mt-0.5">
+                {cacheStatus ? cacheStatus.hourlyH1PairsCount.toLocaleString('ru-RU') : '—'}
+              </div>
+              <div className="text-slate-500 mt-0.5">
+                Совпавших часовых точек: {cacheStatus ? cacheStatus.hourlyH1MatchedBarsCount.toLocaleString('ru-RU') : '—'}
               </div>
             </div>
             <div>
@@ -475,13 +739,21 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
           {/* Quality Summary KPIs */}
           <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
             <div className="p-4">
-              <div className="text-xs text-slate-500">Баров в PostgreSQL (1d / 1h)</div>
+              <div className="text-xs text-slate-500">Дневные бары в PostgreSQL (1d)</div>
               <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
                 {Number(data.qualitySummary.total_bars).toLocaleString('ru-RU')}
               </div>
               <div className="text-xs text-slate-500 mt-1 font-mono">
-                {data.qualitySummary.min_date} — {data.qualitySummary.max_date} · 1h:{' '}
-                {Number(data.qualitySummary.hourly_bars ?? 0).toLocaleString('ru-RU')}
+                {data.qualitySummary.min_date} — {data.qualitySummary.max_date}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Часовые: {Number(data.qualitySummary.hourly_bars ?? 0).toLocaleString('ru-RU')}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Минутные: {Number(data.qualitySummary.minute_bars ?? 0).toLocaleString('ru-RU')} · инструментов: {Number(data.qualitySummary.minute_instruments ?? 0)}
+              </div>
+              <div className="text-xs text-slate-500 mt-1 font-mono">
+                Последняя минутка: {data.qualitySummary.latest_minute_at ?? 'нет данных'}
               </div>
             </div>
 

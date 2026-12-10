@@ -4,10 +4,12 @@
  * ╨╢╤Г╤А╨╜╨░╨╗╨░ ╨▒╤Г╨╝╨░╨╢╨╜╤Л╤Е ╤Б╨┤╨╡╨╗╨╛╨║, ╨░╤Г╨┤╨╕╤В╨░ ╨┤╨░╨╜╨╜╤Л╤Е, ╨║╤Н╤И╨░ ╨▓ ╨┐╨░╨╝╤П╤В╨╕, ╨┐╨╗╨░╨╜╨╕╤А╨╛╨▓╤Й╨╕╨║╨░ EOD ╨╕ Telegram-╤Г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╨╣.
  */
 import 'dotenv/config';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { and, count, desc, eq, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import { runDatabaseMigrations } from './src/db/migrate.ts';
 import {
@@ -38,11 +40,15 @@ import {
   computeTradeGrossReturnRatio,
 } from './src/engine/tradeAccounting.ts';
 import {
+  type BarPoint,
   getKeyRateForDate,
   getMarketCacheStatus,
   loadMarketDataset,
   updateCachedStrategyLifecycle,
 } from './src/engine/marketCache.ts';
+import { evaluateHourlyH1Diagnostics } from './src/engine/hourlyH1Diagnostics.ts';
+import { evaluateMinuteH1Diagnostics } from './src/engine/minuteH1Diagnostics.ts';
+import { evaluateFuturesRolloverDiagnostics } from './src/engine/futuresRolloverDiagnostics.ts';
 import {
   hashBacktestParams,
   runBacktestOnDataset,
@@ -66,10 +72,38 @@ import { getBrokerTariff } from './src/engine/brokerTariffs.ts';
 import { nextMoexTradingDay } from './src/engine/moexCalendar.ts';
 import { fetchAllowlistedText } from './src/engine/moexClient.ts';
 import { BacktestRequest, GridSearchRequest, PortfolioSimRequest } from './src/types/quant.ts';
-import { getAutoDataSyncStatus, runAutoDataSyncCheck, startAutoDataSync } from './src/engine/dataSyncService.ts';
+import { getAutoDataSyncStatus, runAutoDataSyncCheck, startAutoDataSync, runMinuteDataSyncCheck, startAutoMinuteDataSync } from './src/engine/dataSyncService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const readGitMetadata = (args: string[], fallback: string): string => {
+  try {
+    return execFileSync('git', args, {
+      cwd: __dirname,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim() || fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const packageVersion = (() => {
+  try {
+    const packageJson = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as { version?: string };
+    return packageJson.version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+})();
+
+const appVersionMetadata = {
+  version: packageVersion,
+  commit: (process.env.GITHUB_SHA ?? process.env.APP_GIT_SHA ?? readGitMetadata(['rev-parse', '--short=12', 'HEAD'], 'unknown')).slice(0, 12),
+  branch: process.env.GITHUB_REF_NAME ?? process.env.APP_GIT_BRANCH ?? readGitMetadata(['branch', '--show-current'], 'unknown'),
+  serverStartedAt: new Date().toISOString(),
+};
 
 const app = express();
 app.set('trust proxy', 1);
@@ -78,6 +112,13 @@ app.use(express.json({ limit: '2mb' }));
 // ╨Я╤А╨╛╨▓╨╡╤А╨║╨░ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╨╛╤Б╤В╨╕ ╤Б╨╡╤А╨▓╨╕╤Б╨░ (health check)
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'moex-alpha-research' });
+});
+
+app.get('/api/version', (_req, res) => {
+  res.json({
+    ...appVersionMetadata,
+    mode: process.env.NODE_ENV === 'production' ? 'production' : 'development',
+  });
 });
 
 let bootstrapLock: Promise<void> | null = null;
@@ -179,6 +220,120 @@ app.get('/api/screener/signals', attachWorkspace, async (_req: WorkspaceRequest,
   } catch (error) {
     console.error('Failed to fetch screener signals:', error);
     res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╤Б╨╕╨│╨╜╨░╨╗╨╛╨▓ ╤Б╨║╤А╨╕╨╜╨╡╤А╨░.' });
+  }
+});
+
+app.get('/api/screener/hourly-h1-diagnostics', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    res.json(evaluateHourlyH1Diagnostics(dataset));
+  } catch (error) {
+    console.error('Failed to calculate hourly H1 diagnostics:', error);
+    res.status(500).json({ error: 'Не удалось рассчитать часовую диагностику H1.' });
+  }
+});
+
+app.get('/api/screener/minute-h1-diagnostics', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    // Match the collector's expanded universe: every configured single-stock
+    // future whose underlying is present as a stock/preferred instrument.
+    const futureRows = Array.from(dataset.instrumentsBySecid.values()).filter((instrument) => {
+      if (instrument.assetType !== 'future' || !instrument.underlyingSecid) return false;
+      const underlying = dataset.instrumentsBySecid.get(instrument.underlyingSecid);
+      return underlying?.assetType === 'stock' || underlying?.assetType === 'pref';
+    });
+    const secids = Array.from(new Set([
+      ...futureRows.map((future) => future.secid),
+      ...futureRows.map((future) => future.underlyingSecid!),
+    ]));
+    // The rolling minute diagnostic needs only a bounded recent window.
+    // Seven calendar days covers weekends/holidays while preventing this API
+    // from loading the ever-growing minute table on every dashboard poll.
+    const minuteWindowStart = new Date(Date.now() - 7 * 86400_000)
+      .toISOString().slice(0, 10);
+    const rows = secids.length > 0
+      ? await db.select().from(marketBars)
+        .where(and(
+          eq(marketBars.timeframe, '1m'),
+          inArray(marketBars.secid, secids),
+          gte(marketBars.tradeDate, minuteWindowStart)
+        ))
+        .orderBy(asc(marketBars.tradeDate))
+      : [];
+    const minuteMaps = new Map<string, Map<string, BarPoint>>();
+    // Preserve the configured pair universe even when MOEX returned zero bars
+    // for one side; the evaluator needs empty maps to count it as a candidate.
+    for (const secid of secids) minuteMaps.set(secid, new Map());
+    for (const row of rows) {
+      if (!minuteMaps.has(row.secid)) minuteMaps.set(row.secid, new Map());
+      minuteMaps.get(row.secid)!.set(row.tradeDate, {
+        tradeDate: row.tradeDate,
+        open: row.open,
+        high: row.high,
+        low: row.low,
+        close: row.close,
+        adjClose: row.adjClose,
+        volume: row.volume,
+        turnoverRub: row.turnoverRub,
+        openInterest: row.openInterest,
+        contractSecid: row.contractSecid ?? null,
+        isValid: row.isValid,
+        qualityFlag: row.qualityFlag,
+      });
+    }
+    res.json(evaluateMinuteH1Diagnostics(dataset, minuteMaps));
+  } catch (error) {
+    console.error('Failed to calculate minute H1 diagnostics:', error);
+    res.status(500).json({ error: 'Не удалось рассчитать минутную диагностику H1.' });
+  }
+});
+
+app.get('/api/screener/futures-rollover-diagnostics', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const futureSecids = Array.from(dataset.instrumentsBySecid.values())
+      .filter((instrument) => instrument.assetType === 'future' && instrument.underlyingSecid)
+      .map((instrument) => instrument.secid);
+    if (futureSecids.length === 0) {
+      return res.json(evaluateFuturesRolloverDiagnostics([]));
+    }
+
+    const longWindowStart = new Date(Date.now() - 180 * 86400_000).toISOString().slice(0, 10);
+    const minuteWindowStart = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);
+    const [longWindowRows, minuteRows] = await Promise.all([
+      db.select({
+        secid: marketBars.secid,
+        tradeDate: marketBars.tradeDate,
+        timeframe: marketBars.timeframe,
+        contractSecid: marketBars.contractSecid,
+        open: marketBars.open,
+        close: marketBars.close,
+      }).from(marketBars).where(and(
+        inArray(marketBars.secid, futureSecids),
+        inArray(marketBars.timeframe, ['1d', '1h']),
+        gte(marketBars.tradeDate, longWindowStart),
+      )),
+      db.select({
+        secid: marketBars.secid,
+        tradeDate: marketBars.tradeDate,
+        timeframe: marketBars.timeframe,
+        contractSecid: marketBars.contractSecid,
+        open: marketBars.open,
+        close: marketBars.close,
+      }).from(marketBars).where(and(
+        inArray(marketBars.secid, futureSecids),
+        eq(marketBars.timeframe, '1m'),
+        gte(marketBars.tradeDate, minuteWindowStart),
+      )),
+    ]);
+    res.json(evaluateFuturesRolloverDiagnostics([...longWindowRows, ...minuteRows]));
+  } catch (error) {
+    console.error('Failed to calculate futures rollover diagnostics:', error);
+    res.status(500).json({ error: 'Не удалось рассчитать диагностику переключения фьючерсных контрактов.' });
   }
 });
 
@@ -682,6 +837,9 @@ app.get('/api/data/overview', attachWorkspace, async (_req: WorkspaceRequest, re
         SELECT
           COUNT(*) FILTER (WHERE timeframe = '1d')::int AS total_bars,
           COUNT(*) FILTER (WHERE timeframe = '1h')::int AS hourly_bars,
+          COUNT(*) FILTER (WHERE timeframe = '1m')::int AS minute_bars,
+          COUNT(DISTINCT secid) FILTER (WHERE timeframe = '1m')::int AS minute_instruments,
+          MAX(trade_date) FILTER (WHERE timeframe = '1m') AS latest_minute_at,
           COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'OK')::int AS ok_bars,
           COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'DATA_WARNING')::int AS warning_bars,
           COUNT(*) FILTER (WHERE timeframe = '1d' AND quality_flag = 'EXCLUDED')::int AS excluded_bars,
@@ -1215,9 +1373,9 @@ async function startServer() {
   await runDatabaseMigrations();
 
   const port = Number(process.env.PORT ?? 3000);
-  // Hosted preview environments provide PORT and need access through their reverse proxy.
-  // Local runs without PORT remain loopback-only.
-  const host = process.env.HOST ?? (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
+  // Bind local installations to loopback even when PORT is set.
+  // Hosted deployments must explicitly set HOST=0.0.0.0 behind their trusted proxy.
+  const host = process.env.HOST?.trim() || '127.0.0.1';
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -1247,11 +1405,13 @@ async function startServer() {
     // ╨Р╤Б╨╕╨╜╤Е╤А╨╛╨╜╨╜╤Л╨╣ ╨┐╤А╨╛╨│╤А╨╡╨▓ in-memory ╨║╤Н╤И╨░ ╨┤╨░╤В╨░╤Б╨╡╤В╨░ ╨┐╨╛╤Б╨╗╨╡ ╤Б╤В╨░╤А╤В╨░ HTTP-╤Б╨╡╤А╨▓╨╡╤А╨░
     // Arm the hourly timer immediately; run the first check after cache warm-up.
     startAutoDataSync(false);
+    startAutoMinuteDataSync(false);
     ensureMarketRepositorySeeded()
       .then(() => loadMarketDataset())
       .catch((err) => console.error('Initial background cache warm-up warning:', err))
       .finally(() => {
         void runAutoDataSyncCheck();
+        void runMinuteDataSyncCheck();
       });
   });
 }

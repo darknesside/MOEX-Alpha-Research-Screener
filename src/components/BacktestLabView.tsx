@@ -1587,6 +1587,22 @@ export function BacktestLabView({
                       {result.statisticalTests.regimeFilteredCount} / {result.statisticalTests.dividendFilteredCount} / {result.statisticalTests.atrFilteredCount ?? 0}
                     </span>
                   </div>
+                  {result.strategyCode === 'H1' && (
+                    <>
+                      <div className="flex justify-between py-1 border-t border-slate-100">
+                        <span className="text-slate-600">H1: отклонено без подтверждённого контракта</span>
+                        <span className="font-mono tabular-nums text-slate-700">
+                          {result.statisticalTests.contractProvenanceFilteredCount ?? 0}
+                        </span>
+                      </div>
+                      <div className="flex justify-between py-1">
+                        <span className="text-slate-600">H1: закрыто перед сменой контракта</span>
+                        <span className="font-mono tabular-nums text-slate-700">
+                          {result.statisticalTests.contractRollExitCount ?? 0}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -1780,6 +1796,8 @@ export function BacktestLabView({
                             ? 'TP'
                             : tr.exitReason === 'GAP_TAKE'
                             ? 'Gap TP'
+                            : tr.exitReason === 'CONTRACT_ROLL'
+                            ? 'Ролловер'
                             : 'Срок'}
                         </td>
                         <td className="text-right">{tr.grossReturnPct.toFixed(2)}%</td>

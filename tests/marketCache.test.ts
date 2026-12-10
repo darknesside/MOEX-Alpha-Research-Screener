@@ -44,5 +44,9 @@ describe('Кэш в памяти и поиск ключевой ставки Ц�
     assert.equal(status.warm, false);
     assert.equal(status.instrumentsCount, 0);
     assert.equal(status.dailyBarsCount, 0);
+    assert.equal(status.hourlyBarsCount, 0);
+    assert.equal(status.hourlyH1PairsCount, 0);
+    assert.equal(status.hourlyH1MatchedBarsCount, 0);
+    assert.equal(status.latestHourlyBarAt, null);
   });
 });

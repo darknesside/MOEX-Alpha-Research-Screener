@@ -24,6 +24,8 @@ export interface BarPoint {
   volume: number;
   turnoverRub: number;
   openInterest: number | null;
+  /** Actual quarterly FORTS contract behind a continuous futures bar, when known. */
+  contractSecid?: string | null;
   isValid: boolean;
   qualityFlag: string;
 }
@@ -81,6 +83,10 @@ export interface MarketDataset {
   barsBySecid: Map<string, BarPoint[]>;
   barBySecidDate: Map<string, Map<string, BarPoint>>;
   barIdxMapBySecid: Map<string, Map<string, number>>;
+  /** Intraday hourly bars, kept separate from daily series to prevent mixing horizons. */
+  hourlyBarsBySecid?: Map<string, BarPoint[]>;
+  hourlyBarBySecidTime?: Map<string, Map<string, BarPoint>>;
+  hourlyBarIdxMapBySecid?: Map<string, Map<string, number>>;
   keyRateSeries: KeyRatePoint[];
   pitBySecid: Map<string, PitSnapshot[]>;
   eventsBySecid: Map<string, Array<{ eventType: string; exDate: string; announcementDate: string; valueNumeric: number; currency: string; description: string }>>;
@@ -92,6 +98,8 @@ let cacheVersion = 0;
 let cacheLoadedAt: string | null = null;
 let cacheLoadDurationMs = 0;
 let cacheDailyBarsCount = 0;
+let cacheHourlyBarsCount = 0;
+let cacheLatestHourlyBarAt: string | null = null;
 let inflightLoadPromise: Promise<MarketDataset> | null = null;
 
 /** Сбрасывает закэшированный рыночный датасет (вызывается после синхронизации с MOEX/ЦБ). */
@@ -133,6 +141,26 @@ export function areConsecutiveMarketSessions(dataset: MarketDataset, previousDat
 export function getMarketCacheStatus(): CacheStatusInfo {
   const keySeries = cachedDataset?.keyRateSeries ?? [];
   const latestKey = keySeries.length > 0 ? keySeries[keySeries.length - 1] : null;
+  let hourlyH1PairsCount = 0;
+  let hourlyH1MatchedBarsCount = 0;
+  if (cachedDataset?.hourlyBarBySecidTime) {
+    for (const future of cachedDataset.instrumentsBySecid.values()) {
+      if (future.assetType !== 'future' || !future.underlyingSecid) continue;
+      const futureTimes = cachedDataset.hourlyBarBySecidTime.get(future.secid);
+      const spotTimes = cachedDataset.hourlyBarBySecidTime.get(future.underlyingSecid);
+      if (!futureTimes || !spotTimes) continue;
+      let matched = 0;
+      const [smaller, larger] = futureTimes.size <= spotTimes.size
+        ? [futureTimes, spotTimes]
+        : [spotTimes, futureTimes];
+      for (const timestamp of smaller.keys()) {
+        if (larger.has(timestamp)) matched++;
+      }
+      if (matched > 0) hourlyH1PairsCount++;
+      hourlyH1MatchedBarsCount += matched;
+    }
+  }
+
   return {
     warm: cachedDataset !== null,
     version: cacheVersion,
@@ -140,6 +168,10 @@ export function getMarketCacheStatus(): CacheStatusInfo {
     loadDurationMs: cacheLoadDurationMs,
     instrumentsCount: cachedDataset ? cachedDataset.instrumentsBySecid.size : 0,
     dailyBarsCount: cachedDataset ? cacheDailyBarsCount : 0,
+    hourlyBarsCount: cachedDataset ? cacheHourlyBarsCount : 0,
+    hourlyH1PairsCount,
+    hourlyH1MatchedBarsCount,
+    latestHourlyBarAt: cachedDataset ? cacheLatestHourlyBarAt : null,
     keyRatePointsCount: keySeries.length,
     latestKeyRatePct: latestKey ? latestKey.ratePct : null,
     latestKeyRateDate: latestKey ? latestKey.date : null,
@@ -174,9 +206,10 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
 
   const startMs = Date.now();
   const loadPromise = (async (): Promise<MarketDataset> => {
-    const [instRows, barRows, pitRows, eventRows, stratRows] = await Promise.all([
+    const [instRows, barRows, hourlyRows, pitRows, eventRows, stratRows] = await Promise.all([
       db.select().from(instruments),
       db.select().from(marketBars).where(eq(marketBars.timeframe, '1d')).orderBy(asc(marketBars.tradeDate)),
+      db.select().from(marketBars).where(eq(marketBars.timeframe, '1h')).orderBy(asc(marketBars.tradeDate)),
       db.select().from(pitFinancials).orderBy(asc(pitFinancials.effectiveTradeDate)),
       db.select().from(corporateEvents).orderBy(asc(corporateEvents.exDate)),
       db.select().from(strategies),
@@ -193,6 +226,9 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
     const barBySecidDate = new Map<string, Map<string, BarPoint>>();
     const barIdxMapBySecid = new Map<string, Map<string, number>>();
     const keyRateSeries: KeyRatePoint[] = [];
+    const hourlyBarsBySecid = new Map<string, BarPoint[]>();
+    const hourlyBarBySecidTime = new Map<string, Map<string, BarPoint>>();
+    const hourlyBarIdxMapBySecid = new Map<string, Map<string, number>>();
 
     for (const b of barRows) {
       if (b.secid === 'KEYRATE') {
@@ -220,6 +256,7 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
         volume: b.volume,
         turnoverRub: b.turnoverRub,
         openInterest: b.openInterest,
+        contractSecid: b.contractSecid ?? null,
         isValid: b.isValid,
         qualityFlag: b.qualityFlag,
       };
@@ -228,6 +265,33 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
       arr.push(pt);
       barBySecidDate.get(b.secid)!.set(b.tradeDate, pt);
       barIdxMapBySecid.get(b.secid)!.set(b.tradeDate, idx);
+    }
+
+    for (const b of hourlyRows) {
+      if (!hourlyBarsBySecid.has(b.secid)) {
+        hourlyBarsBySecid.set(b.secid, []);
+        hourlyBarBySecidTime.set(b.secid, new Map());
+        hourlyBarIdxMapBySecid.set(b.secid, new Map());
+      }
+      const point: BarPoint = {
+        tradeDate: b.tradeDate,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        adjClose: b.adjClose,
+        volume: b.volume,
+        turnoverRub: b.turnoverRub,
+        openInterest: b.openInterest,
+        contractSecid: b.contractSecid ?? null,
+        isValid: b.isValid,
+        qualityFlag: b.qualityFlag,
+      };
+      const series = hourlyBarsBySecid.get(b.secid)!;
+      const index = series.length;
+      series.push(point);
+      hourlyBarBySecidTime.get(b.secid)!.set(b.tradeDate, point);
+      hourlyBarIdxMapBySecid.get(b.secid)!.set(b.tradeDate, index);
     }
 
     const allDates = Array.from(dateSet).sort();
@@ -263,6 +327,8 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
     cacheLoadedAt = new Date().toISOString();
     cacheLoadDurationMs = Date.now() - startMs;
     cacheDailyBarsCount = barRows.length;
+    cacheHourlyBarsCount = hourlyRows.length;
+    cacheLatestHourlyBarAt = hourlyRows.length > 0 ? hourlyRows[hourlyRows.length - 1].tradeDate : null;
 
     const dataset: MarketDataset = {
       version: cacheVersion,
@@ -275,6 +341,9 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
       barsBySecid,
       barBySecidDate,
       barIdxMapBySecid,
+      hourlyBarsBySecid,
+      hourlyBarBySecidTime,
+      hourlyBarIdxMapBySecid,
       keyRateSeries,
       pitBySecid,
       eventsBySecid,
