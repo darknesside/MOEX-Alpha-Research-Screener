@@ -1199,11 +1199,6 @@ async function fetchHourlyIntradayCandles(
 }
 
 /**
- * Loads minute candles for the continuous single-stock futures universe.
- * Each timestamp is stitched from the most liquid quarterly contract, matching
- * the daily continuous-futures convention used by H1.
- */
-/**
  * Selects the contract for each trading day using only the previous observed
  * trading day's turnover. This prevents intraday look-ahead from using the
  * current session's final liquidity to decide which contract was active.
@@ -1244,6 +1239,10 @@ function selectDominantContractFromPriorDayTurnover(
   return selected;
 }
 
+/**
+ * Loads hourly candles using the prior trading day's completed contract turnover.
+ * A short pre-window buffer supplies the selection input without look-ahead.
+ */
 async function fetchHourlySingleStockFuturesCandles(
   futSpecs: InstrumentUniverseSpec[]
 ): Promise<Array<typeof marketBars.$inferInsert>> {
@@ -1497,9 +1496,9 @@ async function fetchMinuteIntradayCandles(
 }
 
 /**
- * Loads minute candles for the continuous single-stock futures universe.
- * Each trading day uses one dominant quarterly contract, avoiding intraday
- * contract switching and matching the daily/hourly selection convention.
+ * Loads minute candles using the prior observed trading day's contract turnover.
+ * A pre-window buffer supplies the selection input; the current session's
+ * completed turnover is never used to choose its own contract.
  */
 async function fetchMinuteSingleStockFuturesCandles(
   futSpecs: InstrumentUniverseSpec[],
