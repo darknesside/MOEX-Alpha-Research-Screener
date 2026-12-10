@@ -57,6 +57,36 @@ describe('minute H1 research diagnostics', () => {
     assert.ok(result.limitations.some((item) => item.includes('realtime')));
   });
 
+
+  it('ignores futures outside the explicitly loaded minute universe', () => {
+    const dataset = createTestMarketDataset({ sessionsCount: 60 });
+    dataset.instrumentsBySecid.set('VTBR-FUT', {
+      secid: 'VTBR-FUT',
+      name: 'VTBR future',
+      shortName: 'VTBR Fut',
+      assetType: 'future',
+      sector: 'Финансы',
+      currency: 'RUB',
+      lotSize: 100,
+      underlyingSecid: 'VTBR',
+      expiryDate: null,
+      listingStartDate: '2022-01-03',
+      delistingDate: null,
+      isActive: true,
+      avgDailyTurnoverRub: 1_000_000,
+    });
+    const { minuteMaps } = withMinuteH1History();
+    // Only SBER / SBRF-FUT are included in the requested minute universe.
+    const result = evaluateMinuteH1Diagnostics(dataset, minuteMaps, {
+      lookbackBars: 60,
+      zScoreThreshold: 2,
+      minMinuteTurnoverRub: 100_000,
+    }, new Date('2026-12-09T09:01:00Z'));
+
+    assert.equal(result.candidatePairs, 1);
+    assert.equal(result.insufficientHistoryPairs, 0);
+  });
+
   it('does not fabricate minute candidates when minute history is missing', () => {
     const dataset = createTestMarketDataset({ sessionsCount: 60 });
     const result = evaluateMinuteH1Diagnostics(dataset, new Map());
