@@ -1286,7 +1286,17 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${existing.entryDate}T00:00:00Z`)) / 86400_000)
     );
     const borrowFraction = computeTradeBorrowFraction(
-      existing.strategyCode, existing.direction, resolvedDeviationValue ?? 0, resolvedHedgeRatio
+      existing.strategyCode,
+      existing.direction,
+      resolvedDeviationValue ?? 0,
+      resolvedHedgeRatio,
+      isPair && primaryQuantity !== null && pairQuantity !== null && pairEntryPrice !== null
+        ? {
+            primaryLegNotionalRub: primaryQuantity * existing.actualEntryPrice,
+            pairLegNotionalRub: pairQuantity * pairEntryPrice,
+            referenceNotionalRub: existing.notionalRub,
+          }
+        : undefined,
     );
     const fundingCostRub =
       borrowFraction > 0
