@@ -103,8 +103,8 @@ describe('SSR-рендеринг UI-компонентов на русском �
             histMeanNetReturnPct: 1.6,
             histWinRatePct: 62.5,
             sampleSize: 45,
-            verificationStatus: 'OOS Confirmed',
-            researchOnly: false,
+            verificationStatus: 'Research only',
+            researchOnly: true,
             dataQualityFlag: 'OK',
             reasonSummary: 'Отклонение от сектора',
           },
@@ -122,6 +122,7 @@ describe('SSR-рендеринг UI-компонентов на русском �
     assert.ok(screenerHtml.includes('SBER'));
     assert.ok(screenerHtml.includes('Сбербанк'));
     assert.ok(screenerHtml.includes('Исследовательские стратегии'));
+    assert.ok(screenerHtml.includes('Исследовательский сигнал'));
 
     const registryHtml = renderToStaticMarkup(
       <RegistryView
