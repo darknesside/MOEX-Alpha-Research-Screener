@@ -272,6 +272,10 @@ export interface BacktestOutput {
     regimeFilteredCount: number;
     dividendFilteredCount: number;
     atrFilteredCount?: number;
+    /** H1 candidates rejected because signal/entry futures contract provenance is absent or mismatched. */
+    contractProvenanceFilteredCount?: number;
+    /** H1 positions closed before a quarterly contract transition or missing-provenance bar. */
+    contractRollExitCount?: number;
     stopLossExits?: number;
     takeProfitExits?: number;
     avgFundingCostBps: number;
