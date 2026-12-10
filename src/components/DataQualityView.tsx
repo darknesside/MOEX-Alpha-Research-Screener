@@ -1045,6 +1045,8 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
                     <th className="text-right py-2.5 px-3">Получено</th>
                     <th className="text-right py-2.5 px-3">Новых</th>
                     <th className="text-right py-2.5 px-3">Дублей</th>
+                    <th className="text-right py-2.5 px-3">Предупр.</th>
+                    <th className="text-right py-2.5 px-3">Ошибок</th>
                     <th className="text-left py-2.5 px-3">Статус</th>
                     <th className="text-left py-2.5 px-3">Сводка</th>
                   </tr>
@@ -1061,6 +1063,8 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
                       <td className="py-2 px-3 text-right font-mono tabular-nums">{log.recordsFetched}</td>
                       <td className="py-2 px-3 text-right font-mono tabular-nums">{log.recordsInserted}</td>
                       <td className="py-2 px-3 text-right font-mono tabular-nums">{log.duplicatesSkipped}</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">{log.warningsCount}</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">{log.errorsCount}</td>
                       <td className="py-2 px-3 whitespace-nowrap">
                         {log.status === 'SUCCESS' ? (
                           <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">

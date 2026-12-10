@@ -28,7 +28,7 @@ import {
 import { pitPeriodRank } from './moexCalendar.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
-import { recordSmartLabFetchIssue, shouldRetrySmartLabFetch } from './smartLabDiagnostics.ts';
+import { formatSmartLabUnavailableNote, recordSmartLabFetchIssue, shouldRetrySmartLabFetch } from './smartLabDiagnostics.ts';
 
 /** Preserve the PostgreSQL diagnostic hidden behind Drizzle's "Failed query" wrapper. */
 function formatSyncError(error: unknown): string {
@@ -2508,6 +2508,7 @@ export async function syncLatestFromMoexIss(): Promise<{
   let errors = 0;
   let sourceReached = false;
   const errorDetails: string[] = [];
+  const informationalDetails: string[] = [];
 
   const fromDate = new Date(Date.now() - 25 * 86400_000).toISOString().slice(0, 10);
   let latestEquityTradeDate = '';
@@ -2656,9 +2657,8 @@ export async function syncLatestFromMoexIss(): Promise<{
     );
     warnings += smartLabWarnings.length;
     if (smartLabWarnings.length > 0) errorDetails.push(...smartLabWarnings);
-    if (smartLabUnavailable.length > 0) {
-      errorDetails.push(`Smart-Lab: ${smartLabUnavailable.length} страниц/разделов вернули HTTP 404 (данные не опубликованы для этих тикеров): ${smartLabUnavailable.slice(0, 3).join(' | ')}`);
-    }
+    const unavailableNote = formatSmartLabUnavailableNote(smartLabUnavailable);
+    if (unavailableNote) informationalDetails.push(unavailableNote);
     if (pitRows.length > 0) {
       const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
       await db.transaction(async (tx) => {
@@ -2775,9 +2775,12 @@ export async function syncLatestFromMoexIss(): Promise<{
   const diagnosticSuffix = errorDetails.length > 0
     ? ` Причины/предупреждения: ${errorDetails.slice(0, 5).join(' | ')}.`
     : '';
+  const informationalSuffix = informationalDetails.length > 0
+    ? ` Информация: ${informationalDetails.join(' | ')}.`
+    : '';
   const summary = sourceReached
-    ? `MOEX ISS и ЦБ РФ: получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, исправлено баров фьючерсов ${provenanceUpdated}, ошибок ${errors}, предупреждений ${warnings}.${diagnosticSuffix}`
-    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи. Ошибок источников: ${errors}.${diagnosticSuffix}`;
+    ? `MOEX ISS и ЦБ РФ: получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, исправлено баров фьючерсов ${provenanceUpdated}, ошибок ${errors}, предупреждений ${warnings}.${diagnosticSuffix}${informationalSuffix}`
+    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи. Ошибок источников: ${errors}.${diagnosticSuffix}${informationalSuffix}`;
 
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
