@@ -30,6 +30,7 @@ import {
   calcTradeExecutionCosts,
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
+  resolveH1UnitExecution,
   resolveTradeClass,
 } from './tradeAccounting.ts';
 
@@ -791,6 +792,19 @@ function executeTradeCore(
         pairEntryPrice = pairEntryBar.open * pairInAdj;
         if (pairEntryPrice <= 0) continue;
 
+        let h1Execution: ReturnType<typeof resolveH1UnitExecution> = null;
+        if (req.strategyCode === 'H1') {
+          const spotMeta = dataset.instrumentsBySecid.get(sig.secid);
+          if (!spotMeta) continue;
+          h1Execution = resolveH1UnitExecution(
+            entryPrice,
+            pairEntryPrice,
+            spotMeta.lotSize,
+            pairMeta.lotSize
+          );
+          if (!h1Execution) continue;
+        }
+
         let resolved = false;
         let lastKnownGross = 0;
         for (let dIdx = i + 1; dIdx <= effectiveMaxExitIdx; dIdx++) {
@@ -814,6 +828,9 @@ function executeTradeCore(
               pairExitPrice: pPrice,
               deviationValue: sig.deviationValue,
               hedgeRatio,
+              primaryQuantity: h1Execution?.stockShares,
+              pairQuantity: h1Execution?.futuresContracts,
+              referenceNotionalRub: h1Execution?.stockNotionalRub,
             }) * 100;
 
           lastKnownGross = stepGross;
@@ -1008,6 +1025,10 @@ function executeTradeCore(
         commissionSellBps: req.commissionSellBps,
         exchangeFeeBps: req.exchangeFeeBps,
         futuresContractFeeRub: req.futuresContractFeeRub,
+        notionalRub: h1Execution?.stockNotionalRub,
+        spotNotionalRub: h1Execution?.stockNotionalRub,
+        futuresNotionalRub: h1Execution?.futuresNotionalRub,
+        futuresContractsCount: h1Execution?.futuresContracts,
         slippageBpsPerSide: slipPerSide,
         exitSlippageBpsPerSide: exitSlipPerSide,
       });
