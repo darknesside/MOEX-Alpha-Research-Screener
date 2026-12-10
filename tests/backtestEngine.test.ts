@@ -183,8 +183,9 @@ describe('Движок бэктестинга и оптимизатор сетк
           if (idx === 32 || idx === 75) {
             close -= 18;
           }
-          // На следующий день (33) цена ещё ниже -> срабатывает STOP_LOSS
-          if (idx === 33) {
+          // На следующий день после сигнала (33) позиция открывается без стоп-срабатывания.
+          // Затем невалидный бар (34) пересекает stop-loss, но не должен закрывать сделку.
+          if (idx === 34) {
             open = 262;
             low = 250;
             close = 255;
@@ -198,7 +199,7 @@ describe('Движок бэктестинга и оптимизатор сетк
           return makeBar(d, close, {
             open, high, low, turnoverRub: 10_000_000_000,
             // A corrupted OHLC bar must not trigger a stop even when its prices cross the threshold.
-            isValid: idx !== 33,
+            isValid: idx !== 34,
           });
         },
       },
