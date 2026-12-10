@@ -20,6 +20,18 @@ import {
 } from '../src/engine/tradeAccounting.ts';
 
 describe('Валидация парных сделок', () => {
+  it('rejects pair journal entries for strategies without pair accounting', () => {
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H2', direction: 'Pair / Spread', pairSecid: 'SBER',
+      pairEntryPrice: 250, plannedPairEntryPrice: 249, deviationValue: 2,
+      primaryQuantity: 100, pairQuantity: 100,
+    }) ?? '', /только для H1 и H7/);
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H2', direction: 'Pair / Spread',
+      entryPrice: 100, exitPrice: 90, pairEntryPrice: 50, pairExitPrice: 55,
+    }), 0);
+  });
+
   it('resolves the primary-leg direction for H1 and H7', () => {
     assert.equal(getPairPrimaryLegDirection('H1', 2), 'Long');
     assert.equal(getPairPrimaryLegDirection('H1', -2), 'Short');
