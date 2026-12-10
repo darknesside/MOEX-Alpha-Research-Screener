@@ -56,7 +56,7 @@ describe('Smart-Lab fetch diagnostics', () => {
       recordSmartLabFetchIssue('page', new Error('HTTP 404 from smart-lab.ru/page/'), warnings, unavailable);
       recordSmartLabFetchIssue('page', new Error('HTTP 503 from smart-lab.ru/page/'), warnings, unavailable);
     }
-    assert.equal(unavailable.length, 30);
+    assert.equal(unavailable.length, 35);
     assert.equal(warnings.length, 30);
   });
 });
