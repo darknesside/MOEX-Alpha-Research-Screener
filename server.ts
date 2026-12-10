@@ -1178,6 +1178,12 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     const actualExitPrice = Number(req.body?.actualExitPrice);
     const pairExitPrice = req.body?.pairExitPrice != null ? Number(req.body.pairExitPrice) : null;
     const pairEntryPrice = req.body?.pairEntryPrice != null ? Number(req.body.pairEntryPrice) : existing.pairEntryPrice;
+    const plannedPairEntryPrice = req.body?.plannedPairEntryPrice != null
+      ? Number(req.body.plannedPairEntryPrice) : existing.plannedPairEntryPrice;
+    const primaryQuantity = req.body?.primaryQuantity != null ? Number(req.body.primaryQuantity) : existing.primaryQuantity;
+    const pairQuantity = req.body?.pairQuantity != null ? Number(req.body.pairQuantity) : existing.pairQuantity;
+    const deviationValue = req.body?.deviationValue != null ? Number(req.body.deviationValue) : existing.deviationValue;
+    const hedgeRatio = req.body?.hedgeRatio != null ? Number(req.body.hedgeRatio) : existing.hedgeRatio;
     const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
     const primaryExitAt = req.body?.primaryExitAt ? String(req.body.primaryExitAt) : null;
     const pairExitAt = req.body?.pairExitAt ? String(req.body.pairExitAt) : null;
@@ -1208,27 +1214,27 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
 
     const tariff = getBrokerTariff(existing.brokerTariffId);
     const isPair = existing.direction === 'Pair / Spread';
-    const resolvedDeviationValue = existing.deviationValue;
-    const resolvedHedgeRatio = existing.hedgeRatio;
+    const resolvedDeviationValue = deviationValue;
+    const resolvedHedgeRatio = hedgeRatio;
     const exitCosts = calcTradeExecutionCosts({
       strategyCode: existing.strategyCode,
       direction: existing.direction,
       deviationValue: resolvedDeviationValue ?? 0,
       hedgeRatio: resolvedHedgeRatio,
       contractNotionalRub: existing.strategyCode === 'H1' ? pairExitPrice : pairEntryPrice,
-      ...(existing.strategyCode === 'H1' && existing.primaryQuantity !== null && existing.pairQuantity !== null
+      ...(existing.strategyCode === 'H1' && primaryQuantity !== null && pairQuantity !== null
         ? {
             notionalRub: existing.notionalRub,
-            spotNotionalRub: existing.primaryQuantity * actualExitPrice,
-            futuresNotionalRub: existing.pairQuantity * (pairExitPrice ?? 0),
-            futuresContractsCount: existing.pairQuantity,
+            spotNotionalRub: primaryQuantity * actualExitPrice,
+            futuresNotionalRub: pairQuantity * (pairExitPrice ?? 0),
+            futuresContractsCount: pairQuantity,
           }
         : {}),
-      ...(existing.strategyCode === 'H7' && existing.primaryQuantity !== null && existing.pairQuantity !== null
+      ...(existing.strategyCode === 'H7' && primaryQuantity !== null && pairQuantity !== null
         ? {
             notionalRub: existing.notionalRub,
-            primaryLegNotionalRub: existing.primaryQuantity * actualExitPrice,
-            pairLegNotionalRub: existing.pairQuantity * (pairExitPrice ?? 0),
+            primaryLegNotionalRub: primaryQuantity * actualExitPrice,
+            pairLegNotionalRub: pairQuantity * (pairExitPrice ?? 0),
           }
         : {}),
       commissionBuyBps: tariff.commissionBuyBps,
@@ -1255,12 +1261,12 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       strategyCode: existing.strategyCode,
       direction: existing.direction,
       pairEntryPrice,
-      plannedPairEntryPrice: existing.plannedPairEntryPrice,
+      plannedPairEntryPrice,
       pairExitPrice,
       deviationValue: resolvedDeviationValue,
       hedgeRatio: resolvedHedgeRatio,
-      primaryQuantity: existing.primaryQuantity,
-      pairQuantity: existing.pairQuantity,
+      primaryQuantity,
+      pairQuantity,
       referenceNotionalRub: existing.notionalRub,
     });
     if (pnlQuality === 'EXACT' && validateH1PairPriceMovement({
@@ -1281,18 +1287,38 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       pairExitPrice,
       deviationValue: resolvedDeviationValue ?? 0,
       hedgeRatio: resolvedHedgeRatio,
-      ...(isPair && existing.primaryQuantity !== null && existing.pairQuantity !== null
+      ...(isPair && primaryQuantity !== null && pairQuantity !== null
         ? {
-            primaryQuantity: existing.primaryQuantity,
-            pairQuantity: existing.pairQuantity,
-            spotQuantity: existing.primaryQuantity,
-            futuresContractsCount: existing.pairQuantity,
+            primaryQuantity,
+            pairQuantity,
+            spotQuantity: primaryQuantity,
+            futuresContractsCount: pairQuantity,
             referenceNotionalRub: existing.notionalRub,
           }
         : {}),
     }) : null;
+    let resolvedSlippageRub = existing.slippageRub;
+    if (isPair && plannedPairEntryPrice !== null && pairEntryPrice !== null &&
+      primaryQuantity !== null && pairQuantity !== null &&
+      Number.isFinite(deviationValue) &&
+      plannedPairEntryPrice > 0 && pairEntryPrice > 0 &&
+      Number.isInteger(primaryQuantity) && primaryQuantity > 0 &&
+      Number.isInteger(pairQuantity) && pairQuantity > 0) {
+      const primaryDirection = getPairPrimaryLegDirection(existing.strategyCode, deviationValue!);
+      const primarySlip = primaryDirection === 'Short'
+        ? (existing.plannedEntryPrice - existing.actualEntryPrice) / existing.plannedEntryPrice
+        : (existing.actualEntryPrice - existing.plannedEntryPrice) / existing.plannedEntryPrice;
+      const pairDirection = primaryDirection === 'Long' ? 'Short' : 'Long';
+      const pairSlip = pairDirection === 'Short'
+        ? (plannedPairEntryPrice - pairEntryPrice) / plannedPairEntryPrice
+        : (pairEntryPrice - plannedPairEntryPrice) / plannedPairEntryPrice;
+      resolvedSlippageRub = Number((
+        primaryQuantity * existing.actualEntryPrice * primarySlip +
+        pairQuantity * pairEntryPrice * pairSlip
+      ).toFixed(2));
+    }
     const netPnlRub = grossReturnRatio === null ? null : Number((
-      existing.notionalRub * grossReturnRatio - totalCommissionRub - fundingCostRub - existing.slippageRub
+      existing.notionalRub * grossReturnRatio - totalCommissionRub - fundingCostRub - resolvedSlippageRub
     ).toFixed(2));
     const netReturnPct = netPnlRub === null ? null : Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
 
@@ -1301,7 +1327,13 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       .set({
         actualExitPrice,
         pairEntryPrice,
+        plannedPairEntryPrice,
+        primaryQuantity,
+        pairQuantity,
+        deviationValue,
+        hedgeRatio,
         pairExitPrice,
+        slippageRub: resolvedSlippageRub,
         primaryExitAt,
         pairExitAt,
         plannedExitPrice: actualExitPrice,
