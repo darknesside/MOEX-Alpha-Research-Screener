@@ -431,6 +431,7 @@ export interface PaperTradeRow {
   entryDate: string;
   plannedEntryPrice: number;
   actualEntryPrice: number;
+  plannedPairEntryPrice: number | null;
   pairEntryPrice: number | null;
   pairExitPrice: number | null;
   primaryEntryAt: string | null;
