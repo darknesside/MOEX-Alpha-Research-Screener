@@ -79,8 +79,11 @@ async function backfillFuturesContractProvenance(
     const chunk = rows.slice(i, i + 500);
     const values = chunk.map((bar) => sql`(
       ${bar.secid}, ${bar.tradeDate}, ${bar.timeframe ?? '1d'}, ${bar.contractSecid},
-      ${bar.open}, ${bar.high}, ${bar.low}, ${bar.close}, ${bar.adjClose},
-      ${bar.volume}, ${bar.turnoverRub}, CAST(${bar.openInterest ?? null} AS double precision),
+      CAST(${bar.open} AS double precision), CAST(${bar.high} AS double precision),
+      CAST(${bar.low} AS double precision), CAST(${bar.close} AS double precision),
+      CAST(${bar.adjClose} AS double precision), CAST(${bar.volume} AS double precision),
+      CAST(${bar.turnoverRub} AS double precision),
+      CAST(${bar.openInterest ?? null} AS double precision),
       ${bar.isValid ?? true}, ${bar.qualityFlag ?? 'OK'}
     )`);
     const result = await db.execute(sql`
