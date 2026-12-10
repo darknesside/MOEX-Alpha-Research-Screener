@@ -1033,7 +1033,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       (pairQuantity !== null && (!Number.isInteger(pairQuantity) || pairQuantity <= 0)) ||
       ((primaryQuantity === null) !== (pairQuantity === null)) ||
       executionFields.some((field) => executionTimes[field] !== null &&
-        (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(executionTimes[field]!) ||
+        (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(executionTimes[field]!) ||
           !Number.isFinite(Date.parse(executionTimes[field]!))))
     ) {
       return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╨┤╨╡╨╗╨║╨╕ ╨┤╨╗╤П ╨┤╨╜╨╡╨▓╨╜╨╕╨║╨░.' });
