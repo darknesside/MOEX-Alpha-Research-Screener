@@ -304,6 +304,7 @@ export const paperTrades = pgTable('paper_trades', {
   plannedEntryPrice: doublePrecision('planned_entry_price').notNull(),
   actualEntryPrice: doublePrecision('actual_entry_price').notNull(),
   /** Actual fill price of the second leg in H1/H7 pair trades. */
+  plannedPairEntryPrice: doublePrecision('planned_pair_entry_price'),
   pairEntryPrice: doublePrecision('pair_entry_price'),
   pairExitPrice: doublePrecision('pair_exit_price'),
   primaryEntryAt: text('primary_entry_at'),
