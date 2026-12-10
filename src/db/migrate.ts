@@ -171,7 +171,7 @@ export async function runDatabaseMigrations(): Promise<void> {
            WHERE table_schema = 'public'
              AND table_name = 'paper_trades'
              AND column_name = ANY(ARRAY[
-               'pair_entry_price', 'pair_exit_price',
+               'planned_pair_entry_price', 'pair_entry_price', 'pair_exit_price',
                'primary_entry_at', 'pair_entry_at', 'primary_exit_at', 'pair_exit_at',
                'primary_quantity', 'pair_quantity', 'pair_entry_price_source',
                'pnl_quality', 'deviation_value', 'hedge_ratio'
@@ -198,7 +198,7 @@ export async function runDatabaseMigrations(): Promise<void> {
     );
     const pairState = pairExecutionState.rows[0];
     const pairExecutionReady =
-      pairState?.execution_columns === 12 &&
+      pairState?.execution_columns === 13 &&
       pairState?.nullable_pnl_columns === 2 &&
       pairState?.execution_constraints === 3;
     if (!pairExecutionReady) {
