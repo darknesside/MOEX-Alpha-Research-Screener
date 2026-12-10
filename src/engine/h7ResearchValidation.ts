@@ -291,10 +291,18 @@ export function validateH7PairResearch(dataset: MarketDataset, pair: PairDefinit
 
 /** Валидирует все заданные H7-пары; результат только для исследовательской диагностики. */
 export function validateH7ResearchUniverse(dataset: MarketDataset, endDate: string) {
+  const pairs = H7_PAIR_DEFINITIONS.map((pair) => validateH7PairResearch(dataset, pair, endDate));
   return {
     methodology: 'level_OLS_Engle_Granger_MacKinnon_2010_OU_walk_forward',
     asOfDate: endDate,
     signalRulesChanged: false,
-    pairs: H7_PAIR_DEFINITIONS.map((pair) => validateH7PairResearch(dataset, pair, endDate)),
+    multipleTesting: {
+      testedPairCount: pairs.length,
+      nominalPerPairAlphaPct: 5,
+      familyWiseErrorUpperBoundPct: Math.min(100, pairs.length * 5),
+      pValueAdjustmentApplied: false,
+      warning: 'Порог 5% применяется отдельно к каждой паре. При расширенном пуле возрастает риск ложноположительных результатов; research_candidate не является торговой рекомендацией.',
+    },
+    pairs,
   };
 }
