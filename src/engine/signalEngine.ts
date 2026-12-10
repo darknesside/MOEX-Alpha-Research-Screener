@@ -545,7 +545,11 @@ export function evaluateSignalsWithStats(
         }
 
         const availableSnapshots = (dataset.pitBySecid.get(inst.secid) ?? [])
-          .filter((p) => p.effectiveTradeDate <= dateStr);
+          .filter((p) =>
+            p.publicationDate <= dateStr &&
+            p.effectiveTradeDate > p.publicationDate &&
+            p.effectiveTradeDate <= dateStr
+          );
         const snapshots = deduplicateH4PitSnapshots(availableSnapshots);
         if (snapshots.length < 2) { modelDataFilteredCount++; continue; }
 
