@@ -60,6 +60,22 @@ describe('minute H1 research diagnostics', () => {
   });
 
 
+  it('rejects minute history when quarterly contract provenance is missing', () => {
+    const { dataset, minuteMaps } = withMinuteH1History();
+    for (const bar of minuteMaps.get('SBRF-FUT')!.values()) {
+      bar.contractSecid = null;
+    }
+    const result = evaluateMinuteH1Diagnostics(dataset, minuteMaps, {
+      lookbackBars: 60,
+      zScoreThreshold: 2,
+      minMinuteTurnoverRub: 100_000,
+    }, new Date('2026-12-09T09:01:00Z'));
+
+    assert.equal(result.synchronizedPairs, 1);
+    assert.equal(result.insufficientHistoryPairs, 1);
+    assert.equal(result.researchCandidates, 0);
+  });
+
   it('ignores futures outside the explicitly loaded minute universe', () => {
     const dataset = createTestMarketDataset({ sessionsCount: 60 });
     dataset.instrumentsBySecid.set('VTBR-FUT', {
