@@ -22,6 +22,32 @@ const MOEX_FIXED_HOLIDAYS_MMDD = new Set<string>([
   '12-31',
 ]);
 
+/**
+ * Годовые исключения для фондового и срочного рынков MOEX.
+ * В 2026 году биржа проводит дополнительные сессии по выходным и в некоторые
+ * государственные праздники; даты взяты из официального календаря MOEX.
+ * Списки должны обновляться при публикации расписания следующего года.
+ */
+const MOEX_2026_NON_TRADING_DATES = new Set<string>([
+  '2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04',
+  '2026-01-07', '2026-01-10', '2026-01-11',
+  '2026-02-14', '2026-02-15',
+  '2026-03-07', '2026-03-08', '2026-03-21', '2026-03-22',
+  '2026-05-09', '2026-05-10',
+  '2026-06-20', '2026-06-21',
+  '2026-08-01', '2026-08-02', '2026-08-15', '2026-08-16',
+  '2026-09-12', '2026-09-13',
+  '2026-10-24', '2026-10-25',
+  '2026-12-05', '2026-12-06', '2026-12-31',
+]);
+
+const MOEX_2026_TRADING_DATES = new Set<string>([
+  '2026-02-23',
+  '2026-05-01',
+  '2026-06-12',
+  '2026-11-04',
+]);
+
 /** Парсит дату формата `YYYY-MM-DD` строго в UTC с защитой от переполнения календаря (например `2024-02-30`). */
 export function parseIsoUtcDate(dateStr: string): Date | null {
   if (!ISO_DATE_REGEX.test(dateStr)) return null;
@@ -50,6 +76,11 @@ export function isTradingWeekday(dateStr: string): boolean {
 export function isMoexNonTradingHoliday(dateStr: string): boolean {
   const dt = parseIsoUtcDate(dateStr);
   if (!dt) return false;
+  // Для 2026 года используем опубликованные MOEX исключения вместо общего списка праздников.
+  if (dt.getUTCFullYear() === 2026) {
+    if (MOEX_2026_TRADING_DATES.has(dateStr)) return false;
+    if (MOEX_2026_NON_TRADING_DATES.has(dateStr)) return true;
+  }
   const mmdd = dateStr.slice(5);
   if (MOEX_FIXED_HOLIDAYS_MMDD.has(mmdd)) return true;
   // 7 января (Рождество): на MOEX с 2023 года является неторговым днём
@@ -57,8 +88,16 @@ export function isMoexNonTradingHoliday(dateStr: string): boolean {
   return false;
 }
 
-/** Проверяет, является ли дата торговым днём Московской биржи (пн–пт за вычетом неторговых праздников РФ). */
+/** Проверяет, является ли дата торговым днём фондового рынка MOEX с учётом годового расписания. */
 export function isMoexTradingDay(dateStr: string): boolean {
+  const dt = parseIsoUtcDate(dateStr);
+  if (!dt) return false;
+  if (dt.getUTCFullYear() === 2026) {
+    if (MOEX_2026_NON_TRADING_DATES.has(dateStr)) return false;
+    // В 2026 году дополнительные сессии фондового рынка проводятся по обычным выходным.
+    if (!isTradingWeekday(dateStr)) return true;
+    if (MOEX_2026_TRADING_DATES.has(dateStr)) return true;
+  }
   return isTradingWeekday(dateStr) && !isMoexNonTradingHoliday(dateStr);
 }
 
