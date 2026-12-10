@@ -212,6 +212,25 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0005_paper_trade_pair_execution_accounting.sql');
     }
 
+    const adjustedCloseConstraint = await client.query<{ has_constraint: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM pg_constraint
+         WHERE conrelid = to_regclass('public.market_bars')
+           AND conname = 'market_bars_adj_close_positive_finite_check'
+       ) AS has_constraint`,
+    );
+    if (!adjustedCloseConstraint.rows[0]?.has_constraint) {
+      const adjustedCloseSql = await readFile(
+        new URL('./migrations/0006_finite_positive_adjusted_close.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(adjustedCloseSql);
+      console.info('Applied database migration: 0006_finite_positive_adjusted_close.sql');
+    } else {
+      console.info('Database migration already applied: 0006_finite_positive_adjusted_close.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);

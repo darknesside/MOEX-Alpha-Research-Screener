@@ -8,13 +8,18 @@ import { isMoexTradingDay, isTradingWeekday, nextMoexTradingDay } from './moexCa
 export { isMoexTradingDay, isTradingWeekday, nextMoexTradingDay };
 
 /** Проверяет жёсткую целостность OHLC в уже сохранённой записи (включая NaN/Infinity). */
-export function isValidPersistedOhlc(bar: Pick<RawBarInput, 'open' | 'high' | 'low' | 'close'>): boolean {
+export function isValidPersistedOhlc(
+  bar: Pick<RawBarInput, 'open' | 'high' | 'low' | 'close' | 'adjClose'>
+): boolean {
   return (
     [bar.open, bar.high, bar.low, bar.close].every(Number.isFinite) &&
+    bar.adjClose !== undefined &&
+    Number.isFinite(bar.adjClose) &&
     bar.open > 0 &&
     bar.high > 0 &&
     bar.low > 0 &&
     bar.close > 0 &&
+    bar.adjClose > 0 &&
     bar.high >= bar.low
   );
 }

@@ -4,8 +4,10 @@
  * корпоративных событий, Point-in-Time отчётности МСФО, гипотез, бэктестов,
  * сигналов скринера, портфельных симуляций, бумажных сделок и настроек уведомлений.
  */
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   doublePrecision,
   index,
   integer,
@@ -102,6 +104,13 @@ export const marketBars = pgTable(
   (table) => [
     uniqueIndex('market_bars_secid_date_tf_uidx').on(table.secid, table.tradeDate, table.timeframe),
     index('market_bars_date_idx').on(table.tradeDate),
+    check(
+      'market_bars_adj_close_positive_finite_check',
+      sql`${table.adjClose} > 0
+        AND ${table.adjClose} <> 'NaN'::double precision
+        AND ${table.adjClose} <> 'Infinity'::double precision
+        AND ${table.adjClose} <> '-Infinity'::double precision`
+    ),
   ]
 );
 
