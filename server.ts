@@ -1255,6 +1255,7 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       strategyCode: existing.strategyCode,
       direction: existing.direction,
       pairEntryPrice,
+      plannedPairEntryPrice: existing.plannedPairEntryPrice,
       pairExitPrice,
       deviationValue: resolvedDeviationValue,
       hedgeRatio: resolvedHedgeRatio,
