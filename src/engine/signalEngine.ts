@@ -806,6 +806,7 @@ export function evaluateSignalsWithStats(
         rawBasisPct: number;
         pvDividendPct: number;
         excessBasisPct: number;
+        contractSecid: string | null;
       }> = [];
       for (let k = fIdx - lookback + 1; k <= fIdx; k++) {
         const fb = futBars[k];
@@ -823,19 +824,31 @@ export function evaluateSignalsWithStats(
           rawBasisPct,
           pvDividendPct,
           excessBasisPct: rawBasisPct - fairBasis,
+          contractSecid: fb.contractSecid ?? null,
         });
       }
       if (windowPoints.length < 15) { insufficientHistoryCount++; continue; }
 
-      // Isolate post-roll contract regime if a quarterly roll caused a basis discontinuity (> 1.8%) around prevExpiryDate
+      // Prefer actual contract provenance to infer roll boundaries. The previous
+      // calendar/price-gap heuristic remains only for legacy rows without IDs.
       let activePoints = windowPoints;
-      const rollSplitIdx = windowPoints.findIndex(
-        (pt, idx) =>
-          idx > 0 &&
-          pt.date >= prevExpiryDate &&
-          windowPoints[idx - 1].date < prevExpiryDate &&
-          Math.abs(pt.rawBasisPct - windowPoints[idx - 1].rawBasisPct) > 1.8
-      );
+      const hasCompleteContractProvenance = windowPoints.every((point) => point.contractSecid !== null);
+      let rollSplitIdx = -1;
+      if (hasCompleteContractProvenance) {
+        for (let idx = 1; idx < windowPoints.length; idx++) {
+          if (windowPoints[idx].contractSecid !== windowPoints[idx - 1].contractSecid) {
+            rollSplitIdx = idx;
+          }
+        }
+      } else {
+        rollSplitIdx = windowPoints.findIndex(
+          (pt, idx) =>
+            idx > 0 &&
+            pt.date >= prevExpiryDate &&
+            windowPoints[idx - 1].date < prevExpiryDate &&
+            Math.abs(pt.rawBasisPct - windowPoints[idx - 1].rawBasisPct) > 1.8
+        );
+      }
       if (rollSplitIdx >= 0) {
         const postRoll = windowPoints.slice(rollSplitIdx);
         if (postRoll.length < 10) {
