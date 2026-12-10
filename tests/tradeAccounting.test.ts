@@ -38,11 +38,12 @@ describe('Валидация парных сделок', () => {
     }) ?? '', /исходное отклонение/);
     assert.match(validatePairTradeEntry({
       strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
-      pairEntryPrice: 250, deviationValue: 2,
+      pairEntryPrice: 250, deviationValue: 2, primaryQuantity: 100, pairQuantity: 100,
     }) ?? '', /hedge ratio/);
     assert.equal(validatePairTradeEntry({
       strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
       pairEntryPrice: 250, deviationValue: 2, hedgeRatio: 1.1,
+      primaryQuantity: 100, pairQuantity: 100,
     }), null);
   });
 });
