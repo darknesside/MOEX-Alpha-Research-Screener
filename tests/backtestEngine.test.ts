@@ -437,6 +437,77 @@ describe('Движок бэктестинга и оптимизатор сетк
     );
     assert.ok(h7PortfolioTrade.fundingCostRub > 0);
     assert.ok(h7ParityTrade.fundingCostBps > 0);
+
+    // If one H7 leg is untradeable on the scheduled expiry, both engines must
+    // keep the pair open and close it on the next jointly valid session.
+    const baselineH7Trades = runCanonicalBacktestTrades(ds, baseReq);
+    const delayedExitCandidate = baselineH7Trades.find((trade) =>
+      trade.exitReason === 'HOLDING_EXPIRY' &&
+      ds.allDates.indexOf(trade.exitDate) < ds.allDates.length - 1 &&
+      h7Portfolio.trades.some((portfolioTrade) =>
+        portfolioTrade.status === 'CLOSED' &&
+        portfolioTrade.exitReason === 'HOLDING_EXPIRY' &&
+        portfolioTrade.signalDate === trade.signalDate &&
+        portfolioTrade.entryDate === trade.entryDate &&
+        portfolioTrade.secid === trade.secid &&
+        portfolioTrade.pairSecid === trade.pairSecid &&
+        portfolioTrade.exitDate === trade.exitDate
+      )
+    );
+    assert.ok(delayedExitCandidate, 'H7 fixture must contain a matched scheduled-expiry trade before the final session');
+
+    const plannedExitIdx = ds.allDates.indexOf(delayedExitCandidate.exitDate);
+    const missingPairExitBar = ds.barBySecidDate.get(delayedExitCandidate.pairSecid!)?.get(delayedExitCandidate.exitDate);
+    assert.ok(missingPairExitBar, 'the selected H7 pair leg must have a bar on scheduled expiry');
+    missingPairExitBar.isValid = false;
+
+    const delayedBacktestTrade = runCanonicalBacktestTrades(ds, baseReq).find((trade) =>
+      trade.signalDate === delayedExitCandidate.signalDate &&
+      trade.entryDate === delayedExitCandidate.entryDate &&
+      trade.secid === delayedExitCandidate.secid &&
+      trade.pairSecid === delayedExitCandidate.pairSecid
+    );
+    assert.ok(delayedBacktestTrade, 'BacktestLab must retain the H7 trade after a missing scheduled-exit bar');
+
+    const delayedPortfolio = runPortfolioSimulation(ds, {
+      name: 'H7 delayed exit parity',
+      initialCapitalRub: 10_000_000,
+      positionSizePct: 10,
+      maxSingleStockPct: 80,
+      maxStrategyPct: 80,
+      maxConcurrentPositions: 10,
+      maxAdvParticipationPct: 5,
+      commissionBps: 3.0,
+      commissionBuyBps: 3.0,
+      commissionSellBps: 3.0,
+      exchangeFeeBps: 3.0,
+      fundingMode: 'cbr_dynamic',
+      brokerBorrowSpreadPct: 2.5,
+      skipDividendCutoffDays: 2,
+      slippageBps: 3.0,
+      strategyCodes: ['H7'],
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+    });
+    const delayedPortfolioTrade = delayedPortfolio.trades.find((trade) =>
+      trade.status === 'CLOSED' &&
+      trade.signalDate === delayedExitCandidate.signalDate &&
+      trade.entryDate === delayedExitCandidate.entryDate &&
+      trade.secid === delayedExitCandidate.secid &&
+      trade.pairSecid === delayedExitCandidate.pairSecid
+    );
+    assert.ok(delayedPortfolioTrade, 'Portfolio simulator must close the delayed H7 position when both legs become tradable');
+
+    const nextJointlyValidDate = ds.allDates.slice(plannedExitIdx + 1).find((date) => {
+      const spotBar = ds.barBySecidDate.get(delayedExitCandidate.secid)?.get(date);
+      const pairBar = ds.barBySecidDate.get(delayedExitCandidate.pairSecid!)?.get(date);
+      return Boolean(spotBar?.isValid && pairBar?.isValid);
+    });
+    assert.ok(nextJointlyValidDate);
+    assert.equal(delayedBacktestTrade.exitDate, nextJointlyValidDate);
+    assert.equal(delayedPortfolioTrade.exitDate, nextJointlyValidDate);
+    assert.equal(delayedBacktestTrade.exitReason, 'HOLDING_EXPIRY');
+    assert.equal(delayedPortfolioTrade.exitReason, 'HOLDING_EXPIRY');
     assert.ok((h7Bt.rawSignalsCount ?? 0) >= h7Bt.tradesCount, 'Сгенерированные сигналы должны считаться отдельно от исполненных сделок');
     assert.ok((h7Bt.testRawSignalsCount ?? 0) >= 0);
     assert.ok(h7Bt.yearlyBreakdown.every((year) => year.signalsCount >= 0 && year.signalsPerMonth >= 0));
