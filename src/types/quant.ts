@@ -385,8 +385,10 @@ export interface PortfolioSimOutput {
     estimatedLiquidationCostRub?: number;
     cagrPct: number;
     benchmarkReturnPct?: number;
-    alphaPct?: number;
-    beta?: number;
+    alphaPct?: number | null;
+    beta?: number | null;
+    /** Present only for newly calculated annualized daily Jensen/CAPM alpha; absent in legacy saved runs. */
+    alphaMethod?: 'jensen_capm_daily_annualized';
     sharpeRatio: number;
     sortinoRatio: number;
     maxDrawdownPct: number;
