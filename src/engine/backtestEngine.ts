@@ -730,6 +730,7 @@ function executeTradeCore(
       let exitPrice = entryPrice;
       let pairEntryPrice: number | null = null;
       let pairExitPrice: number | null = null;
+      let h1Execution: ReturnType<typeof resolveH1UnitExecution> = null;
       const hedgeRatio = sig.hedgeRatio ?? null;
       const dailyGrossPct: number[] = [];
 
@@ -792,7 +793,6 @@ function executeTradeCore(
         pairEntryPrice = pairEntryBar.open * pairInAdj;
         if (pairEntryPrice <= 0) continue;
 
-        let h1Execution: ReturnType<typeof resolveH1UnitExecution> = null;
         if (req.strategyCode === 'H1') {
           const spotMeta = dataset.instrumentsBySecid.get(sig.secid);
           if (!spotMeta) continue;
