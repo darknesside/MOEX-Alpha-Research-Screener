@@ -54,7 +54,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     });
     assert.equal(missingNote.status, 400);
 
-    const missingEvidence = await apiJson<{ error: string }>('/api/strategies/H2/status', {
+    const missingEvidence = await apiJson<{ error: string }>('/api/strategies/H1/status', {
       method: 'PATCH',
       body: JSON.stringify({ status: 'OOS Confirmed', note: 'Проверка защиты статуса' }),
     });
@@ -95,7 +95,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     assert.equal(invalidTrials.status, 400);
 
 
-    // Закрытая гипотеза H5 без forceRerunClosed -> 409 CLOSED_HYPOTHESIS (без записи в БД)
+    // Архивная гипотеза H5 допускается для research-run; повтор идентичной конфигурации блокируется отдельно.
     const closedBt = await apiJson<{ warningType: string }>('/api/backtest/run', {
       method: 'POST',
       body: JSON.stringify({
@@ -113,7 +113,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
       }),
     });
     assert.equal(closedBt.status, 409);
-    assert.equal(closedBt.data.warningType, 'CLOSED_HYPOTHESIS');
+    assert.equal(closedBt.data.warningType, 'DUPLICATE_EXPERIMENT');
   });
 
 
