@@ -617,18 +617,7 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
         Number(t.deviationValue.toFixed(2)) === Number(negBt.deviationValue.toFixed(2))
     );
     assert.ok(posPort && negPort, 'Оба H1-сигнала должны присутствовать в портфельной симуляции');
-    assert.equal(
-      posPort.exitReason,
-      'CONTRACT_ROLL',
-      JSON.stringify({
-        backtest: { signalDate: posBt.signalDate, entryDate: posBt.entryDate, entryPrice: posBt.entryPrice, pairEntryPrice: posBt.pairEntryPrice, deviationValue: posBt.deviationValue, exitDate: posBt.exitDate },
-        portfolio: posPort && { signalDate: posPort.signalDate, entryDate: posPort.entryDate, entryPrice: posPort.entryPrice, pairEntryPrice: posPort.pairEntryPrice, deviationValue: posPort.deviationValue, exitDate: posPort.exitDate, exitReason: posPort.exitReason },
-        candidates: port.trades.filter((t) => t.strategyCode === 'H1' && t.secid === 'SBER').map((t) => ({
-          signalDate: t.signalDate, entryDate: t.entryDate, entryPrice: t.entryPrice, pairEntryPrice: t.pairEntryPrice,
-          deviationValue: t.deviationValue, exitDate: t.exitDate, exitReason: t.exitReason,
-        })),
-      })
-    );
+    assert.equal(posPort.exitReason, 'CONTRACT_ROLL');
     assert.equal(posPort.exitDate, ds.allDates[36], 'Portfolio must use the last common close before a contract roll');
     assert.equal(Math.sign(posPort.grossPnlRub), Math.sign(posBt.grossReturnPct));
     assert.equal(Math.sign(negPort.grossPnlRub), Math.sign(negBt.grossReturnPct));
