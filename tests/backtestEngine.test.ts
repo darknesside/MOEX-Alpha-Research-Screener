@@ -596,8 +596,12 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
     // Для Z < 0 (Short Spot + Long Fut) РЕПО-фондирование > 0
     assert.ok(negBt.fundingCostBps > 0);
 
-    const posPort = port.trades.find((t) => t.entryDate === posBt.entryDate && t.secid === 'SBER');
-    const negPort = port.trades.find((t) => t.entryDate === negBt.entryDate && t.secid === 'SBER');
+    const posPort = port.trades.find(
+      (t) => t.entryDate === posBt.entryDate && t.secid === 'SBER' && t.deviationValue > 1.5
+    );
+    const negPort = port.trades.find(
+      (t) => t.entryDate === negBt.entryDate && t.secid === 'SBER' && t.deviationValue < -1.5
+    );
     assert.ok(posPort && negPort, 'Оба H1-сигнала должны присутствовать в портфельной симуляции');
     assert.equal(posPort.exitReason, 'CONTRACT_ROLL');
     assert.equal(posPort.exitDate, ds.allDates[36], 'Portfolio must use the last common close before a contract roll');
