@@ -12,7 +12,7 @@ import {
   StopLossTakeProfitMode,
   StrategyParamSchema,
 } from '../types/quant.ts';
-import { MarketDataset } from './marketCache.ts';
+import { getKeyRateForDate, MarketDataset } from './marketCache.ts';
 import { getNextQuarterlyFortsExpiry } from './moexCalendar.ts';
 import { evaluateSignalsForDate } from './signalEngine.ts';
 import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
@@ -73,6 +73,59 @@ function resolveThresholdPct(
 }
 
 /** Calendar-day age of a carried-forward mark; zero means marked on the valuation date. */
+export interface JensenAlphaMetrics {
+  /** Annualized arithmetic Jensen alpha in percent; null when the sample is insufficient. */
+  alphaPct: number | null;
+  /** CAPM beta estimated from the same daily excess-return sample as alpha. */
+  beta: number | null;
+}
+
+/**
+ * Calculate annualized Jensen alpha and CAPM beta from aligned daily simple returns.
+ * The risk-free input is the annual effective rate in percent observed at the start
+ * of each return interval. Alpha is annualized arithmetically (daily alpha * 252).
+ */
+export function calculateJensenAlphaMetrics(
+  portfolioDailyReturns: number[],
+  benchmarkDailyReturns: number[],
+  riskFreeAnnualRatesPct: number[]
+): JensenAlphaMetrics {
+  const count = portfolioDailyReturns.length;
+  if (
+    count < 2 ||
+    benchmarkDailyReturns.length !== count ||
+    riskFreeAnnualRatesPct.length !== count ||
+    !portfolioDailyReturns.every(Number.isFinite) ||
+    !benchmarkDailyReturns.every(Number.isFinite) ||
+    !riskFreeAnnualRatesPct.every((rate) => Number.isFinite(rate) && rate > -100)
+  ) {
+    return { alphaPct: null, beta: null };
+  }
+
+  const riskFreeDaily = riskFreeAnnualRatesPct.map((rate) => Math.pow(1 + rate / 100, 1 / 252) - 1);
+  const portfolioExcess = portfolioDailyReturns.map((value, index) => value - riskFreeDaily[index]);
+  const benchmarkExcess = benchmarkDailyReturns.map((value, index) => value - riskFreeDaily[index]);
+  const meanPortfolio = portfolioExcess.reduce((sum, value) => sum + value, 0) / count;
+  const meanBenchmark = benchmarkExcess.reduce((sum, value) => sum + value, 0) / count;
+
+  let covarianceNumerator = 0;
+  let benchmarkVarianceNumerator = 0;
+  for (let i = 0; i < count; i++) {
+    const portfolioDelta = portfolioExcess[i] - meanPortfolio;
+    const benchmarkDelta = benchmarkExcess[i] - meanBenchmark;
+    covarianceNumerator += portfolioDelta * benchmarkDelta;
+    benchmarkVarianceNumerator += benchmarkDelta * benchmarkDelta;
+  }
+
+  if (benchmarkVarianceNumerator <= 1e-12) return { alphaPct: null, beta: null };
+
+  const beta = covarianceNumerator / benchmarkVarianceNumerator;
+  const dailyAlpha = meanPortfolio - beta * meanBenchmark;
+  const alphaPct = dailyAlpha * 252 * 100;
+  if (!Number.isFinite(beta) || !Number.isFinite(alphaPct)) return { alphaPct: null, beta: null };
+  return { alphaPct, beta };
+}
+
 export function getMarkAgeCalendarDays(markDate: string | null | undefined, valuationDate: string): number | null {
   if (!markDate) return null;
   const markMs = Date.parse(`${markDate}T00:00:00Z`);
@@ -234,7 +287,10 @@ export function runPortfolioSimulation(
 
   const equityCurve: PortfolioSimOutput['equityCurve'] = [];
   const dailyReturns: number[] = [];
-  const benchDailyReturns: number[] = [];
+  // CAPM metrics use only intervals with valid IMOEX closes on both endpoints.
+  const riskPortfolioReturns: number[] = [];
+  const riskBenchmarkReturns: number[] = [];
+  const riskFreeAnnualRatesPct: number[] = [];
   let prevEquity = req.initialCapitalRub;
   let peakEquity = req.initialCapitalRub;
   let maxDrawdownPct = 0;
@@ -252,6 +308,7 @@ export function runPortfolioSimulation(
     }
   }
   let prevBenchRub = req.initialCapitalRub;
+  let previousSessionImoexClose: number | null = null;
 
   for (let i = 0; i < dates.length; i++) {
     const today = dates[i];
@@ -601,8 +658,11 @@ export function runPortfolioSimulation(
     if (marginPct > maxMarginUsedPct) maxMarginUsedPct = marginPct;
 
     const imoexBar = imoexMap?.get(today);
-    if (imoexBar && imoexBar.close > 0) {
-      lastImoexClose = imoexBar.close;
+    const hasValidImoexBar = Boolean(
+      imoexBar && Number.isFinite(imoexBar.close) && imoexBar.close > 0
+    );
+    if (hasValidImoexBar) {
+      lastImoexClose = imoexBar!.close;
     }
     const benchRub =
       baseImoexClose && lastImoexClose
@@ -610,9 +670,17 @@ export function runPortfolioSimulation(
         : req.initialCapitalRub;
 
     if (i > 0 && prevEquity > 0) {
-      dailyReturns.push(totalEquity / prevEquity - 1);
-      benchDailyReturns.push(prevBenchRub > 0 ? benchRub / prevBenchRub - 1 : 0);
+      const portfolioReturn = totalEquity / prevEquity - 1;
+      dailyReturns.push(portfolioReturn);
+      // Do not turn missing IMOEX bars into zero-return observations or mix
+      // multi-session benchmark moves with one-session portfolio returns.
+      if (previousSessionImoexClose !== null && hasValidImoexBar) {
+        riskPortfolioReturns.push(portfolioReturn);
+        riskBenchmarkReturns.push(imoexBar!.close / previousSessionImoexClose - 1);
+        riskFreeAnnualRatesPct.push(getKeyRateForDate(dataset, dates[i - 1]) ?? Number.NaN);
+      }
     }
+    previousSessionImoexClose = hasValidImoexBar ? imoexBar!.close : null;
     prevEquity = totalEquity;
     prevBenchRub = benchRub;
 
@@ -946,9 +1014,6 @@ export function runPortfolioSimulation(
 
   const finalBenchRub = equityCurve[equityCurve.length - 1]?.benchmarkRub ?? req.initialCapitalRub;
   const benchmarkReturnPct = (finalBenchRub / req.initialCapitalRub - 1) * 100;
-  const benchmarkCagrPct =
-    (Math.pow(Math.max(0.01, finalBenchRub / req.initialCapitalRub), 1 / years) - 1) * 100;
-
   const meanDaily =
     dailyReturns.length > 0 ? dailyReturns.reduce((a, b) => a + b, 0) / dailyReturns.length : 0;
   const varDaily =
@@ -961,22 +1026,11 @@ export function runPortfolioSimulation(
     downDaily.length > 0 ? downDaily.reduce((a, r) => a + r * r, 0) / dailyReturns.length : 0;
   const sortino = downVar > 1e-12 ? (meanDaily / Math.sqrt(downVar)) * Math.sqrt(252) : sharpe;
 
-  let beta = 0;
-  if (benchDailyReturns.length > 1 && benchDailyReturns.length === dailyReturns.length) {
-    const meanBench = benchDailyReturns.reduce((a, b) => a + b, 0) / benchDailyReturns.length;
-    let cov = 0;
-    let varBench = 0;
-    for (let j = 0; j < dailyReturns.length; j++) {
-      const dp = dailyReturns[j] - meanDaily;
-      const db = benchDailyReturns[j] - meanBench;
-      cov += dp * db;
-      varBench += db * db;
-    }
-    if (varBench > 1e-12) {
-      beta = cov / varBench;
-    }
-  }
-  const alphaPct = cagrPct - beta * benchmarkCagrPct;
+  const { alphaPct, beta } = calculateJensenAlphaMetrics(
+    riskPortfolioReturns,
+    riskBenchmarkReturns,
+    riskFreeAnnualRatesPct
+  );
 
   const strategyAttribution = Array.from(strategyStats.entries()).map(([strategyCode, s]) => ({
     strategyCode,
@@ -997,8 +1051,9 @@ export function runPortfolioSimulation(
       estimatedLiquidationCostRub: Math.round(totalEstimatedLiquidationCostRub),
       cagrPct: Number(cagrPct.toFixed(2)),
       benchmarkReturnPct: Number(benchmarkReturnPct.toFixed(2)),
-      alphaPct: Number(alphaPct.toFixed(2)),
-      beta: Number(beta.toFixed(2)),
+      alphaPct: alphaPct === null ? null : Number(alphaPct.toFixed(2)),
+      beta: beta === null ? null : Number(beta.toFixed(2)),
+      alphaMethod: alphaPct === null ? undefined : 'jensen_capm_daily_annualized',
       sharpeRatio: Number(sharpe.toFixed(2)),
       sortinoRatio: Number(sortino.toFixed(2)),
       maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
