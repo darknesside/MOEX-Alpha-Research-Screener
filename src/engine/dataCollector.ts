@@ -52,6 +52,28 @@ interface InstrumentUniverseSpec {
   yahooSymbol?: string;
 }
 
+/**
+ * MOEX single-stock futures expire on the third Thursday of the settlement month.
+ * Return the ISO date in UTC so contract windows are independent of host timezone.
+ */
+function getThirdThursdayOfMonth(year: number, month: number): Date {
+  const firstDay = new Date(Date.UTC(year, month - 1, 1));
+  const daysUntilThursday = (4 - firstDay.getUTCDay() + 7) % 7;
+  return new Date(Date.UTC(year, month - 1, 1 + daysUntilThursday + 14));
+}
+
+function getNextSingleStockFuturesExpiryDate(now = new Date()): string {
+  const quarterMonths = [3, 6, 9, 12];
+  const today = now.toISOString().slice(0, 10);
+  for (let year = now.getUTCFullYear(); year <= now.getUTCFullYear() + 1; year++) {
+    for (const month of quarterMonths) {
+      const expiryIso = getThirdThursdayOfMonth(year, month).toISOString().slice(0, 10);
+      if (expiryIso >= today) return expiryIso;
+    }
+  }
+  throw new Error("Unable to determine next single-stock futures expiry date");
+}
+
 const UNIVERSE_SPECS: InstrumentUniverseSpec[] = [
   // Market, Sector & Volatility Indices (MOEX ISS SNDX / RTSI)
   { secid: 'IMOEX', name: 'Индекс МосБиржи', shortName: 'IMOEX', assetType: 'index', sector: 'Индекс', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'index', moexBoard: 'SNDX' },
@@ -159,30 +181,30 @@ const UNIVERSE_SPECS: InstrumentUniverseSpec[] = [
   { secid: 'SMLT', name: 'ГК Самолет ПАО ао', shortName: 'Самолет', assetType: 'stock', sector: 'Недвижимость', currency: 'RUB', lotSize: 1, listingStartDate: '2022-01-03', isActive: true, moexEngine: 'stock', moexMarket: 'shares', moexBoard: 'TQBR' },
 
   // Continuous Front-Month Single-Stock Futures (stitched from real MOEX RFUD quarterly contracts)
-  { secid: 'SBRF-FUT', name: 'Фьючерс на акции Сбербанка (непрерывн. FORTS)', shortName: 'SBER Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBER', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SR' },
-  { secid: 'SBERP-FUT', name: 'Фьючерс на ап Сбербанка (непрерывн. FORTS)', shortName: 'SBERP Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBERP', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SP' },
-  { secid: 'VTBR-FUT', name: 'Фьючерс на акции ВТБ (непрерывн. FORTS)', shortName: 'VTBR Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'VTBR', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VB' },
-  { secid: 'MOEX-FUT', name: 'Фьючерс на акции МосБиржи (непрерывн. FORTS)', shortName: 'MOEX Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'MOEX', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ME' },
-  { secid: 'T-FUT', name: 'Фьючерс на акции Т-Технологии (непрерывн. FORTS)', shortName: 'T Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 10, underlyingSecid: 'T', expiryDate: '2026-12-17', listingStartDate: '2024-11-28', isActive: true, futPrefix: 'TB' },
-  { secid: 'GAZR-FUT', name: 'Фьючерс на акции Газпрома (непрерывн. FORTS)', shortName: 'GAZP Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'GAZP', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GZ' },
-  { secid: 'LKOH-FUT', name: 'Фьючерс на акции ЛУКОЙЛа (непрерывн. FORTS)', shortName: 'LKOH Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'LKOH', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'LK' },
-  { secid: 'ROSN-FUT', name: 'Фьючерс на акции Роснефти (непрерывн. FORTS)', shortName: 'ROSN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'ROSN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RN' },
-  { secid: 'TATN-FUT', name: 'Фьючерс на акции Татнефти (непрерывн. FORTS)', shortName: 'TATN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'TATN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'TT' },
-  { secid: 'NVTK-FUT', name: 'Фьючерс на акции НОВАТЭК (непрерывн. FORTS)', shortName: 'NVTK Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'NVTK', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NV' },
-  { secid: 'SNGR-FUT', name: 'Фьючерс на акции СургутНГ (непрерывн. FORTS)', shortName: 'SNGS Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1000, underlyingSecid: 'SNGS', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SN' },
-  { secid: 'GMKN-FUT', name: 'Фьючерс на акции Норникеля (непрерывн. FORTS)', shortName: 'GMKN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, underlyingSecid: 'GMKN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GK' },
-  { secid: 'ALRS-FUT', name: 'Фьючерс на акции АЛРОСА (непрерывн. FORTS)', shortName: 'ALRS Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'ALRS', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AL' },
-  { secid: 'NLMK-FUT', name: 'Фьючерс на акции НЛМК (непрерывн. FORTS)', shortName: 'NLMK Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'NLMK', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NM' },
-  { secid: 'MAGN-FUT', name: 'Фьючерс на акции ММК (непрерывн. FORTS)', shortName: 'MAGN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1000, underlyingSecid: 'MAGN', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MG' },
-  { secid: 'RUAL-FUT', name: 'Фьючерс на акции РУСАЛ (непрерывн. FORTS)', shortName: 'RUAL Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'RUAL', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RL' },
-  { secid: 'MGNT-FUT', name: 'Фьючерс на акции Магнита (непрерывн. FORTS)', shortName: 'MGNT Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'MGNT', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MN' },
-  { secid: 'OZON-FUT', name: 'Фьючерс на расписки/акции OZON (непрерывн. FORTS)', shortName: 'OZON Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'OZON', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ON' },
-  { secid: 'MTSS-FUT', name: 'Фьючерс на акции МТС (непрерывн. FORTS)', shortName: 'MTSS Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 100, underlyingSecid: 'MTSS', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MT' },
-  { secid: 'YDEX-FUT', name: 'Фьючерс на акции Яндекса (непрерывн. FORTS)', shortName: 'YDEX Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, underlyingSecid: 'YDEX', expiryDate: '2026-12-17', listingStartDate: '2024-07-24', isActive: true, futPrefix: 'YD' },
-  { secid: 'VKCO-FUT', name: 'Фьючерс на акции ВК (непрерывн. FORTS)', shortName: 'VKCO Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 10, underlyingSecid: 'VKCO', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VK' },
-  { secid: 'IRAO-FUT', name: 'Фьючерс на акции Интер РАО (непрерывн. FORTS)', shortName: 'IRAO Fut', assetType: 'future', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 10000, underlyingSecid: 'IRAO', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'IR' },
-  { secid: 'AFLT-FUT', name: 'Фьючерс на акции Аэрофлота (непрерывн. FORTS)', shortName: 'AFLT Fut', assetType: 'future', sector: 'Транспорт', currency: 'RUB', lotSize: 100, underlyingSecid: 'AFLT', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AF' },
-  { secid: 'PHOR-FUT', name: 'Фьючерс на акции ФосАгро (непрерывн. FORTS)', shortName: 'PHOR Fut', assetType: 'future', sector: 'Химия', currency: 'RUB', lotSize: 1, underlyingSecid: 'PHOR', expiryDate: '2026-12-17', listingStartDate: '2022-01-03', isActive: true, futPrefix: 'PH' },
+  { secid: 'SBRF-FUT', name: 'Фьючерс на акции Сбербанка (непрерывн. FORTS)', shortName: 'SBER Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBER', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SR' },
+  { secid: 'SBERP-FUT', name: 'Фьючерс на ап Сбербанка (непрерывн. FORTS)', shortName: 'SBERP Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'SBERP', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SP' },
+  { secid: 'VTBR-FUT', name: 'Фьючерс на акции ВТБ (непрерывн. FORTS)', shortName: 'VTBR Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'VTBR', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VB' },
+  { secid: 'MOEX-FUT', name: 'Фьючерс на акции МосБиржи (непрерывн. FORTS)', shortName: 'MOEX Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 100, underlyingSecid: 'MOEX', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ME' },
+  { secid: 'T-FUT', name: 'Фьючерс на акции Т-Технологии (непрерывн. FORTS)', shortName: 'T Fut', assetType: 'future', sector: 'Финансы', currency: 'RUB', lotSize: 10, underlyingSecid: 'T', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2024-11-28', isActive: true, futPrefix: 'TB' },
+  { secid: 'GAZR-FUT', name: 'Фьючерс на акции Газпрома (непрерывн. FORTS)', shortName: 'GAZP Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'GAZP', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GZ' },
+  { secid: 'LKOH-FUT', name: 'Фьючерс на акции ЛУКОЙЛа (непрерывн. FORTS)', shortName: 'LKOH Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'LKOH', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'LK' },
+  { secid: 'ROSN-FUT', name: 'Фьючерс на акции Роснефти (непрерывн. FORTS)', shortName: 'ROSN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'ROSN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RN' },
+  { secid: 'TATN-FUT', name: 'Фьючерс на акции Татнефти (непрерывн. FORTS)', shortName: 'TATN Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 100, underlyingSecid: 'TATN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'TT' },
+  { secid: 'NVTK-FUT', name: 'Фьючерс на акции НОВАТЭК (непрерывн. FORTS)', shortName: 'NVTK Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 10, underlyingSecid: 'NVTK', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NV' },
+  { secid: 'SNGR-FUT', name: 'Фьючерс на акции СургутНГ (непрерывн. FORTS)', shortName: 'SNGS Fut', assetType: 'future', sector: 'Нефть и газ', currency: 'RUB', lotSize: 1000, underlyingSecid: 'SNGS', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'SN' },
+  { secid: 'GMKN-FUT', name: 'Фьючерс на акции Норникеля (непрерывн. FORTS)', shortName: 'GMKN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 10, underlyingSecid: 'GMKN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'GK' },
+  { secid: 'ALRS-FUT', name: 'Фьючерс на акции АЛРОСА (непрерывн. FORTS)', shortName: 'ALRS Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'ALRS', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AL' },
+  { secid: 'NLMK-FUT', name: 'Фьючерс на акции НЛМК (непрерывн. FORTS)', shortName: 'NLMK Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'NLMK', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'NM' },
+  { secid: 'MAGN-FUT', name: 'Фьючерс на акции ММК (непрерывн. FORTS)', shortName: 'MAGN Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 1000, underlyingSecid: 'MAGN', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MG' },
+  { secid: 'RUAL-FUT', name: 'Фьючерс на акции РУСАЛ (непрерывн. FORTS)', shortName: 'RUAL Fut', assetType: 'future', sector: 'Металлы и добыча', currency: 'RUB', lotSize: 100, underlyingSecid: 'RUAL', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'RL' },
+  { secid: 'MGNT-FUT', name: 'Фьючерс на акции Магнита (непрерывн. FORTS)', shortName: 'MGNT Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'MGNT', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MN' },
+  { secid: 'OZON-FUT', name: 'Фьючерс на расписки/акции OZON (непрерывн. FORTS)', shortName: 'OZON Fut', assetType: 'future', sector: 'Ритейл', currency: 'RUB', lotSize: 1, underlyingSecid: 'OZON', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'ON' },
+  { secid: 'MTSS-FUT', name: 'Фьючерс на акции МТС (непрерывн. FORTS)', shortName: 'MTSS Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 100, underlyingSecid: 'MTSS', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'MT' },
+  { secid: 'YDEX-FUT', name: 'Фьючерс на акции Яндекса (непрерывн. FORTS)', shortName: 'YDEX Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 1, underlyingSecid: 'YDEX', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2024-07-24', isActive: true, futPrefix: 'YD' },
+  { secid: 'VKCO-FUT', name: 'Фьючерс на акции ВК (непрерывн. FORTS)', shortName: 'VKCO Fut', assetType: 'future', sector: 'ИТ и Телеком', currency: 'RUB', lotSize: 10, underlyingSecid: 'VKCO', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'VK' },
+  { secid: 'IRAO-FUT', name: 'Фьючерс на акции Интер РАО (непрерывн. FORTS)', shortName: 'IRAO Fut', assetType: 'future', sector: 'Электроэнергетика', currency: 'RUB', lotSize: 10000, underlyingSecid: 'IRAO', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'IR' },
+  { secid: 'AFLT-FUT', name: 'Фьючерс на акции Аэрофлота (непрерывн. FORTS)', shortName: 'AFLT Fut', assetType: 'future', sector: 'Транспорт', currency: 'RUB', lotSize: 100, underlyingSecid: 'AFLT', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'AF' },
+  { secid: 'PHOR-FUT', name: 'Фьючерс на акции ФосАгро (непрерывн. FORTS)', shortName: 'PHOR Fut', assetType: 'future', sector: 'Химия', currency: 'RUB', lotSize: 1, underlyingSecid: 'PHOR', expiryDate: getNextSingleStockFuturesExpiryDate(), listingStartDate: '2022-01-03', isActive: true, futPrefix: 'PH' },
 ];
 
 function applyEquitySplitAdjustment(secid: string, tradeDate: string, close: number): number {
@@ -459,7 +481,7 @@ async function fetchQuarterlyFuturesSeries(
     for (let qi = 0; qi < quarters.length; qi++) {
       const q = quarters[qi];
       // Active front-month window: ~95 days before mid-month expiry up to ~20th of expiry month
-      const exp = new Date(Date.UTC(year, q.month - 1, 20));
+      const exp = getThirdThursdayOfMonth(year, q.month);
       const start = new Date(exp.getTime() - 100 * 86400_000);
       const from = start.toISOString().slice(0, 10);
       const till = exp.toISOString().slice(0, 10);
@@ -1150,7 +1172,7 @@ async function fetchHourlySingleStockFuturesCandles(
     const lastYear = new Date(`${tillDate}T00:00:00Z`).getUTCFullYear() + 1;
     for (let year = firstYear; year <= lastYear; year++) {
       for (const quarter of quarterCodes) {
-        const expiry = new Date(Date.UTC(year, quarter.month - 1, 20));
+        const expiry = getThirdThursdayOfMonth(year, quarter.month);
         const activeFrom = new Date(expiry.getTime() - 100 * 86400_000).toISOString().slice(0, 10);
         const activeTill = expiry.toISOString().slice(0, 10);
         if (activeTill < fromDate || activeFrom > tillDate) continue;
@@ -1402,7 +1424,7 @@ async function fetchMinuteSingleStockFuturesCandles(
     const lastYear = new Date(`${tillDate}T00:00:00Z`).getUTCFullYear() + 1;
     for (let year = firstYear; year <= lastYear; year++) {
       for (const quarter of quarterCodes) {
-        const expiry = new Date(Date.UTC(year, quarter.month - 1, 20));
+        const expiry = getThirdThursdayOfMonth(year, quarter.month);
         const activeFrom = new Date(expiry.getTime() - 100 * 86400_000).toISOString().slice(0, 10);
         const activeTill = expiry.toISOString().slice(0, 10);
         if (activeTill < fromDate || activeFrom > tillDate) continue;
