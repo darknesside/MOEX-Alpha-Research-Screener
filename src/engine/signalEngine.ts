@@ -204,6 +204,7 @@ export interface SignalEvaluationResult {
   candidateCount: number;
   validDataCount: number;
   insufficientHistoryCount: number;
+  contractProvenanceFilteredCount: number;
   liquidityFilteredCount: number;
   modelDataFilteredCount: number;
   correlationFilteredCount: number;
@@ -237,6 +238,7 @@ export function evaluateSignalsWithStats(
   let regimeFilteredCount = 0;
   let dividendFilteredCount = 0;
   let atrFilteredCount = 0;
+  let contractProvenanceFilteredCount = 0;
   let candidateCount = 0;
   let validDataCount = 0;
   let insufficientHistoryCount = 0;
@@ -252,7 +254,7 @@ export function evaluateSignalsWithStats(
   const rviBar = dataset.barBySecidDate.get('RVI')?.get(dateStr);
   const currentRvi = rviBar?.close ?? null;
   if (useRegimeFilter && currentRvi !== null && currentRvi > maxRvi) {
-    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0, candidateCount: 0, validDataCount: 0, insufficientHistoryCount: 0, liquidityFilteredCount: 0, modelDataFilteredCount: 0, correlationFilteredCount: 0, zScoreEvaluatedCount: 0, thresholdPassedCount: 0, temporalGapFilteredCount: 0, staleFxObservationCount: 0 };
+    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0, candidateCount: 0, validDataCount: 0, insufficientHistoryCount: 0, contractProvenanceFilteredCount: 0, liquidityFilteredCount: 0, modelDataFilteredCount: 0, correlationFilteredCount: 0, zScoreEvaluatedCount: 0, thresholdPassedCount: 0, temporalGapFilteredCount: 0, staleFxObservationCount: 0 };
   }
 
   // Evaluate Equities for H2, H3, H4, H5, H6
@@ -834,6 +836,7 @@ export function evaluateSignalsWithStats(
       // price-gap/expiry heuristics cannot prove that two bars are the same contract.
       if (windowPoints.some((point) => !point.contractSecid)) {
         insufficientHistoryCount++;
+        contractProvenanceFilteredCount++;
         continue;
       }
 
@@ -1124,6 +1127,7 @@ export function evaluateSignalsWithStats(
     candidateCount,
     validDataCount,
     insufficientHistoryCount,
+    contractProvenanceFilteredCount,
     liquidityFilteredCount,
     modelDataFilteredCount,
     correlationFilteredCount,
