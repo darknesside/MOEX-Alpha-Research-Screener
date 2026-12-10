@@ -14,9 +14,11 @@ function withHourlyH1History(lowTurnover = false, zeroLatestTurnover = false) {
     spotMap.set(timestamp, makeBar(timestamp, spot, {
       turnoverRub: zeroLatestTurnover && i === 20 ? 0 : lowTurnover ? 1_000_000 : 100_000_000,
     }));
-    futureMap.set(timestamp, makeBar(timestamp, spot * 100 * (1 + basisPct / 100), {
+    const futureBar = makeBar(timestamp, spot * 100 * (1 + basisPct / 100), {
       turnoverRub: lowTurnover ? 1_000_000 : 100_000_000,
-    }));
+    });
+    futureBar.contractSecid = 'SBRFM7';
+    futureMap.set(timestamp, futureBar);
   }
   dataset.eventsBySecid.set('SBER', [{
     eventType: 'dividend', exDate: '2026-12-15', announcementDate: '2026-12-08',
