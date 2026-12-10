@@ -67,6 +67,7 @@ export function BacktestLabView({
     benchmarkMode: 'equal_weight_basket',
     factorCode: 'AUTO_EXPORT',
     allowShort: true,
+    allowUnverifiedPitResearch: false,
   });
 
   const initialTariff = getBrokerTariff('bcs_trader');
@@ -213,6 +214,7 @@ export function BacktestLabView({
         turnoverRatioThreshold: currentStrat.defaultParams.turnoverRatioThreshold,
         consecutiveDays: currentStrat.defaultParams.consecutiveDays,
         allowShort: currentStrat.defaultParams.allowShort !== false,
+        allowUnverifiedPitResearch: false,
         skipDividendCutoffDays: currentStrat.defaultParams.skipDividendCutoffDays ?? 2,
         useRegimeFilter: currentStrat.defaultParams.useRegimeFilter ?? false,
         maxRviThreshold: currentStrat.defaultParams.maxRviThreshold ?? 40,
@@ -240,7 +242,13 @@ export function BacktestLabView({
     setError(null);
     setWarningPrompt(null);
 
-    const effectiveParams = overrideParams ?? params;
+    const requestedParams = overrideParams ?? params;
+    const effectiveParams: StrategyParamSchema = {
+      ...requestedParams,
+      // Unversioned Smart-Lab PIT data is research-only; never carry this opt-in to other strategies.
+      allowUnverifiedPitResearch:
+        selectedCode === 'H4' && requestedParams.allowUnverifiedPitResearch === true,
+    };
     const payload: BacktestRequest = {
       strategyCode: selectedCode,
       params: effectiveParams,
@@ -534,6 +542,23 @@ export function BacktestLabView({
             {running ? 'Выполнение теста...' : 'Запустить бэктест TRAIN / TEST'}
           </button>
         </div>
+
+        {currentStrat?.code === 'H4' && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 space-y-2">
+            <label className="inline-flex items-start gap-2 text-sm font-medium text-amber-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={params.allowUnverifiedPitResearch === true}
+                onChange={(event) => setParams({ ...params, allowUnverifiedPitResearch: event.target.checked })}
+                className="mt-0.5 rounded border-amber-400"
+              />
+              Разрешить исследовательский запуск H4 на непроверенной PIT-истории
+            </label>
+            <p className="text-xs text-amber-900">
+              Smart-Lab не предоставляет версионированную историю пересмотров отчётности. Без этого подтверждения H4 не генерирует сигналы. При включении результаты остаются исследовательскими: их нельзя считать строго Point-in-Time или использовать как торговое подтверждение.
+            </p>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 text-xs">
           <label>
