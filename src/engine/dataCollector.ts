@@ -1378,11 +1378,10 @@ async function fetchMinuteIntradayCandles(
 }
 
 /**
- * Loads hourly candles for the continuous single-stock futures universe.
- * Each timestamp is stitched from the most liquid quarterly contract, matching
- * the daily continuous-futures convention used by H1.
+ * Loads minute candles for the continuous single-stock futures universe.
+ * Each trading day uses one dominant quarterly contract, avoiding intraday
+ * contract switching and matching the daily/hourly selection convention.
  */
-
 async function fetchMinuteSingleStockFuturesCandles(
   futSpecs: InstrumentUniverseSpec[],
   lookbackDays = 2
@@ -1461,7 +1460,7 @@ async function fetchMinuteSingleStockFuturesCandles(
         const idxVol = cols.indexOf('volume');
         const idxBegin = cols.indexOf('begin');
         if ([idxOpen, idxClose, idxHigh, idxLow, idxValue, idxVol, idxBegin].some((i) => i < 0)) {
-          throw new Error(`Unexpected MOEX FORTS hourly candle columns for ${code}`);
+          throw new Error(`Unexpected MOEX FORTS minute candle columns for ${code}`);
         }
 
         for (const row of data) {
