@@ -1012,6 +1012,8 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     const pairQuantity = body.pairQuantity != null ? Number(body.pairQuantity) : null;
     const deviationValue = body.deviationValue != null ? Number(body.deviationValue) : null;
     const hedgeRatio = body.hedgeRatio != null ? Number(body.hedgeRatio) : null;
+    const executionFields = ['primaryEntryAt', 'pairEntryAt'] as const;
+    const executionTimes = Object.fromEntries(executionFields.map((field) => [field, body[field] ? String(body[field]) : null]));
     const notes = String(body.notes ?? '').slice(0, 500);
 
     if (
@@ -1029,7 +1031,10 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       (pairEntryPrice !== null && (!Number.isFinite(pairEntryPrice) || pairEntryPrice <= 0)) ||
       (primaryQuantity !== null && (!Number.isInteger(primaryQuantity) || primaryQuantity <= 0)) ||
       (pairQuantity !== null && (!Number.isInteger(pairQuantity) || pairQuantity <= 0)) ||
-      ((primaryQuantity === null) !== (pairQuantity === null))
+      ((primaryQuantity === null) !== (pairQuantity === null)) ||
+      executionFields.some((field) => executionTimes[field] !== null &&
+        (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(executionTimes[field]!) ||
+          !Number.isFinite(Date.parse(executionTimes[field]!))))
     ) {
       return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╨┤╨╡╨╗╨║╨╕ ╨┤╨╗╤П ╨┤╨╜╨╡╨▓╨╜╨╕╨║╨░.' });
     }
@@ -1100,6 +1105,7 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
         plannedEntryPrice,
         actualEntryPrice,
         pairEntryPrice,
+        ...executionTimes,
         primaryQuantity,
         pairQuantity,
         pairEntryPriceSource: pairEntryPrice !== null ? 'ACTUAL_CAPTURED' : null,
