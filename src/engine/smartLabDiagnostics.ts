@@ -22,7 +22,7 @@ export function recordSmartLabFetchIssue(
   unavailable: string[],
   warningCount?: { value: number },
 ): void {
-  const detail = `${label}: `NaN`;
+  const detail = `${label}: ${errorMessage(error)}`;
   if (isSmartLabPageUnavailable(error)) {
     unavailable.push(detail);
     return;
