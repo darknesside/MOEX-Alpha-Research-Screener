@@ -131,13 +131,24 @@ describe('Валидатор рыночных данных (dataValidator)', () 
 
   it('учитывает праздничный календарь MOEX, экспирации FORTS (3-й четверг) и хронологию периодов PIT', () => {
     assert.equal(isMoexTradingDay('2024-01-03'), true);
-    assert.equal(isMoexTradingDay('2026-05-01'), false);
-    assert.equal(isMoexTradingDay('2026-06-12'), false);
-    assert.equal(isMoexTradingDay('2026-11-04'), false);
-    // 2026-04-30 (четверг) -> пропускает 1 мая (пятница) и выходные -> 2026-05-04 (понедельник)
-    assert.equal(nextMoexTradingDay('2026-04-30'), '2026-05-04');
-    // 2026-06-11 (четверг) -> пропускает 12 июня и выходные -> 2026-06-15
-    assert.equal(nextMoexTradingDay('2026-06-11'), '2026-06-15');
+    // В 2026 году MOEX проводит дополнительные сессии в государственные праздники.
+    assert.equal(isMoexTradingDay('2026-02-23'), true);
+    assert.equal(isMoexTradingDay('2026-05-01'), true);
+    assert.equal(isMoexTradingDay('2026-06-12'), true);
+    assert.equal(isMoexTradingDay('2026-11-04'), true);
+    // В 2026 году часть выходных закрыта, остальные выходные являются торговыми.
+    assert.equal(isMoexTradingDay('2026-02-14'), false);
+    assert.equal(isMoexTradingDay('2026-02-21'), true);
+    assert.equal(isMoexTradingDay('2026-05-10'), false);
+    assert.equal(isMoexTradingDay('2026-05-11'), true);
+    // PIT: после публикации в четверг 30.04 первой доступной сессией будет пятница 01.05.
+    assert.equal(nextMoexTradingDay('2026-04-30'), '2026-05-01');
+    // После публикации в четверг 11.06 следующая сессия — праздничная пятница 12.06.
+    assert.equal(nextMoexTradingDay('2026-06-11'), '2026-06-12');
+    // После пятницы 20.02 торги возобновляются в субботу 21.02, а не в понедельник.
+    assert.equal(nextMoexTradingDay('2026-02-20'), '2026-02-21');
+    // Закрытые выходные 09–10.05 пропускаются до следующей сессии 11.05.
+    assert.equal(nextMoexTradingDay('2026-05-08'), '2026-05-11');
 
     // Третий четверг кварталов 2024 и 2026 гг.
     assert.equal(getThirdThursdayOfMonth(2024, 3), '2024-03-21');
