@@ -116,6 +116,37 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     assert.equal(closedBt.data.warningType, 'CLOSED_HYPOTHESIS');
   });
 
+
+  it('сохраняет настройку исследовательских стратегий между запросами', async () => {
+    const initial = await apiJson<{ includeArchivedStrategies: boolean }>('/api/screener/settings');
+    assert.equal(initial.status, 200);
+    assert.equal(typeof initial.data.includeArchivedStrategies, 'boolean');
+
+    try {
+      const updated = await apiJson<{ includeArchivedStrategies: boolean }>('/api/screener/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ includeArchivedStrategies: true }),
+      });
+      assert.equal(updated.status, 200);
+      assert.equal(updated.data.includeArchivedStrategies, true);
+
+      const persisted = await apiJson<{ includeArchivedStrategies: boolean }>('/api/screener/settings');
+      assert.equal(persisted.status, 200);
+      assert.equal(persisted.data.includeArchivedStrategies, true);
+
+      const invalid = await apiJson<{ error: string }>('/api/screener/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ includeArchivedStrategies: 'true' }),
+      });
+      assert.equal(invalid.status, 400);
+    } finally {
+      await apiJson('/api/screener/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ includeArchivedStrategies: initial.data.includeArchivedStrategies }),
+      });
+    }
+  });
+
   it('выполняет 2D Grid-Search оптимизацию и отклоняет некорректные оси', async () => {
     const badGrid = await apiJson<{ error: string }>('/api/backtest/grid-search', {
       method: 'POST',
