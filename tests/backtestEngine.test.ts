@@ -586,7 +586,7 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
       dateTo: ds.allDates[ds.allDates.length - 1],
     });
 
-    const posBt = btTrades.find((t) => t.deviationValue > 1.5 && t.exitDate === ds.allDates[36]);
+    const posBt = btTrades.find((t) => t.deviationValue > 1.5 && t.exitReason === 'CONTRACT_ROLL');
     const negBt = btTrades.find((t) => t.deviationValue < -1.5 && t.entryDate >= '2024-04-01');
     assert.ok(posBt, 'Должен присутствовать H1-трейд с Z > 0');
     assert.ok(negBt, 'Должен присутствовать H1-трейд с Z < 0 после idx=62');
