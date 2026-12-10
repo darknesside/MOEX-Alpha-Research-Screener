@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeAtrPct,
+  getAvgTurnover,
   evaluateSignalsForDate,
   evaluateSignalsWithStats,
   getTurnoverRatio40d,
