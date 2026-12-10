@@ -638,6 +638,9 @@ export function runPortfolioSimulation(
       const baseParams = stratMeta.defaultParams as StrategyParamSchema;
       const mergedParams: StrategyParamSchema = {
         ...baseParams,
+        // Portfolio simulation has no per-run research-only PIT opt-in. Never inherit
+        // this permission from persisted strategy defaults or stale workspace settings.
+        allowUnverifiedPitResearch: false,
         skipDividendCutoffDays,
         useRegimeFilter,
         maxRviThreshold,
