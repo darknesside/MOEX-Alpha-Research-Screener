@@ -81,6 +81,26 @@ describe('Качество PnL парных сделок', () => {
     }), 'EXACT');
   });
 
+  it('weights H7 commissions by actual executed notionals rather than the target hedge ratio', () => {
+    const costs = calcTradeExecutionCosts({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      deviationValue: 2,
+      hedgeRatio: 1,
+      notionalRub: 100_000,
+      primaryLegNotionalRub: 80_000,
+      pairLegNotionalRub: 20_000,
+      commissionBuyBps: 2,
+      commissionSellBps: 4,
+      exchangeFeeBps: 3,
+      futuresContractFeeRub: 0,
+    });
+    assert.equal(costs.entryCommissionBps, 3.6);
+    assert.equal(costs.exitCommissionBps, 2.4);
+    assert.equal(costs.entryExchangeBps, 3);
+    assert.equal(costs.slippageLegsMultiplier, 1);
+  });
+
   it('rejects zero exit prices for single and paired trades', () => {
     assert.equal(computeTradeGrossReturnRatio({
       strategyCode: 'H2', direction: 'Long', entryPrice: 100, exitPrice: 0,
