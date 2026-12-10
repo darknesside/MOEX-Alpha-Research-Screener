@@ -40,6 +40,15 @@ export function resolveLatestSuccessfulSync(
   return latestRun?.status === 'SUCCESS' ? latestRun.finishedAt : null;
 }
 
+export function shouldSkipAutoDataSync(
+  force: boolean,
+  lastSuccessfulSyncAt: Date | null,
+  now = Date.now(),
+): boolean {
+  return !force && lastSuccessfulSyncAt !== null &&
+    now - lastSuccessfulSyncAt.getTime() < FRESHNESS_WINDOW_MS;
+}
+
 async function findLastSuccessfulSync(): Promise<Date | null> {
   const latestRuns = await db
     .select({ status: ingestionLogs.status, finishedAt: ingestionLogs.finishedAt })
@@ -62,8 +71,7 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
     try {
       const lastSuccess = await findLastSuccessfulSync();
       state.lastSuccessfulSyncAt = lastSuccess?.toISOString() ?? null;
-      const isFresh = lastSuccess !== null && Date.now() - lastSuccess.getTime() < FRESHNESS_WINDOW_MS;
-      if (!force && isFresh) {
+      if (shouldSkipAutoDataSync(force, lastSuccess)) {
         state = {
           ...state,
           state: 'CURRENT',
