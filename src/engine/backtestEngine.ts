@@ -289,6 +289,8 @@ function computeStatisticalTests(
   regimeFilteredCount: number,
   dividendFilteredCount: number,
   atrFilteredCount: number,
+  contractProvenanceFilteredCount: number,
+  contractRollExitCount: number,
   allTrades: InternalTrade[],
   fundingMode: BacktestRequest['fundingMode'],
   latestKeyRatePct: number | null,
@@ -335,6 +337,8 @@ function computeStatisticalTests(
       regimeFilteredCount,
       dividendFilteredCount,
       atrFilteredCount,
+      contractProvenanceFilteredCount,
+      contractRollExitCount,
       stopLossExits,
       takeProfitExits,
       avgFundingCostBps,
@@ -389,6 +393,8 @@ function computeStatisticalTests(
     regimeFilteredCount,
     dividendFilteredCount,
     atrFilteredCount,
+    contractProvenanceFilteredCount,
+    contractRollExitCount,
     stopLossExits,
     takeProfitExits,
     avgFundingCostBps,
@@ -600,6 +606,8 @@ function executeTradeCore(
   regimeFilteredCount: number;
   dividendFilteredCount: number;
   atrFilteredCount: number;
+  contractProvenanceFilteredCount: number;
+  contractRollExitCount: number;
   signalCountsByYear: Record<string, number>;
   testSignalCountsByYear: Record<string, number>;
 } {
@@ -618,6 +626,8 @@ function executeTradeCore(
   let regimeFilteredCount = 0;
   let dividendFilteredCount = 0;
   let atrFilteredCount = 0;
+  let contractProvenanceFilteredCount = 0;
+  let contractRollExitCount = 0;
 
   for (let i = 0; i < relevantDates.length - holdingDays - 1; i++) {
     const signalDate = relevantDates[i];
@@ -701,17 +711,23 @@ function executeTradeCore(
           const entryContract = pairEntryBar.contractSecid ?? null;
           // Without provenance we cannot prove that continuous-series prices
           // belong to the same tradable quarterly contract. Exclude the trade.
-          if (!signalContract || !entryContract || signalContract !== entryContract) continue;
+          if (!signalContract || !entryContract || signalContract !== entryContract) {
+            contractProvenanceFilteredCount++;
+            continue;
+          }
 
+          let stoppedAtContractBoundary = false;
           for (let dIdx = i + 2; dIdx <= effectiveMaxExitIdx; dIdx++) {
             const heldBar = pairMap?.get(relevantDates[dIdx]);
             if (!heldBar || !heldBar.contractSecid || heldBar.contractSecid !== entryContract) {
               // Close at the previous available session's close. This may be
               // the entry session itself if the next session is a roll/missing ID.
               effectiveMaxExitIdx = dIdx - 1;
+              stoppedAtContractBoundary = true;
               break;
             }
           }
+          if (stoppedAtContractBoundary) contractRollExitCount++;
           if (effectiveMaxExitIdx < i + 1) continue;
           actualExitIdx = effectiveMaxExitIdx;
           exitDate = relevantDates[effectiveMaxExitIdx];
@@ -1040,6 +1056,8 @@ function executeTradeCore(
     regimeFilteredCount,
     dividendFilteredCount,
     atrFilteredCount,
+    contractProvenanceFilteredCount,
+    contractRollExitCount,
     signalCountsByYear,
     testSignalCountsByYear,
   };
@@ -1106,7 +1124,7 @@ export function runBacktestOnDataset(
   const paramsHash = hashBacktestParams(req);
 
   const relevantDates = dataset.allDates.filter((d) => d >= req.dateFrom && d <= req.dateTo);
-  const { trades, regimeFilteredCount, dividendFilteredCount, atrFilteredCount, signalCountsByYear, testSignalCountsByYear } = executeTradeCore(
+  const { trades, regimeFilteredCount, dividendFilteredCount, atrFilteredCount, contractProvenanceFilteredCount, contractRollExitCount, signalCountsByYear, testSignalCountsByYear } = executeTradeCore(
     dataset,
     req,
     relevantDates
@@ -1214,6 +1232,8 @@ export function runBacktestOnDataset(
     regimeFilteredCount,
     dividendFilteredCount,
     atrFilteredCount,
+    contractProvenanceFilteredCount,
+    contractRollExitCount,
     trades,
     req.fundingMode ?? 'cbr_dynamic',
     latestKeyRate,
