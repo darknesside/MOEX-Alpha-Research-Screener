@@ -7,6 +7,7 @@ import {
   mergeSmartLabPitSnapshots,
   parseSmartLabFinancialTable,
   parseSmartLabUpcomingDividendsHtml,
+  getMissingMinutePairCoverageErrors,
 } from '../src/engine/dataCollector.ts';
 
 const MOCK_ANNUAL_HTML = `
@@ -188,5 +189,34 @@ describe('Парсер Point-in-Time МСФО Smart-Lab (dataCollector)', () => 
     assert.equal(parsed[1].exDate, '2026-12-11');
     assert.equal(parsed[1].recordDate, '2026-12-13');
     assert.equal(parsed[1].valueNumeric, 309);
+  });
+});
+
+
+describe('minute H1 ingestion coverage', () => {
+  it('flags a missing spot or futures series for each configured pair', () => {
+    const errors = getMissingMinutePairCoverageErrors(
+      [
+        { secid: 'SBRF-FUT', underlyingSecid: 'SBER' },
+        { secid: 'GAZR-FUT', underlyingSecid: 'GAZP' },
+      ],
+      [{ secid: 'SBER' }],
+      [{ secid: 'SBRF-FUT' }]
+    );
+
+    assert.deepEqual(errors, [
+      'GAZP: no minute equity bars in the sync window',
+      'GAZR-FUT: no minute futures bars in the sync window',
+    ]);
+  });
+
+  it('returns no warnings when both sides of every pair have minute bars', () => {
+    const errors = getMissingMinutePairCoverageErrors(
+      [{ secid: 'SBRF-FUT', underlyingSecid: 'SBER' }],
+      [{ secid: 'SBER' }],
+      [{ secid: 'SBRF-FUT' }]
+    );
+
+    assert.deepEqual(errors, []);
   });
 });
