@@ -24,6 +24,8 @@ export interface BarPoint {
   volume: number;
   turnoverRub: number;
   openInterest: number | null;
+  /** Actual quarterly FORTS contract behind a continuous futures bar, when known. */
+  contractSecid?: string | null;
   isValid: boolean;
   qualityFlag: string;
 }
@@ -254,6 +256,7 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
         volume: b.volume,
         turnoverRub: b.turnoverRub,
         openInterest: b.openInterest,
+        contractSecid: b.contractSecid ?? null,
         isValid: b.isValid,
         qualityFlag: b.qualityFlag,
       };
@@ -280,6 +283,7 @@ export async function loadMarketDataset(forceReload = false): Promise<MarketData
         volume: b.volume,
         turnoverRub: b.turnoverRub,
         openInterest: b.openInterest,
+        contractSecid: b.contractSecid ?? null,
         isValid: b.isValid,
         qualityFlag: b.qualityFlag,
       };
