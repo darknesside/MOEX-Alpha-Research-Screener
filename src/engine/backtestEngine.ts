@@ -553,7 +553,6 @@ function calcMetrics(
   };
 }
 
-/** Вычисляет детерминированный SHA-256 хэш конфигурации бэктеста для защиты от повторных прогонов. */
 /** Legacy hash used by experiments saved before request/result hashes were separated. */
 export function hashBacktestParamsLegacy(req: BacktestRequest): string {
   const canonical = JSON.stringify({
@@ -576,6 +575,7 @@ export function hashBacktestParamsLegacy(req: BacktestRequest): string {
   return crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 14);
 }
 
+/** Computes the reproducible hash of the actual backtest result configuration. */
 export function hashBacktestParams(req: BacktestRequest): string {
   const canonical = JSON.stringify({
     strategyCode: req.strategyCode,
