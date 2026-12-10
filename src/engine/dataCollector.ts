@@ -2438,6 +2438,7 @@ export async function syncLatestFromMoexIss(): Promise<{
   duplicates: number;
   warnings: number;
   errors: number;
+  errorDetails: string[];
   sourceReached: boolean;
   summary: string;
 }> {
@@ -2702,8 +2703,8 @@ export async function syncLatestFromMoexIss(): Promise<{
   invalidateMarketCache();
 
   const summary = sourceReached
-    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, согласовано баров фьючерсов ${provenanceUpdated}, предупреждений ${warnings}.`
-    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи.`;
+    ? `MOEX ISS и ЦБ РФ: получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, исправлено баров фьючерсов ${provenanceUpdated}, ошибок ${errors}, предупреждений ${warnings}.`
+    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи. Ошибок источников: ${errors}.`;
 
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
@@ -2720,7 +2721,7 @@ export async function syncLatestFromMoexIss(): Promise<{
     errorDetails,
   });
 
-  return { fetched, inserted, duplicates, warnings, errors, sourceReached, summary };
+  return { fetched, inserted, duplicates, warnings, errors, errorDetails, sourceReached, summary };
 }
 
 /** Выполняет полный аудит целостности БД: OHLC, дубли, календарные пропуски, survivorship bias и PIT look-ahead. */
