@@ -7,7 +7,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { and, count, desc, eq, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import { runDatabaseMigrations } from './src/db/migrate.ts';
 import {
@@ -38,12 +38,14 @@ import {
   computeTradeGrossReturnRatio,
 } from './src/engine/tradeAccounting.ts';
 import {
+  BarPoint,
   getKeyRateForDate,
   getMarketCacheStatus,
   loadMarketDataset,
   updateCachedStrategyLifecycle,
 } from './src/engine/marketCache.ts';
 import { evaluateHourlyH1Diagnostics } from './src/engine/hourlyH1Diagnostics.ts';
+import { evaluateMinuteH1Diagnostics } from './src/engine/minuteH1Diagnostics.ts';
 import {
   hashBacktestParams,
   runBacktestOnDataset,
@@ -191,6 +193,51 @@ app.get('/api/screener/hourly-h1-diagnostics', attachWorkspace, async (_req: Wor
   } catch (error) {
     console.error('Failed to calculate hourly H1 diagnostics:', error);
     res.status(500).json({ error: 'Не удалось рассчитать часовую диагностику H1.' });
+  }
+});
+
+app.get('/api/screener/minute-h1-diagnostics', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const minuteUnderlyings = new Set([
+      'SBER', 'GAZP', 'LKOH', 'ROSN', 'NVTK', 'TATN',
+      'GMKN', 'VTBR', 'AFLT', 'MOEX', 'T',
+    ]);
+    const futureRows = Array.from(dataset.instrumentsBySecid.values()).filter(
+      (instrument) => instrument.assetType === 'future' &&
+        instrument.underlyingSecid && minuteUnderlyings.has(instrument.underlyingSecid)
+    );
+    const secids = Array.from(new Set([
+      ...futureRows.map((future) => future.secid),
+      ...futureRows.map((future) => future.underlyingSecid!),
+    ]));
+    const rows = secids.length > 0
+      ? await db.select().from(marketBars)
+        .where(and(eq(marketBars.timeframe, '1m'), inArray(marketBars.secid, secids)))
+        .orderBy(asc(marketBars.tradeDate))
+      : [];
+    const minuteMaps = new Map<string, Map<string, BarPoint>>();
+    for (const row of rows) {
+      if (!minuteMaps.has(row.secid)) minuteMaps.set(row.secid, new Map());
+      minuteMaps.get(row.secid)!.set(row.tradeDate, {
+        tradeDate: row.tradeDate,
+        open: row.open,
+        high: row.high,
+        low: row.low,
+        close: row.close,
+        adjClose: row.adjClose,
+        volume: row.volume,
+        turnoverRub: row.turnoverRub,
+        openInterest: row.openInterest,
+        isValid: row.isValid,
+        qualityFlag: row.qualityFlag,
+      });
+    }
+    res.json(evaluateMinuteH1Diagnostics(dataset, minuteMaps));
+  } catch (error) {
+    console.error('Failed to calculate minute H1 diagnostics:', error);
+    res.status(500).json({ error: 'Не удалось рассчитать минутную диагностику H1.' });
   }
 });
 
