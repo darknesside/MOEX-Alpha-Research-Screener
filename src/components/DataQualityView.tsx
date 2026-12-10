@@ -70,6 +70,9 @@ interface DataOverviewResponse {
   qualitySummary: {
     total_bars: number;
     hourly_bars?: number;
+    minute_bars?: number;
+    minute_instruments?: number;
+    latest_minute_at?: string | null;
     ok_bars: number;
     warning_bars: number;
     excluded_bars: number;
@@ -594,13 +597,21 @@ export function DataQualityView({ onDataSynced }: { onDataSynced: () => void }) 
           {/* Quality Summary KPIs */}
           <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
             <div className="p-4">
-              <div className="text-xs text-slate-500">Баров в PostgreSQL (1d / 1h)</div>
+              <div className="text-xs text-slate-500">Дневные бары в PostgreSQL (1d)</div>
               <div className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900">
                 {Number(data.qualitySummary.total_bars).toLocaleString('ru-RU')}
               </div>
               <div className="text-xs text-slate-500 mt-1 font-mono">
-                {data.qualitySummary.min_date} — {data.qualitySummary.max_date} · 1h:{' '}
-                {Number(data.qualitySummary.hourly_bars ?? 0).toLocaleString('ru-RU')}
+                {data.qualitySummary.min_date} — {data.qualitySummary.max_date}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Часовые: {Number(data.qualitySummary.hourly_bars ?? 0).toLocaleString('ru-RU')}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Минутные: {Number(data.qualitySummary.minute_bars ?? 0).toLocaleString('ru-RU')} · инструментов: {Number(data.qualitySummary.minute_instruments ?? 0)}
+              </div>
+              <div className="text-xs text-slate-500 mt-1 font-mono">
+                Последняя минутка: {data.qualitySummary.latest_minute_at ?? 'нет данных'}
               </div>
             </div>
 
