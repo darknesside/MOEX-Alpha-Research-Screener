@@ -29,6 +29,33 @@ import { pitPeriodRank } from './moexCalendar.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
 
+/**
+ * Заполняет provenance у уже существующих непрерывных фьючерсных баров.
+ * Цены и остальные поля исторической записи не перезаписываются.
+ */
+async function backfillFuturesContractProvenance(
+  bars: Array<typeof marketBars.$inferInsert>,
+): Promise<number> {
+  const rows = bars.filter((bar) => typeof bar.contractSecid === 'string' && bar.contractSecid.length > 0);
+  let updated = 0;
+  for (let i = 0; i < rows.length; i += 500) {
+    const chunk = rows.slice(i, i + 500);
+    const values = chunk.map((bar) => sql`(${bar.secid}, ${bar.tradeDate}, ${bar.timeframe ?? '1d'}, ${bar.contractSecid})`);
+    const result = await db.execute(sql`
+      UPDATE market_bars AS target
+      SET contract_secid = incoming.contract_secid
+      FROM (VALUES ${sql.join(values, sql`, `)}) AS incoming(secid, trade_date, timeframe, contract_secid)
+      WHERE target.secid = incoming.secid
+        AND target.trade_date = incoming.trade_date
+        AND target.timeframe = incoming.timeframe
+        AND target.contract_secid IS NULL
+        AND incoming.contract_secid IS NOT NULL
+    `);
+    updated += Number(result.rowCount ?? 0);
+  }
+  return updated;
+}
+
 const VALID_SECID = /^[A-Z0-9._-]{1,20}$/;
 const HISTORY_START_DATE = '2022-01-03';
 
@@ -1714,6 +1741,7 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
     throw error;
   }
   const bars = [...spotBars, ...futureBars];
+  await backfillFuturesContractProvenance(bars);
   let inserted = 0;
   let duplicates = 0;
   for (let i = 0; i < bars.length; i += 500) {
@@ -2451,6 +2479,7 @@ export async function syncLatestFromMoexIss(): Promise<{
       const spotMap = spotCloseByDate.get(fut.underlyingSecid ?? 'SBER') ?? new Map<string, number>();
       const futBars = await fetchQuarterlyFuturesSeries(fut, spotMap, fromDate);
       fetched += futBars.length;
+      await backfillFuturesContractProvenance(futBars);
       for (let i = 0; i < futBars.length; i += 500) {
         const chunk = futBars.slice(i, i + 500);
         const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
@@ -2470,6 +2499,7 @@ export async function syncLatestFromMoexIss(): Promise<{
     const hourlyFutures = await fetchHourlySingleStockFuturesCandles(futSpecs);
     const hourly = [...hourlyEquities, ...hourlyFutures];
     fetched += hourly.length;
+    await backfillFuturesContractProvenance(hourly);
     for (let i = 0; i < hourly.length; i += 500) {
       const res = await db.insert(marketBars).values(hourly.slice(i, i + 500)).onConflictDoNothing().returning({ id: marketBars.id });
       inserted += res.length;
