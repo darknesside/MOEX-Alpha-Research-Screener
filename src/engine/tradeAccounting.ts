@@ -15,10 +15,54 @@ export function resolveTradeClass(
   direction: SignalDirection | string
 ): InstrumentTradeClass {
   if (direction === 'Pair / Spread') {
+    if (strategyCode !== 'H1' && strategyCode !== 'H7') return 'SINGLE';
     if (strategyCode === 'H1') return 'H1_FUT_SPREAD';
     return 'H7_PAIR';
   }
   return 'SINGLE';
+}
+
+/** Returns the direction of the primary leg in an H1/H7 pair. */
+export function getPairPrimaryLegDirection(strategyCode: string, deviationValue: number): 'Long' | 'Short' {
+  if (strategyCode === 'H1') return getH1LegDirections(deviationValue).spotDirection;
+  return deviationValue > 0 ? 'Short' : 'Long';
+}
+
+/** Validates the minimum actual inputs required to open a new pair trade. */
+export function validatePairTradeEntry(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  pairSecid?: string | null;
+  pairEntryPrice?: number | null;
+  plannedPairEntryPrice?: number | null;
+  deviationValue?: number | null;
+  hedgeRatio?: number | null;
+  primaryQuantity?: number | null;
+  pairQuantity?: number | null;
+}): string | null {
+  if (params.direction !== 'Pair / Spread') return null;
+  if (params.strategyCode !== 'H1' && params.strategyCode !== 'H7') {
+    return 'Парные сделки поддерживаются только для H1 и H7.';
+  }
+  if (!params.pairSecid) return 'Для парной сделки не указан инструмент второй ноги.';
+  if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) {
+    return 'Для новой парной сделки обязательна фактическая цена входа второй ноги.';
+  }
+  if (!Number.isFinite(params.plannedPairEntryPrice) || (params.plannedPairEntryPrice ?? 0) <= 0) {
+    return 'Для расчёта проскальзывания укажите плановую цену входа второй ноги.';
+  }
+  if (!Number.isFinite(params.deviationValue)) {
+    return 'Для новой парной сделки обязательно исходное отклонение сигнала.';
+  }
+  if (!Number.isInteger(params.primaryQuantity) || (params.primaryQuantity ?? 0) <= 0 ||
+    !Number.isInteger(params.pairQuantity) || (params.pairQuantity ?? 0) <= 0) {
+    return 'Для точного PnL укажите фактическое целое количество обеих ног.';
+  }
+  if (params.strategyCode === 'H7' &&
+    (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)) {
+    return 'Для H7 обязателен положительный hedge ratio.';
+  }
+  return null;
 }
 
 /**
@@ -61,7 +105,10 @@ export function computeTradeGrossReturnRatio(params: {
   pairExitPrice?: number | null;
   deviationValue?: number;
   hedgeRatio?: number | null;
-  /** Actual H1 quantities; when supplied, P&L is calculated from discrete legs. */
+  /** Actual executed units for both legs; required for exact journal P&L. */
+  primaryQuantity?: number;
+  pairQuantity?: number;
+  /** Actual H1 quantities; retained for discrete H1 accounting compatibility. */
   spotQuantity?: number;
   futuresContractsCount?: number;
   referenceNotionalRub?: number;
@@ -78,9 +125,13 @@ export function computeTradeGrossReturnRatio(params: {
     spotQuantity,
     futuresContractsCount,
     referenceNotionalRub,
+    primaryQuantity,
+    pairQuantity,
   } = params;
 
-  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice < 0) {
+  if (direction === 'Pair / Spread' && strategyCode !== 'H1' && strategyCode !== 'H7') return 0;
+
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(exitPrice) || exitPrice <= 0) {
     return 0;
   }
 
@@ -99,7 +150,7 @@ export function computeTradeGrossReturnRatio(params: {
       pairExitPrice === null ||
       pairExitPrice === undefined ||
       pairEntryPrice <= 0 ||
-      pairExitPrice < 0
+      pairExitPrice <= 0
     ) {
       return 0;
     }
@@ -108,6 +159,16 @@ export function computeTradeGrossReturnRatio(params: {
     const rPair = pairExitPrice / pairEntryPrice - 1;
 
     if (strategyCode === 'H7') {
+      if (
+        Number.isInteger(primaryQuantity) && primaryQuantity! > 0 &&
+        Number.isInteger(pairQuantity) && pairQuantity! > 0 &&
+        Number.isFinite(referenceNotionalRub) && referenceNotionalRub! > 0
+      ) {
+        const sign = deviationValue > 0 ? -1 : 1;
+        const primaryPnlRub = primaryQuantity! * (exitPrice - entryPrice);
+        const pairPnlRub = pairQuantity! * (pairExitPrice - pairEntryPrice);
+        return (sign * (primaryPnlRub - pairPnlRub)) / referenceNotionalRub!;
+      }
       const h = hedgeRatio && hedgeRatio > 0 ? hedgeRatio : 1;
       const wA = 1 / (1 + h);
       const wB = h / (1 + h);
@@ -116,15 +177,17 @@ export function computeTradeGrossReturnRatio(params: {
     }
 
     // H1 discrete execution: use actual stock shares and whole FORTS contracts.
+    const actualSpotQuantity = primaryQuantity ?? spotQuantity;
+    const actualFuturesContracts = pairQuantity ?? futuresContractsCount;
     if (
       strategyCode === 'H1' &&
-      Number.isFinite(spotQuantity) && spotQuantity! > 0 &&
-      Number.isInteger(futuresContractsCount) && futuresContractsCount! > 0 &&
+      Number.isInteger(actualSpotQuantity) && actualSpotQuantity! > 0 &&
+      Number.isInteger(actualFuturesContracts) && actualFuturesContracts! > 0 &&
       Number.isFinite(referenceNotionalRub) && referenceNotionalRub! > 0
     ) {
       const { sign } = getH1LegDirections(deviationValue);
-      const stockPnlRub = spotQuantity! * (exitPrice - entryPrice);
-      const futuresPnlRub = futuresContractsCount! * (pairEntryPrice - pairExitPrice);
+      const stockPnlRub = actualSpotQuantity! * (exitPrice - entryPrice);
+      const futuresPnlRub = actualFuturesContracts! * (pairEntryPrice - pairExitPrice);
       return (sign * (stockPnlRub + futuresPnlRub)) / referenceNotionalRub!;
     }
 
@@ -134,6 +197,54 @@ export function computeTradeGrossReturnRatio(params: {
   }
 
   return 0;
+}
+
+
+/** Rejects incomplete or invalid H1 spot/futures price observations before marking journal PnL exact. */
+export function validateH1PairPriceMovement(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  entryPrice: number;
+  exitPrice: number;
+  pairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+}): boolean {
+  if (params.strategyCode !== 'H1' || params.direction !== 'Pair / Spread') return false;
+  return ![
+    params.entryPrice,
+    params.exitPrice,
+    params.pairEntryPrice,
+    params.pairExitPrice,
+  ].every((price) => typeof price === 'number' && Number.isFinite(price) && price > 0);
+}
+
+/** Quality gate for realized journal PnL: pair trades require actual fills for both legs. */
+export type TradePnlQuality = 'EXACT' | 'INCOMPLETE';
+
+export function resolveTradePnlQuality(params: {
+  strategyCode: string;
+  direction: SignalDirection | string;
+  pairEntryPrice?: number | null;
+  plannedPairEntryPrice?: number | null;
+  pairExitPrice?: number | null;
+  deviationValue?: number | null;
+  hedgeRatio?: number | null;
+  primaryQuantity?: number | null;
+  pairQuantity?: number | null;
+  referenceNotionalRub?: number | null;
+}): TradePnlQuality {
+  if (params.direction !== 'Pair / Spread') return 'EXACT';
+  if (params.strategyCode !== 'H1' && params.strategyCode !== 'H7') return 'INCOMPLETE';
+  if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.plannedPairEntryPrice) || (params.plannedPairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.pairExitPrice) || (params.pairExitPrice ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.deviationValue)) return 'INCOMPLETE';
+  if (!Number.isInteger(params.primaryQuantity) || (params.primaryQuantity ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isInteger(params.pairQuantity) || (params.pairQuantity ?? 0) <= 0) return 'INCOMPLETE';
+  if (!Number.isFinite(params.referenceNotionalRub) || (params.referenceNotionalRub ?? 0) <= 0) return 'INCOMPLETE';
+  if (params.strategyCode === 'H7' &&
+    (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)) return 'INCOMPLETE';
+  return 'EXACT';
 }
 
 /**
@@ -147,16 +258,34 @@ export function computeTradeBorrowFraction(
   strategyCode: string,
   direction: SignalDirection | string,
   deviationValue: number,
-  hedgeRatio?: number | null
+  hedgeRatio?: number | null,
+  actualLegNotionals?: {
+    primaryLegNotionalRub: number;
+    pairLegNotionalRub: number;
+    referenceNotionalRub: number;
+  }
 ): number {
   if (direction === 'Short') return 1.0;
   if (direction === 'Pair / Spread') {
+    const hasActualNotionals = actualLegNotionals &&
+      Number.isFinite(actualLegNotionals.primaryLegNotionalRub) && actualLegNotionals.primaryLegNotionalRub > 0 &&
+      Number.isFinite(actualLegNotionals.pairLegNotionalRub) && actualLegNotionals.pairLegNotionalRub > 0 &&
+      Number.isFinite(actualLegNotionals.referenceNotionalRub) && actualLegNotionals.referenceNotionalRub > 0;
     if (strategyCode === 'H7') {
+      if (hasActualNotionals) {
+        const shortLegNotional = deviationValue > 0
+          ? actualLegNotionals!.primaryLegNotionalRub
+          : actualLegNotionals!.pairLegNotionalRub;
+        return shortLegNotional / actualLegNotionals!.referenceNotionalRub;
+      }
       const h = hedgeRatio && hedgeRatio > 0 ? hedgeRatio : 1;
       return deviationValue > 0 ? 1 / (1 + h) : h / (1 + h);
     }
     if (strategyCode === 'H1') {
-      return getH1LegDirections(deviationValue).spotDirection === 'Short' ? 1.0 : 0;
+      if (getH1LegDirections(deviationValue).spotDirection !== 'Short') return 0;
+      return hasActualNotionals
+        ? actualLegNotionals!.primaryLegNotionalRub / actualLegNotionals!.referenceNotionalRub
+        : 1.0;
     }
   }
   return 0;
@@ -225,6 +354,9 @@ export interface ExecutionCostInput {
   spotNotionalRub?: number;
   futuresNotionalRub?: number;
   futuresContractsCount?: number;
+  /** Actual H7 leg notionals for execution-weighted commissions and slippage. */
+  primaryLegNotionalRub?: number;
+  pairLegNotionalRub?: number;
 }
 
 export interface ExecutionCostBreakdown {
@@ -289,17 +421,37 @@ export function calcTradeExecutionCosts(input: ExecutionCostInput): ExecutionCos
     exitExchangeBps = exchBps;
     slippageLegsMultiplier = 1;
   } else if (tradeClass === 'H7_PAIR') {
-    const h = input.hedgeRatio && input.hedgeRatio > 0 ? input.hedgeRatio : 1;
-    const wA = 1 / (1 + h);
-    const wB = h / (1 + h);
-    const wLong = deviationValue > 0 ? wB : wA;
-    const wShort = deviationValue > 0 ? wA : wB;
+    const hasActualH7Notionals =
+      Number.isFinite(input.primaryLegNotionalRub) && (input.primaryLegNotionalRub ?? 0) > 0 &&
+      Number.isFinite(input.pairLegNotionalRub) && (input.pairLegNotionalRub ?? 0) > 0 &&
+      Number.isFinite(input.notionalRub) && (input.notionalRub ?? 0) > 0;
 
-    entryCommissionBps = wLong * buyBps + wShort * sellBps;
-    exitCommissionBps = wLong * sellBps + wShort * buyBps;
-    entryExchangeBps = exchBps * (wLong + wShort);
-    exitExchangeBps = exchBps * (wLong + wShort);
-    slippageLegsMultiplier = 1;
+    if (hasActualH7Notionals) {
+      const primaryNotional = input.primaryLegNotionalRub!;
+      const pairNotional = input.pairLegNotionalRub!;
+      const baseNotional = input.notionalRub!;
+      const primaryWeight = primaryNotional / baseNotional;
+      const pairWeight = pairNotional / baseNotional;
+      const primaryIsLong = deviationValue <= 0;
+      const wLong = primaryIsLong ? primaryWeight : pairWeight;
+      const wShort = primaryIsLong ? pairWeight : primaryWeight;
+      entryCommissionBps = wLong * buyBps + wShort * sellBps;
+      exitCommissionBps = wLong * sellBps + wShort * buyBps;
+      entryExchangeBps = exchBps * (primaryWeight + pairWeight);
+      exitExchangeBps = entryExchangeBps;
+      slippageLegsMultiplier = primaryWeight + pairWeight;
+    } else {
+      const h = input.hedgeRatio && input.hedgeRatio > 0 ? input.hedgeRatio : 1;
+      const wA = 1 / (1 + h);
+      const wB = h / (1 + h);
+      const wLong = deviationValue > 0 ? wB : wA;
+      const wShort = deviationValue > 0 ? wA : wB;
+      entryCommissionBps = wLong * buyBps + wShort * sellBps;
+      exitCommissionBps = wLong * sellBps + wShort * buyBps;
+      entryExchangeBps = exchBps * (wLong + wShort);
+      exitExchangeBps = exchBps * (wLong + wShort);
+      slippageLegsMultiplier = 1;
+    }
   } else {
     // H1_FUT_SPREAD: use actual leg notionals and whole-contract counts when supplied.
     const { spotDirection } = getH1LegDirections(deviationValue);

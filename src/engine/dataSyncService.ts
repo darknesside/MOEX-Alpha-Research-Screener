@@ -33,15 +33,21 @@ let state: AutoDataSyncStatus = {
   intervalMinutes: 60,
 };
 
+export function resolveLatestSuccessfulSync(
+  recentRuns: Array<{ status: string; finishedAt: Date | null }>
+): Date | null {
+  const latestRun = recentRuns[0];
+  return latestRun?.status === 'SUCCESS' ? latestRun.finishedAt : null;
+}
+
 async function findLastSuccessfulSync(): Promise<Date | null> {
-  const recentRuns = await db
+  const latestRuns = await db
     .select({ status: ingestionLogs.status, finishedAt: ingestionLogs.finishedAt })
     .from(ingestionLogs)
     .where(inArray(ingestionLogs.runType, ['MANUAL_SYNC', 'INCREMENTAL_SYNC', 'FULL_HISTORICAL_SYNC']))
     .orderBy(desc(ingestionLogs.id))
-    .limit(20);
-  const successful = recentRuns.find((row) => row.status === 'SUCCESS' && row.finishedAt);
-  return successful?.finishedAt ?? null;
+    .limit(1);
+  return resolveLatestSuccessfulSync(latestRuns);
 }
 
 export function getAutoDataSyncStatus(): AutoDataSyncStatus {
@@ -78,7 +84,9 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
         await refreshDailyScreener(dataset);
       }
       if (!result.sourceReached || result.errors > 0) {
-        throw new Error(result.summary || 'Источник данных недоступен или синхронизация завершилась с ошибками');
+        // The collector summary already includes its first diagnostic details.
+        // Appending errorDetails again duplicated the same reasons in the UI.
+        throw new Error(result.summary);
       }
       const completedAt = new Date();
       state = {
@@ -100,6 +108,7 @@ export async function runAutoDataSyncCheck(force = false): Promise<void> {
         message: 'Не удалось подтвердить актуальность данных',
         checkedAt: checkedAt.toISOString(),
         nextCheckAt: new Date(completedAt.getTime() + CHECK_INTERVAL_MS).toISOString(),
+        lastSummary: null,
         lastError: message,
       };
       console.error('[data-sync] Automatic hourly synchronization failed:', error);

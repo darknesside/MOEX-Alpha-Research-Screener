@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeAtrPct,
+  getAvgTurnover,
   evaluateSignalsForDate,
   evaluateSignalsWithStats,
   getTurnoverRatio40d,
@@ -25,6 +26,26 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     bars[45] = makeBar(bars[45].tradeDate, bars[45].close, { turnoverRub: 30_000_000_000 });
     const ratio = getTurnoverRatio40d(bars, 45);
     assert.ok(Math.abs(ratio - 3.0) < 0.05);
+  });
+
+  it('считает ликвидность только по валидным барам и не подменяет отсутствующий оборот нейтральным значением', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 60 });
+    const bars = ds.barsBySecid.get('SBER')!;
+    const expectedValid = bars.slice(40, 60).filter((bar) => bar.isValid);
+    const expectedAvg = expectedValid.reduce((sum, bar) => sum + bar.turnoverRub, 0) / expectedValid.length;
+    bars[45].isValid = false;
+    assert.equal(getAvgTurnover(bars, 59, 20),
+      bars.slice(40, 60).filter((bar) => bar.isValid)
+        .reduce((sum, bar) => sum + bar.turnoverRub, 0) /
+      bars.slice(40, 60).filter((bar) => bar.isValid).length);
+    assert.ok(expectedAvg > 0);
+
+    const historical = bars.slice(19, 59);
+    for (const bar of historical) bar.isValid = false;
+    assert.equal(getTurnoverRatio40d(bars, 59), 0);
+    bars[59].isValid = false;
+    assert.equal(getTurnoverRatio40d(bars, 59), 0);
+    assert.equal(getAvgTurnover(bars, 59, 20), 0);
   });
 
   it('возвращает полную воронку отсева для стратегии H2', () => {

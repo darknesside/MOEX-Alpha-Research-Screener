@@ -29,6 +29,42 @@ import { pitPeriodRank } from './moexCalendar.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
 
+/** Preserve the PostgreSQL diagnostic hidden behind Drizzle's "Failed query" wrapper. */
+function formatSyncError(error: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = error;
+  const seen = new Set<unknown>();
+  for (let depth = 0; current && depth < 4 && !seen.has(current); depth++) {
+    seen.add(current);
+    if (typeof current !== 'object') {
+      parts.push(String(current));
+      break;
+    }
+    const item = current as {
+      message?: unknown; code?: unknown; detail?: unknown; hint?: unknown;
+      constraint?: unknown; table?: unknown; column?: unknown; cause?: unknown;
+    };
+    const message = typeof item.message === 'string' ? item.message : '';
+    const code = typeof item.code === 'string' ? item.code : '';
+    const detail = typeof item.detail === 'string' ? item.detail : '';
+    const hint = typeof item.hint === 'string' ? item.hint : '';
+    const constraint = typeof item.constraint === 'string' ? item.constraint : '';
+    const table = typeof item.table === 'string' ? item.table : '';
+    const column = typeof item.column === 'string' ? item.column : '';
+    // Drizzle's outer message embeds the entire SQL statement and all parameters;
+    // prefer the nested driver error so the UI exposes the actionable PG reason.
+    if (message && !message.startsWith('Failed query:')) parts.push(message);
+    if (code) parts.push(`code=${code}`);
+    if (detail) parts.push(`detail=${detail}`);
+    if (constraint) parts.push(`constraint=${constraint}`);
+    if (table) parts.push(`table=${table}`);
+    if (column) parts.push(`column=${column}`);
+    if (hint) parts.push(`hint=${hint}`);
+    current = item.cause;
+  }
+  return parts.length > 0 ? parts.join(' | ') : 'Unknown database sync error';
+}
+
 /**
  * Reconciles existing continuous-futures bars with the selected actual contract.
  * When a corrected roll decision changes contract_secid, refresh the OHLCV too;
@@ -43,9 +79,12 @@ async function backfillFuturesContractProvenance(
     const chunk = rows.slice(i, i + 500);
     const values = chunk.map((bar) => sql`(
       ${bar.secid}, ${bar.tradeDate}, ${bar.timeframe ?? '1d'}, ${bar.contractSecid},
-      ${bar.open}, ${bar.high}, ${bar.low}, ${bar.close}, ${bar.adjClose},
-      ${bar.volume}, ${bar.turnoverRub}, CAST(${bar.openInterest ?? null} AS double precision),
-      ${bar.isValid ?? true}, ${bar.qualityFlag ?? 'OK'}
+      CAST(${bar.open} AS double precision), CAST(${bar.high} AS double precision),
+      CAST(${bar.low} AS double precision), CAST(${bar.close} AS double precision),
+      CAST(${bar.adjClose} AS double precision), CAST(${bar.volume} AS double precision),
+      CAST(${bar.turnoverRub} AS double precision),
+      CAST(${bar.openInterest ?? null} AS double precision),
+      CAST(${bar.isValid ?? true} AS boolean), ${bar.qualityFlag ?? 'OK'}
     )`);
     const result = await db.execute(sql`
       UPDATE market_bars AS target
@@ -902,7 +941,8 @@ export function parseSmartLabUpcomingDividendsHtml(
 
 async function fetchSmartLabDividendsAndPit(
   equitySecids: string[],
-  asOfDateOverride?: string
+  asOfDateOverride?: string,
+  warningDetails: string[] = []
 ): Promise<{
   events: Array<typeof corporateEvents.$inferInsert>;
   pitRows: Array<typeof pitFinancials.$inferInsert>;
@@ -1058,7 +1098,10 @@ async function fetchSmartLabDividendsAndPit(
       todayMsk,
       delistingBySecid
     );
-  } catch {
+  } catch (error) {
+    if (warningDetails.length < 30) {
+      warningDetails.push(`Smart-Lab upcoming dividends: ${error instanceof Error ? error.message : String(error)}`);
+    }
     // Non-fatal: fallback to per-ticker dividend pages
   }
   const upcomingRecordKeys = new Set(upcomingEvents.map((e) => `${e.secid}|${e.recordDate}`));
@@ -1110,8 +1153,10 @@ async function fetchSmartLabDividendsAndPit(
           adjustmentFactor: adjFactor,
         });
       }
-    } catch {
-      // Ignore individual ticker HTML fetch failure cleanly
+    } catch (error) {
+      if (warningDetails.length < 30) {
+        warningDetails.push(`Smart-Lab dividends ${secid}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
 
     // 2. Current Smart-Lab IFRS report-date snapshots (annual /f/y/ + quarterly /f/q/ + LTM).
@@ -1122,21 +1167,27 @@ async function fetchSmartLabDividendsAndPit(
       try {
         const htmlY = await fetchSmartLabWithRetry(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/f/y/`);
         parsedAnnual = parseSmartLabFinancialTable(secid, htmlY);
-      } catch {
-        // Ignore annual fetch failure
+      } catch (error) {
+        if (warningDetails.length < 30) {
+          warningDetails.push(`Smart-Lab annual statements ${secid}: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       try {
         const htmlQ = await fetchSmartLabWithRetry(`https://smart-lab.ru/q/${encodeURIComponent(slTicker)}/f/q/`);
         parsedQuarterly = parseSmartLabFinancialTable(secid, htmlQ);
-      } catch {
-        // Ignore quarterly fetch failure
+      } catch (error) {
+        if (warningDetails.length < 30) {
+          warningDetails.push(`Smart-Lab quarterly statements ${secid}: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       const merged = mergeSmartLabPitSnapshots([...parsedAnnual, ...parsedQuarterly]).filter(
         (row) => !delistingDate || row.publicationDate <= delistingDate
       );
       pitRows.push(...merged);
-    } catch {
-      // Ignore individual ticker HTML fetch failure cleanly
+    } catch (error) {
+      if (warningDetails.length < 30) {
+        warningDetails.push(`Smart-Lab financial snapshots ${secid}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   });
 
@@ -1155,7 +1206,8 @@ async function fetchSmartLabDividendsAndPit(
 }
 
 async function fetchHourlyIntradayCandles(
-  secids: string[]
+  secids: string[],
+  errorDetails: string[] = []
 ): Promise<Array<typeof marketBars.$inferInsert>> {
   const fromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
   const out: Array<typeof marketBars.$inferInsert> = [];
@@ -1225,6 +1277,8 @@ async function fetchHourlyIntradayCandles(
         if (data.length < pageSize) break;
       }
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errorDetails.push(`1h ${secid}: ${message}`);
       console.warn(`[MOEX] Hourly candles failed for ${secid}:`, error);
     }
   });
@@ -1278,7 +1332,8 @@ function selectDominantContractFromPriorDayTurnover(
  * A short pre-window buffer supplies the selection input without look-ahead.
  */
 async function fetchHourlySingleStockFuturesCandles(
-  futSpecs: InstrumentUniverseSpec[]
+  futSpecs: InstrumentUniverseSpec[],
+  errorDetails: string[] = []
 ): Promise<Array<typeof marketBars.$inferInsert>> {
   const requestedFromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
   const fromDate = new Date(Date.now() - 45 * 86400_000).toISOString().slice(0, 10);
@@ -1409,6 +1464,11 @@ async function fetchHourlySingleStockFuturesCandles(
         if (data.length < pageSize) break;
       }
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // A generated quarterly contract may legitimately be absent on MOEX.
+      if (!/HTTP 404 from iss\.moex\.com/i.test(message)) {
+        errorDetails.push(`1h ${code} (${fut.secid}): ${message}`);
+      }
       console.warn(`[MOEX] Hourly FORTS candles failed for ${code} (${fut.secid}):`, error);
     }
   });
@@ -2438,6 +2498,7 @@ export async function syncLatestFromMoexIss(): Promise<{
   duplicates: number;
   warnings: number;
   errors: number;
+  errorDetails: string[];
   sourceReached: boolean;
   summary: string;
 }> {
@@ -2555,15 +2616,20 @@ export async function syncLatestFromMoexIss(): Promise<{
       }
     } catch (err) {
       errors++;
-      errorDetails.push(`${fut.secid}: ${err instanceof Error ? err.message : 'RFUD sync failed'}`);
+      errorDetails.push(`${fut.secid}: ${formatSyncError(err)}`);
     }
   });
 
   // Also refresh recent hourly candles + CBR USD/RUB + commodities
   try {
     const activeEquities = equitySpecs.map((s) => s.secid);
-    const hourlyEquities = await fetchHourlyIntradayCandles(activeEquities);
-    const hourlyFutures = await fetchHourlySingleStockFuturesCandles(futSpecs);
+    const hourlyErrors: string[] = [];
+    const hourlyEquities = await fetchHourlyIntradayCandles(activeEquities, hourlyErrors);
+    const hourlyFutures = await fetchHourlySingleStockFuturesCandles(futSpecs, hourlyErrors);
+    if (hourlyErrors.length > 0) {
+      errors += hourlyErrors.length;
+      errorDetails.push(...hourlyErrors);
+    }
     const hourly = [...hourlyEquities, ...hourlyFutures];
     fetched += hourly.length;
     provenanceUpdated += await backfillFuturesContractProvenance(hourly);
@@ -2587,10 +2653,16 @@ export async function syncLatestFromMoexIss(): Promise<{
     const allEquitySecids = UNIVERSE_SPECS.filter(
       (s) => s.assetType === 'stock' || s.assetType === 'pref'
     ).map((s) => s.secid);
+    const smartLabWarnings: string[] = [];
     const { events, pitRows } = await fetchSmartLabDividendsAndPit(
       allEquitySecids,
-      todayIso
+      todayIso,
+      smartLabWarnings
     );
+    warnings += smartLabWarnings.length;
+    if (smartLabWarnings.length > 0) {
+      errorDetails.push(...smartLabWarnings);
+    }
     if (pitRows.length > 0) {
       const refreshedSecids = Array.from(new Set(pitRows.map((p) => p.secid)));
       await db.transaction(async (tx) => {
@@ -2681,8 +2753,11 @@ export async function syncLatestFromMoexIss(): Promise<{
         await db.insert(corporateEvents).values(toInsert);
       }
     }
-  } catch {
-    // non-fatal incremental supplement
+  } catch (err) {
+    // Preserve successfully ingested market bars, but expose a failed supplement.
+    errors++;
+    const message = err instanceof Error ? err.message : String(err);
+    errorDetails.push(`Incremental supplements (hourly/CBR/Smart-Lab): ${message}`);
   }
 
   await db.update(dataSources).set({ lastSyncAt: new Date() });
@@ -2701,9 +2776,12 @@ export async function syncLatestFromMoexIss(): Promise<{
 
   invalidateMarketCache();
 
+  const diagnosticSuffix = errorDetails.length > 0
+    ? ` Причины/предупреждения: ${errorDetails.slice(0, 5).join(' | ')}.`
+    : '';
   const summary = sourceReached
-    ? `MOEX ISS и ЦБ РФ синхронизированы (реальные данные): получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, согласовано баров фьючерсов ${provenanceUpdated}, предупреждений ${warnings}.`
-    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи.`;
+    ? `MOEX ISS и ЦБ РФ: получено ${fetched} баров (1d+1h), новых ${inserted}, дублей ${duplicates}, исправлено баров фьючерсов ${provenanceUpdated}, ошибок ${errors}, предупреждений ${warnings}.${diagnosticSuffix}`
+    : `MOEX ISS недоступен; активные исторические данные сохранены без перезаписи. Ошибок источников: ${errors}.${diagnosticSuffix}`;
 
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
@@ -2720,7 +2798,7 @@ export async function syncLatestFromMoexIss(): Promise<{
     errorDetails,
   });
 
-  return { fetched, inserted, duplicates, warnings, errors, sourceReached, summary };
+  return { fetched, inserted, duplicates, warnings, errors, errorDetails, sourceReached, summary };
 }
 
 /** Выполняет полный аудит целостности БД: OHLC, дубли, календарные пропуски, survivorship bias и PIT look-ahead. */

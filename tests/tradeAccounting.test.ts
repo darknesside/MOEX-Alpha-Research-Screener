@@ -12,9 +12,184 @@ import {
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
   getH1LegDirections,
+  getPairPrimaryLegDirection,
+  validatePairTradeEntry,
   resolveH1DiscreteExecution,
   resolveTradeClass,
+  resolveTradePnlQuality,
 } from '../src/engine/tradeAccounting.ts';
+
+describe('Валидация парных сделок', () => {
+  it('rejects pair journal entries for strategies without pair accounting', () => {
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H2', direction: 'Pair / Spread', pairSecid: 'SBER',
+      pairEntryPrice: 250, plannedPairEntryPrice: 249, deviationValue: 2,
+      primaryQuantity: 100, pairQuantity: 100,
+    }) ?? '', /только для H1 и H7/);
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H2', direction: 'Pair / Spread',
+      entryPrice: 100, exitPrice: 90, pairEntryPrice: 50, pairExitPrice: 55,
+    }), 0);
+  });
+
+  it('resolves the primary-leg direction for H1 and H7', () => {
+    assert.equal(getPairPrimaryLegDirection('H1', 2), 'Long');
+    assert.equal(getPairPrimaryLegDirection('H1', -2), 'Short');
+    assert.equal(getPairPrimaryLegDirection('H7', 2), 'Short');
+    assert.equal(getPairPrimaryLegDirection('H7', -2), 'Long');
+  });
+
+  it('requires the second-leg fill and source deviation; H7 also requires hedge ratio', () => {
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H1', direction: 'Pair / Spread', pairSecid: 'AFLT-FUT',
+      pairEntryPrice: null, plannedPairEntryPrice: 3_299, deviationValue: 2,
+    }) ?? '', /фактическая цена входа второй ноги/);
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H1', direction: 'Pair / Spread', pairSecid: 'AFLT-FUT',
+      pairEntryPrice: 3_300, plannedPairEntryPrice: 3_299, deviationValue: null,
+    }) ?? '', /исходное отклонение/);
+    assert.match(validatePairTradeEntry({
+      strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
+      pairEntryPrice: 250, plannedPairEntryPrice: 249, deviationValue: 2, primaryQuantity: 100, pairQuantity: 100,
+    }) ?? '', /hedge ratio/);
+    assert.equal(validatePairTradeEntry({
+      strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
+      pairEntryPrice: 250, plannedPairEntryPrice: 249, deviationValue: 2, hedgeRatio: 1.1,
+      primaryQuantity: 100, pairQuantity: 100,
+    }), null);
+  });
+});
+
+describe('Качество PnL парных сделок', () => {
+  it('does not call a pair trade exact without actual quantities for both legs', () => {
+    const base = {
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      pairEntryPrice: 10_000,
+      plannedPairEntryPrice: 10_050,
+      pairExitPrice: 9_800,
+      deviationValue: 2,
+    };
+    assert.equal(resolveTradePnlQuality(base), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({ ...base, primaryQuantity: 1_000 }), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({
+      ...base, primaryQuantity: 1_000, pairQuantity: 10, referenceNotionalRub: 100_000,
+    }), 'EXACT');
+    assert.equal(resolveTradePnlQuality({
+      ...base, primaryQuantity: 1_000, pairQuantity: 10,
+    }), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({
+      ...base, primaryQuantity: 1_000, pairQuantity: 10.5,
+    }), 'INCOMPLETE');
+  });
+
+  it('requires actual share quantities and hedge ratio for exact H7 PnL', () => {
+    const base = {
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      pairEntryPrice: 100,
+      plannedPairEntryPrice: 101,
+      pairExitPrice: 95,
+      deviationValue: 2,
+      hedgeRatio: 1,
+    };
+    assert.equal(resolveTradePnlQuality(base), 'INCOMPLETE');
+    assert.equal(resolveTradePnlQuality({
+      ...base, primaryQuantity: 100, pairQuantity: 100, referenceNotionalRub: 20_000,
+    }), 'EXACT');
+  });
+
+  it('calculates borrow funding from the actual short-leg notional', () => {
+    const actual = {
+      primaryLegNotionalRub: 80_000,
+      pairLegNotionalRub: 20_000,
+      referenceNotionalRub: 100_000,
+    };
+    assert.equal(computeTradeBorrowFraction('H7', 'Pair / Spread', 2, 1, actual), 0.8);
+    assert.equal(computeTradeBorrowFraction('H7', 'Pair / Spread', -2, 1, actual), 0.2);
+    assert.equal(computeTradeBorrowFraction('H1', 'Pair / Spread', -2, 1, actual), 0.8);
+    assert.equal(computeTradeBorrowFraction('H1', 'Pair / Spread', 2, 1, actual), 0);
+  });
+
+  it('weights H7 commissions by actual executed notionals rather than the target hedge ratio', () => {
+    const costs = calcTradeExecutionCosts({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      deviationValue: 2,
+      hedgeRatio: 1,
+      notionalRub: 100_000,
+      primaryLegNotionalRub: 80_000,
+      pairLegNotionalRub: 20_000,
+      commissionBuyBps: 2,
+      commissionSellBps: 4,
+      exchangeFeeBps: 3,
+      futuresContractFeeRub: 0,
+    });
+    assert.equal(costs.entryCommissionBps, 3.6);
+    assert.equal(costs.exitCommissionBps, 2.4);
+    assert.equal(costs.entryExchangeBps, 3);
+    assert.equal(costs.slippageLegsMultiplier, 1);
+  });
+
+  it('rejects zero exit prices for single and paired trades', () => {
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H2', direction: 'Long', entryPrice: 100, exitPrice: 0,
+    }), 0);
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 100, exitPrice: 105,
+      pairEntryPrice: 10_000, pairExitPrice: 0, deviationValue: 2,
+    }), 0);
+  });
+
+  it('calculates H1 realized PnL from actual shares and FORTS contracts', () => {
+    const positiveBasis = computeTradeGrossReturnRatio({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 110,
+      pairEntryPrice: 5_000,
+      pairExitPrice: 5_100,
+      deviationValue: 2,
+      primaryQuantity: 100,
+      pairQuantity: 2,
+      referenceNotionalRub: 10_000,
+    });
+    assert.ok(Math.abs(positiveBasis - 0.08) < 1e-12);
+
+    const negativeBasis = computeTradeGrossReturnRatio({
+      strategyCode: 'H1',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 90,
+      pairEntryPrice: 5_000,
+      pairExitPrice: 5_100,
+      deviationValue: -2,
+      primaryQuantity: 100,
+      pairQuantity: 2,
+      referenceNotionalRub: 10_000,
+    });
+    assert.ok(Math.abs(negativeBasis - 0.12) < 1e-12);
+  });
+
+  it('calculates H7 journal PnL from actual executed quantities when supplied', () => {
+    const ratio = computeTradeGrossReturnRatio({
+      strategyCode: 'H7',
+      direction: 'Pair / Spread',
+      entryPrice: 100,
+      exitPrice: 90,
+      pairEntryPrice: 50,
+      pairExitPrice: 55,
+      deviationValue: 2,
+      hedgeRatio: 1,
+      primaryQuantity: 100,
+      pairQuantity: 200,
+      referenceNotionalRub: 20_000,
+    });
+    // Primary short: +1,000 RUB; paired long: +1,000 RUB; total +10%.
+    assert.ok(Math.abs(ratio - 0.1) < 1e-12);
+  });
+});
 
 describe('Единая торговая бухгалтерия (tradeAccounting)', () => {
   it('считает стандартный линейный P&L для Short от начального номинала (100->50 = +50%, 100->150 = -50%)', () => {

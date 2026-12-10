@@ -277,16 +277,24 @@ export function PortfolioView() {
         return false;
       }
       if (tradeStratFilter !== 'ALL' && t.strategyCode !== tradeStratFilter) return false;
-      if (tradeOutcomeFilter === 'PROFIT' && (t.status !== 'CLOSED' || t.netPnlRub <= 0)) return false;
-      if (tradeOutcomeFilter === 'LOSS' && (t.status !== 'CLOSED' || t.netPnlRub > 0)) return false;
+      if (tradeOutcomeFilter === 'PROFIT' && (t.status !== 'CLOSED' || t.netPnlRub === null || t.netPnlRub <= 0)) return false;
+      if (tradeOutcomeFilter === 'LOSS' && (t.status !== 'CLOSED' || t.netPnlRub === null || t.netPnlRub >= 0)) return false;
       if (tradeOutcomeFilter === 'OPEN' && t.status !== 'OPEN') return false;
       return true;
     });
 
     return [...list].sort((a, b) => {
       if (tradeSort === 'entry_asc') return a.entryDate.localeCompare(b.entryDate) || a.id - b.id;
-      if (tradeSort === 'pnl_desc') return b.netPnlRub - a.netPnlRub;
-      if (tradeSort === 'pnl_asc') return a.netPnlRub - b.netPnlRub;
+      if (tradeSort === 'pnl_desc') {
+        if (a.netPnlRub === null) return b.netPnlRub === null ? 0 : 1;
+        if (b.netPnlRub === null) return -1;
+        return b.netPnlRub - a.netPnlRub;
+      }
+      if (tradeSort === 'pnl_asc') {
+        if (a.netPnlRub === null) return b.netPnlRub === null ? 0 : 1;
+        if (b.netPnlRub === null) return -1;
+        return a.netPnlRub - b.netPnlRub;
+      }
       return b.entryDate.localeCompare(a.entryDate) || b.id - a.id;
     });
   }, [result, tradeSearch, tradeStratFilter, tradeOutcomeFilter, tradeSort]);
@@ -338,7 +346,7 @@ export function PortfolioView() {
         t.slippageRub,
         t.fundingCostRub,
         t.netPnlRub,
-        t.netReturnPct.toFixed(2),
+        t.netReturnPct === null ? null : t.netReturnPct.toFixed(2),
         EXIT_REASON_LABELS[t.exitReason] ?? t.exitReason,
         t.status,
       ]
@@ -984,12 +992,14 @@ export function PortfolioView() {
                             </td>
                             <td
                               className={`py-2 px-3 text-right font-semibold whitespace-nowrap ${
-                                t.netPnlRub >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                                t.netPnlRub === null || t.netReturnPct === null
+                                  ? 'text-amber-700'
+                                  : t.netPnlRub >= 0 ? 'text-emerald-700' : 'text-rose-700'
                               }`}
                             >
-                              {t.netPnlRub >= 0 ? '+' : ''}
-                              {t.netPnlRub.toLocaleString('ru-RU')} ₽ ({t.netReturnPct >= 0 ? '+' : ''}
-                              {t.netReturnPct.toFixed(2)}%)
+                              {t.netPnlRub === null || t.netReturnPct === null
+                                ? 'Н/Д — PnL не подтверждён'
+                                : `${t.netPnlRub >= 0 ? '+' : ''}${t.netPnlRub.toLocaleString('ru-RU')} ₽ (${t.netReturnPct >= 0 ? '+' : ''}${t.netReturnPct.toFixed(2)}%)`}
                             </td>
                             <td className="py-2 px-3 font-sans whitespace-nowrap">
                               <span

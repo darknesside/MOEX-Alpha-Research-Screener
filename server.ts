@@ -38,6 +38,10 @@ import {
   calcTradeExecutionCosts,
   computeTradeBorrowFraction,
   computeTradeGrossReturnRatio,
+  getPairPrimaryLegDirection,
+  resolveTradePnlQuality,
+  validateH1PairPriceMovement,
+  validatePairTradeEntry,
 } from './src/engine/tradeAccounting.ts';
 import {
   type BarPoint,
@@ -1003,6 +1007,14 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     const notionalRub = Number(body.notionalRub);
     const signalId = body.signalId ? Number(body.signalId) : null;
     const pairSecid = body.pairSecid ? String(body.pairSecid).trim().slice(0, 40) : null;
+    const plannedPairEntryPrice = body.plannedPairEntryPrice != null ? Number(body.plannedPairEntryPrice) : null;
+    const pairEntryPrice = body.pairEntryPrice != null ? Number(body.pairEntryPrice) : null;
+    const primaryQuantity = body.primaryQuantity != null ? Number(body.primaryQuantity) : null;
+    const pairQuantity = body.pairQuantity != null ? Number(body.pairQuantity) : null;
+    const deviationValue = body.deviationValue != null ? Number(body.deviationValue) : null;
+    const hedgeRatio = body.hedgeRatio != null ? Number(body.hedgeRatio) : null;
+    const executionFields = ['primaryEntryAt', 'pairEntryAt'] as const;
+    const executionTimes = Object.fromEntries(executionFields.map((field) => [field, body[field] ? String(body[field]) : null]));
     const notes = String(body.notes ?? '').slice(0, 500);
 
     if (
@@ -1016,16 +1028,62 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
       !Number.isFinite(actualEntryPrice) ||
       actualEntryPrice <= 0 ||
       !Number.isFinite(notionalRub) ||
-      notionalRub < 1000
+      notionalRub < 1000 ||
+      (plannedPairEntryPrice !== null && (!Number.isFinite(plannedPairEntryPrice) || plannedPairEntryPrice <= 0)) ||
+      (pairEntryPrice !== null && (!Number.isFinite(pairEntryPrice) || pairEntryPrice <= 0)) ||
+      (primaryQuantity !== null && (!Number.isInteger(primaryQuantity) || primaryQuantity <= 0)) ||
+      (pairQuantity !== null && (!Number.isInteger(pairQuantity) || pairQuantity <= 0)) ||
+      ((primaryQuantity === null) !== (pairQuantity === null)) ||
+      executionFields.some((field) => executionTimes[field] !== null &&
+        (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(executionTimes[field]!) ||
+          !Number.isFinite(Date.parse(executionTimes[field]!))))
     ) {
       return res.status(400).json({ error: '╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╨┤╨╡╨╗╨║╨╕ ╨┤╨╗╤П ╨┤╨╜╨╡╨▓╨╜╨╕╨║╨░.' });
     }
+
+    const [sourceSignal] = Number.isInteger(signalId) && signalId! > 0
+      ? await db.select().from(screenerSignals).where(eq(screenerSignals.id, signalId!)).limit(1)
+      : [];
+    const signalMatchesTrade = sourceSignal &&
+      sourceSignal.secid === secid &&
+      sourceSignal.strategyCode === strategyCode &&
+      sourceSignal.direction === direction &&
+      (sourceSignal.pairSecid ?? null) === pairSecid;
+    const signalParams = signalMatchesTrade && sourceSignal.paramsSnapshot && typeof sourceSignal.paramsSnapshot === 'object'
+      ? sourceSignal.paramsSnapshot as Record<string, unknown>
+      : {};
+    const resolvedDeviationValue = deviationValue ?? (signalMatchesTrade ? sourceSignal.deviationValue : null);
+    const resolvedHedgeRatio = hedgeRatio ??
+      (typeof signalParams.hedgeRatio === 'number' && signalParams.hedgeRatio > 0 ? signalParams.hedgeRatio : null);
+    const pairEntryError = validatePairTradeEntry({
+      strategyCode, direction, pairSecid, pairEntryPrice, plannedPairEntryPrice,
+      deviationValue: resolvedDeviationValue, hedgeRatio: resolvedHedgeRatio,
+      primaryQuantity, pairQuantity,
+    });
+    if (pairEntryError) return res.status(400).json({ error: pairEntryError + ' Сделка не сохранена.' });
 
     const tariff = getBrokerTariff(brokerTariffId);
     const entryCosts = calcTradeExecutionCosts({
       strategyCode,
       direction,
-      contractNotionalRub: pairSecid && strategyCode === 'H1' ? actualEntryPrice : null,
+      deviationValue: resolvedDeviationValue ?? 0,
+      hedgeRatio: resolvedHedgeRatio,
+      contractNotionalRub: pairSecid && strategyCode === 'H1' ? pairEntryPrice : null,
+      ...(strategyCode === 'H1' && direction === 'Pair / Spread' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub,
+            spotNotionalRub: primaryQuantity * actualEntryPrice,
+            futuresNotionalRub: pairQuantity * (pairEntryPrice ?? 0),
+            futuresContractsCount: pairQuantity,
+          }
+        : {}),
+      ...(strategyCode === 'H7' && direction === 'Pair / Spread' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub,
+            primaryLegNotionalRub: primaryQuantity * actualEntryPrice,
+            pairLegNotionalRub: pairQuantity * (pairEntryPrice ?? 0),
+          }
+        : {}),
       commissionBuyBps: tariff.commissionBuyBps,
       commissionSellBps: tariff.commissionSellBps,
       exchangeFeeBps: tariff.exchangeFeeBps,
@@ -1033,12 +1091,26 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
     });
     const commissionRub = Number((notionalRub * (entryCosts.entryAllCommissionBps / 10000)).toFixed(2));
 
-    // Entry slippage vs planned open price (positive means worse fill)
+    // Entry slippage is measured against the actual direction of the primary pair leg.
+    const primaryDirection = direction === 'Pair / Spread'
+      ? getPairPrimaryLegDirection(strategyCode, resolvedDeviationValue ?? 0)
+      : direction;
     const rawSlipRatio =
-      direction === 'Short'
+      primaryDirection === 'Short'
         ? (plannedEntryPrice - actualEntryPrice) / plannedEntryPrice
         : (actualEntryPrice - plannedEntryPrice) / plannedEntryPrice;
-    const slippageRub = Number((notionalRub * rawSlipRatio * entryCosts.slippageLegsMultiplier).toFixed(2));
+    let entrySlippageRub = notionalRub * rawSlipRatio;
+    if (direction === 'Pair / Spread' && primaryQuantity !== null && pairQuantity !== null &&
+      pairEntryPrice !== null && plannedPairEntryPrice !== null) {
+      const pairDirection = primaryDirection === 'Long' ? 'Short' : 'Long';
+      const pairSlipRatio = pairDirection === 'Short'
+        ? (plannedPairEntryPrice - pairEntryPrice) / plannedPairEntryPrice
+        : (pairEntryPrice - plannedPairEntryPrice) / plannedPairEntryPrice;
+      entrySlippageRub =
+        primaryQuantity * actualEntryPrice * rawSlipRatio +
+        pairQuantity * pairEntryPrice * pairSlipRatio;
+    }
+    const slippageRub = Number(entrySlippageRub.toFixed(2));
 
     const [created] = await db
       .insert(paperTrades)
@@ -1053,6 +1125,15 @@ app.post('/api/paper-trades', attachWorkspace, async (req: WorkspaceRequest, res
         entryDate,
         plannedEntryPrice,
         actualEntryPrice,
+        plannedPairEntryPrice,
+        pairEntryPrice,
+        ...executionTimes,
+        primaryQuantity,
+        pairQuantity,
+        pairEntryPriceSource: pairEntryPrice !== null ? 'ACTUAL_CAPTURED' : null,
+        deviationValue: resolvedDeviationValue,
+        hedgeRatio: resolvedHedgeRatio,
+        pnlQuality: direction === 'Pair / Spread' ? 'INCOMPLETE' : 'EXACT',
         notionalRub,
         commissionRub,
         fundingCostRub: 0,
@@ -1095,13 +1176,41 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     }
 
     const actualExitPrice = Number(req.body?.actualExitPrice);
-    const pairExitPrice = req.body?.pairExitPrice ? Number(req.body.pairExitPrice) : null;
-    const pairEntryPrice = req.body?.pairEntryPrice ? Number(req.body.pairEntryPrice) : null;
+    const pairExitPrice = req.body?.pairExitPrice != null ? Number(req.body.pairExitPrice) : null;
+    const pairEntryPrice = req.body?.pairEntryPrice != null ? Number(req.body.pairEntryPrice) : existing.pairEntryPrice;
+    const plannedPairEntryPrice = req.body?.plannedPairEntryPrice != null
+      ? Number(req.body.plannedPairEntryPrice) : existing.plannedPairEntryPrice;
+    const primaryQuantity = req.body?.primaryQuantity != null ? Number(req.body.primaryQuantity) : existing.primaryQuantity;
+    const pairQuantity = req.body?.pairQuantity != null ? Number(req.body.pairQuantity) : existing.pairQuantity;
+    const deviationValue = req.body?.deviationValue != null ? Number(req.body.deviationValue) : existing.deviationValue;
+    const hedgeRatio = req.body?.hedgeRatio != null ? Number(req.body.hedgeRatio) : existing.hedgeRatio;
     const exitDate = String(req.body?.exitDate ?? new Date().toISOString().slice(0, 10));
+    const primaryExitAt = req.body?.primaryExitAt ? String(req.body.primaryExitAt) : existing.primaryExitAt;
+    const pairExitAt = req.body?.pairExitAt ? String(req.body.pairExitAt) : existing.pairExitAt;
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : existing.notes;
 
     if (!Number.isFinite(actualExitPrice) || actualExitPrice <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(exitDate)) {
       return res.status(400).json({ error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Г╤О ╤Д╨░╨║╤В╨╕╤З╨╡╤Б╨║╤Г╤О ╤Ж╨╡╨╜╤Г ╨╕ ╨┤╨░╤В╤Г ╨╖╨░╨║╤А╤Л╤В╨╕╤П.' });
+    }
+    if (existing.direction === 'Pair / Spread' &&
+      (!Number.isFinite(pairEntryPrice) || (pairEntryPrice ?? 0) <= 0 ||
+       !Number.isFinite(pairExitPrice) || (pairExitPrice ?? 0) <= 0)) {
+      return res.status(400).json({ error: 'Для закрытия парной сделки нужны фактические цены входа и выхода обеих ног.' });
+    }
+    if (existing.direction === 'Pair / Spread' && (
+      (plannedPairEntryPrice !== null && (!Number.isFinite(plannedPairEntryPrice) || plannedPairEntryPrice <= 0)) ||
+      (primaryQuantity !== null && (!Number.isInteger(primaryQuantity) || primaryQuantity <= 0)) ||
+      (pairQuantity !== null && (!Number.isInteger(pairQuantity) || pairQuantity <= 0)) ||
+      (deviationValue !== null && !Number.isFinite(deviationValue)) ||
+      (hedgeRatio !== null && (!Number.isFinite(hedgeRatio) || hedgeRatio <= 0))
+    )) {
+      return res.status(400).json({ error: 'Плановая цена, количества и hedge ratio должны быть положительными, а отклонение — числовым.' });
+    }
+    const executionTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/;
+    if ([primaryExitAt, pairExitAt].some((value) =>
+      value !== null && (!executionTimePattern.test(value) || !Number.isFinite(Date.parse(value)))
+    )) {
+      return res.status(400).json({ error: 'Время выхода должно быть ISO-8601 с часовым поясом.' });
     }
 
     const dataset = await loadMarketDataset();
@@ -1114,56 +1223,173 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
 
     const tariff = getBrokerTariff(existing.brokerTariffId);
     const isPair = existing.direction === 'Pair / Spread';
-    const exitCosts = calcTradeExecutionCosts({
+    const resolvedDeviationValue = deviationValue;
+    const resolvedHedgeRatio = hedgeRatio;
+    const entryCosts = calcTradeExecutionCosts({
       strategyCode: existing.strategyCode,
       direction: existing.direction,
-      contractNotionalRub: pairEntryPrice,
+      deviationValue: resolvedDeviationValue ?? 0,
+      hedgeRatio: resolvedHedgeRatio,
+      contractNotionalRub: existing.strategyCode === 'H1' ? pairEntryPrice : null,
+      ...(existing.strategyCode === 'H1' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub: existing.notionalRub,
+            spotNotionalRub: primaryQuantity * existing.actualEntryPrice,
+            futuresNotionalRub: pairQuantity * (pairEntryPrice ?? 0),
+            futuresContractsCount: pairQuantity,
+          }
+        : {}),
+      ...(existing.strategyCode === 'H7' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub: existing.notionalRub,
+            primaryLegNotionalRub: primaryQuantity * existing.actualEntryPrice,
+            pairLegNotionalRub: pairQuantity * (pairEntryPrice ?? 0),
+          }
+        : {}),
       commissionBuyBps: tariff.commissionBuyBps,
       commissionSellBps: tariff.commissionSellBps,
       exchangeFeeBps: tariff.exchangeFeeBps,
       futuresContractFeeRub: tariff.futuresContractFeeRub,
     });
+    const exitCosts = calcTradeExecutionCosts({
+      strategyCode: existing.strategyCode,
+      direction: existing.direction,
+      deviationValue: resolvedDeviationValue ?? 0,
+      hedgeRatio: resolvedHedgeRatio,
+      contractNotionalRub: existing.strategyCode === 'H1' ? pairExitPrice : pairEntryPrice,
+      ...(existing.strategyCode === 'H1' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub: existing.notionalRub,
+            spotNotionalRub: primaryQuantity * actualExitPrice,
+            futuresNotionalRub: pairQuantity * (pairExitPrice ?? 0),
+            futuresContractsCount: pairQuantity,
+          }
+        : {}),
+      ...(existing.strategyCode === 'H7' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub: existing.notionalRub,
+            primaryLegNotionalRub: primaryQuantity * actualExitPrice,
+            pairLegNotionalRub: pairQuantity * (pairExitPrice ?? 0),
+          }
+        : {}),
+      commissionBuyBps: tariff.commissionBuyBps,
+      commissionSellBps: tariff.commissionSellBps,
+      exchangeFeeBps: tariff.exchangeFeeBps,
+      futuresContractFeeRub: tariff.futuresContractFeeRub,
+    });
+    const entryCommRub = existing.notionalRub * (entryCosts.entryAllCommissionBps / 10000);
     const exitCommRub = existing.notionalRub * (exitCosts.exitAllCommissionBps / 10000);
-    const totalCommissionRub = Number((existing.commissionRub + exitCommRub).toFixed(2));
+    const totalCommissionRub = Number((entryCommRub + exitCommRub).toFixed(2));
 
     const calDays = Math.max(
       1,
       Math.round((Date.parse(`${exitDate}T00:00:00Z`) - Date.parse(`${existing.entryDate}T00:00:00Z`)) / 86400_000)
     );
-    const borrowFraction = computeTradeBorrowFraction(existing.strategyCode, existing.direction, 0);
+    const borrowFraction = computeTradeBorrowFraction(
+      existing.strategyCode,
+      existing.direction,
+      resolvedDeviationValue ?? 0,
+      resolvedHedgeRatio,
+      isPair && primaryQuantity !== null && pairQuantity !== null && pairEntryPrice !== null
+        ? {
+            primaryLegNotionalRub: primaryQuantity * existing.actualEntryPrice,
+            pairLegNotionalRub: pairQuantity * pairEntryPrice,
+            referenceNotionalRub: existing.notionalRub,
+          }
+        : undefined,
+    );
     const fundingCostRub =
       borrowFraction > 0
         ? Number((existing.notionalRub * (fundingRateAnnualPct / 100) * (calDays / 365) * borrowFraction).toFixed(2))
         : 0;
 
-    let grossReturnRatio = 0;
-    if (isPair && (!pairEntryPrice || !pairExitPrice || pairEntryPrice <= 0 || pairExitPrice <= 0)) {
-      grossReturnRatio = actualExitPrice / existing.actualEntryPrice - 1;
-    } else {
-      grossReturnRatio = computeTradeGrossReturnRatio({
-        strategyCode: existing.strategyCode,
-        direction: existing.direction,
-        entryPrice: existing.actualEntryPrice,
-        exitPrice: actualExitPrice,
-        pairEntryPrice,
-        pairExitPrice,
-      });
-    }
+    let pnlQuality = resolveTradePnlQuality({
+      strategyCode: existing.strategyCode,
+      direction: existing.direction,
+      pairEntryPrice,
+      plannedPairEntryPrice,
+      pairExitPrice,
+      deviationValue: resolvedDeviationValue,
+      hedgeRatio: resolvedHedgeRatio,
+      primaryQuantity,
+      pairQuantity,
+      referenceNotionalRub: existing.notionalRub,
+    });
+    if (pnlQuality === 'EXACT' && validateH1PairPriceMovement({
+      strategyCode: existing.strategyCode,
+      direction: existing.direction,
+      entryPrice: existing.actualEntryPrice,
+      exitPrice: actualExitPrice,
+      pairEntryPrice,
+      pairExitPrice,
+    })) pnlQuality = 'INCOMPLETE';
 
-    const grossPnlRub = existing.notionalRub * grossReturnRatio;
-    const netPnlRub = Number((grossPnlRub - totalCommissionRub - fundingCostRub - existing.slippageRub).toFixed(2));
-    const netReturnPct = Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
+    const grossReturnRatio = pnlQuality === 'EXACT' ? computeTradeGrossReturnRatio({
+      strategyCode: existing.strategyCode,
+      direction: existing.direction,
+      entryPrice: existing.actualEntryPrice,
+      exitPrice: actualExitPrice,
+      pairEntryPrice,
+      pairExitPrice,
+      deviationValue: resolvedDeviationValue ?? 0,
+      hedgeRatio: resolvedHedgeRatio,
+      ...(isPair && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            primaryQuantity,
+            pairQuantity,
+            spotQuantity: primaryQuantity,
+            futuresContractsCount: pairQuantity,
+            referenceNotionalRub: existing.notionalRub,
+          }
+        : {}),
+    }) : null;
+    let resolvedSlippageRub = existing.slippageRub;
+    if (isPair && plannedPairEntryPrice !== null && pairEntryPrice !== null &&
+      primaryQuantity !== null && pairQuantity !== null &&
+      Number.isFinite(deviationValue) &&
+      plannedPairEntryPrice > 0 && pairEntryPrice > 0 &&
+      Number.isInteger(primaryQuantity) && primaryQuantity > 0 &&
+      Number.isInteger(pairQuantity) && pairQuantity > 0) {
+      const primaryDirection = getPairPrimaryLegDirection(existing.strategyCode, deviationValue!);
+      const primarySlip = primaryDirection === 'Short'
+        ? (existing.plannedEntryPrice - existing.actualEntryPrice) / existing.plannedEntryPrice
+        : (existing.actualEntryPrice - existing.plannedEntryPrice) / existing.plannedEntryPrice;
+      const pairDirection = primaryDirection === 'Long' ? 'Short' : 'Long';
+      const pairSlip = pairDirection === 'Short'
+        ? (plannedPairEntryPrice - pairEntryPrice) / plannedPairEntryPrice
+        : (pairEntryPrice - plannedPairEntryPrice) / plannedPairEntryPrice;
+      resolvedSlippageRub = Number((
+        primaryQuantity * existing.actualEntryPrice * primarySlip +
+        pairQuantity * pairEntryPrice * pairSlip
+      ).toFixed(2));
+    }
+    const netPnlRub = grossReturnRatio === null ? null : Number((
+      existing.notionalRub * grossReturnRatio - totalCommissionRub - fundingCostRub - resolvedSlippageRub
+    ).toFixed(2));
+    const netReturnPct = netPnlRub === null ? null : Number(((netPnlRub / existing.notionalRub) * 100).toFixed(3));
 
     const [updated] = await db
       .update(paperTrades)
       .set({
         actualExitPrice,
+        pairEntryPrice,
+        plannedPairEntryPrice,
+        pairEntryPriceSource: pairEntryPrice !== null ? 'ACTUAL_CAPTURED' : existing.pairEntryPriceSource,
+        primaryQuantity,
+        pairQuantity,
+        deviationValue,
+        hedgeRatio,
+        pairExitPrice,
+        slippageRub: resolvedSlippageRub,
+        primaryExitAt,
+        pairExitAt,
         plannedExitPrice: actualExitPrice,
         exitDate,
         commissionRub: totalCommissionRub,
         fundingCostRub,
         netPnlRub,
         netReturnPct,
+        pnlQuality,
         status: 'CLOSED',
         notes,
         closedAt: new Date(),

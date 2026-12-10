@@ -152,6 +152,12 @@ export function SignalCardModal({
   const [paperOpen, setPaperOpen] = useState(false);
   const [paperNotional, setPaperNotional] = useState(500000);
   const [paperPrice, setPaperPrice] = useState<number>(0);
+  const [paperPairPrice, setPaperPairPrice] = useState('');
+  const [paperPlannedPairPrice, setPaperPlannedPairPrice] = useState('');
+  const [paperPrimaryEntryAt, setPaperPrimaryEntryAt] = useState('');
+  const [paperPairEntryAt, setPaperPairEntryAt] = useState('');
+  const [paperPrimaryQuantity, setPaperPrimaryQuantity] = useState('');
+  const [paperPairQuantity, setPaperPairQuantity] = useState('');
   const [paperNotes, setPaperNotes] = useState('');
   const [paperSaving, setPaperSaving] = useState(false);
   const [paperFeedback, setPaperFeedback] = useState<string | null>(null);
@@ -171,6 +177,8 @@ export function SignalCardModal({
         if (!cancelled) {
           setData(res);
           setPaperPrice(res.signal.plannedEntryPrice || res.signal.closePrice);
+          setPaperPairPrice('');
+          setPaperPlannedPairPrice('');
         }
       })
       .catch((err) => {
@@ -186,6 +194,30 @@ export function SignalCardModal({
 
   const handleBookPaperTrade = async () => {
     if (!data) return;
+    const pairEntryPrice = data.signal.pairSecid ? Number(paperPairPrice) : null;
+    const plannedPairEntryPrice = data.signal.pairSecid ? Number(paperPlannedPairPrice) : null;
+    const rawHedgeRatio = data.signal.paramsSnapshot.hedgeRatio;
+    const hedgeRatio = typeof rawHedgeRatio === 'number' ? rawHedgeRatio : null;
+    if (data.signal.pairSecid && (!Number.isFinite(pairEntryPrice) || pairEntryPrice! <= 0)) {
+      setPaperFeedback(`Укажите фактическую цену входа второй ноги ${data.signal.pairSecid}.`);
+      return;
+    }
+    if (data.signal.pairSecid && (!Number.isFinite(plannedPairEntryPrice) || plannedPairEntryPrice! <= 0)) {
+      setPaperFeedback(`Укажите плановую цену входа второй ноги ${data.signal.pairSecid} для расчёта проскальзывания.`);
+      return;
+    }
+    if (data.signal.strategyCode === 'H7' && (!hedgeRatio || hedgeRatio <= 0)) {
+      setPaperFeedback('В данных сигнала H7 отсутствует коэффициент хеджирования. Сначала обновите сигналы после новой версии.');
+      return;
+    }
+    if (data.signal.pairSecid && (
+      !paperPrimaryQuantity || !paperPairQuantity ||
+      !Number.isInteger(Number(paperPrimaryQuantity)) || Number(paperPrimaryQuantity) <= 0 ||
+      !Number.isInteger(Number(paperPairQuantity)) || Number(paperPairQuantity) <= 0
+    )) {
+      setPaperFeedback('Для точного PnL укажите фактическое целое количество обеих ног.');
+      return;
+    }
     setPaperSaving(true);
     setPaperFeedback(null);
     try {
@@ -202,6 +234,14 @@ export function SignalCardModal({
           entryDate: data.signal.plannedEntryDate,
           plannedEntryPrice: data.signal.plannedEntryPrice || data.signal.closePrice,
           actualEntryPrice: paperPrice,
+          ...(pairEntryPrice !== null ? { pairEntryPrice } : {}),
+          ...(plannedPairEntryPrice !== null ? { plannedPairEntryPrice } : {}),
+          ...(paperPrimaryEntryAt ? { primaryEntryAt: `${paperPrimaryEntryAt}:00+03:00` } : {}),
+          ...(paperPairEntryAt ? { pairEntryAt: `${paperPairEntryAt}:00+03:00` } : {}),
+          ...(paperPrimaryQuantity ? { primaryQuantity: Number(paperPrimaryQuantity) } : {}),
+          ...(paperPairQuantity ? { pairQuantity: Number(paperPairQuantity) } : {}),
+          ...(data.signal.pairSecid ? { deviationValue: data.signal.deviationValue } : {}),
+          ...(hedgeRatio !== null ? { hedgeRatio } : {}),
           notionalRub: paperNotional,
           notes: paperNotes,
         }),
@@ -398,6 +438,50 @@ export function SignalCardModal({
                         className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono"
                       />
                     </label>
+                    {data.signal.pairSecid && (
+                      <label>
+                        <span className="text-slate-600 block mb-1">Плановая цена входа {data.signal.pairSecid} (₽)</span>
+                        <input type="number" min="0.000001" step="0.01" value={paperPlannedPairPrice}
+                          onChange={(e) => setPaperPlannedPairPrice(e.target.value)}
+                          placeholder="Для оценки проскальзывания"
+                          className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" required />
+                      </label>
+                    )}
+                    {data.signal.pairSecid && (
+                      <label>
+                        <span className="text-slate-600 block mb-1">Фактическая цена входа {data.signal.pairSecid} (₽)</span>
+                        <input type="number" min="0.000001" step="0.01" value={paperPairPrice}
+                          onChange={(e) => setPaperPairPrice(e.target.value)}
+                          placeholder="Обязательно для парной сделки"
+                          className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" required />
+                      </label>
+                    )}
+                    <label>
+                      <span className="text-slate-600 block mb-1">Время входа {data.signal.secid} (МСК, необязательно)</span>
+                      <input type="datetime-local" value={paperPrimaryEntryAt}
+                        onChange={(e) => setPaperPrimaryEntryAt(e.target.value)}
+                        className="w-full border border-slate-300 rounded px-2 py-1.5" />
+                    </label>
+                    {data.signal.pairSecid && <>
+                      <label>
+                        <span className="text-slate-600 block mb-1">Время входа {data.signal.pairSecid} (МСК)</span>
+                        <input type="datetime-local" value={paperPairEntryAt}
+                          onChange={(e) => setPaperPairEntryAt(e.target.value)}
+                          className="w-full border border-slate-300 rounded px-2 py-1.5" />
+                      </label>
+                      <label>
+                        <span className="text-slate-600 block mb-1">Количество {data.signal.secid} (акции)</span>
+                        <input type="number" min="1" step="1" required value={paperPrimaryQuantity}
+                          onChange={(e) => setPaperPrimaryQuantity(e.target.value)}
+                          className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+                      </label>
+                      <label>
+                        <span className="text-slate-600 block mb-1">Количество {data.signal.pairSecid} (контракты / шт.)</span>
+                        <input type="number" min="1" step="1" required value={paperPairQuantity}
+                          onChange={(e) => setPaperPairQuantity(e.target.value)}
+                          className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+                      </label>
+                    </>}
                     <label>
                       <span className="text-slate-600 block mb-1">Заметка</span>
                       <input

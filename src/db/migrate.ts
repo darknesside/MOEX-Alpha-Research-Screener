@@ -159,6 +159,59 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0004_futures_contract_provenance.sql');
     }
 
+    const pairExecutionState = await client.query<{
+      execution_columns: number;
+      nullable_pnl_columns: number;
+      execution_constraints: number;
+    }>(
+      `SELECT
+         (
+           SELECT COUNT(*)::int
+           FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND table_name = 'paper_trades'
+             AND column_name = ANY(ARRAY[
+               'planned_pair_entry_price', 'pair_entry_price', 'pair_exit_price',
+               'primary_entry_at', 'pair_entry_at', 'primary_exit_at', 'pair_exit_at',
+               'primary_quantity', 'pair_quantity', 'pair_entry_price_source',
+               'pnl_quality', 'deviation_value', 'hedge_ratio'
+             ]::text[])
+         ) AS execution_columns,
+         (
+           SELECT COUNT(*)::int
+           FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND table_name = 'paper_trades'
+             AND column_name = ANY(ARRAY['net_pnl_rub', 'net_return_pct']::text[])
+             AND is_nullable = 'YES'
+         ) AS nullable_pnl_columns,
+         (
+           SELECT COUNT(*)::int
+           FROM pg_constraint
+           WHERE conrelid = to_regclass('public.paper_trades')
+             AND conname = ANY(ARRAY[
+               'paper_trades_pnl_quality_check',
+               'paper_trades_pair_prices_positive_check',
+               'paper_trades_pair_quantities_positive_check'
+             ]::text[])
+         ) AS execution_constraints`,
+    );
+    const pairState = pairExecutionState.rows[0];
+    const pairExecutionReady =
+      pairState?.execution_columns === 13 &&
+      pairState?.nullable_pnl_columns === 2 &&
+      pairState?.execution_constraints === 3;
+    if (!pairExecutionReady) {
+      const pairExecutionSql = await readFile(
+        new URL('./migrations/0005_paper_trade_pair_execution_accounting.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(pairExecutionSql);
+      console.info('Applied database migration: 0005_paper_trade_pair_execution_accounting.sql');
+    } else {
+      console.info('Database migration already applied: 0005_paper_trade_pair_execution_accounting.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
