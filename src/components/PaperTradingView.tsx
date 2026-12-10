@@ -64,6 +64,13 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
     }
     const pEntry = pairEntryInput ? Number(pairEntryInput) : undefined;
     const pExit = pairExitInput ? Number(pairExitInput) : undefined;
+    const closingTrade = trades.find((trade) => trade.id === id);
+    if (closingTrade?.direction === 'Pair / Spread' &&
+      ((closingTrade.pairEntryPrice == null && (!pEntry || !Number.isFinite(pEntry) || pEntry <= 0)) ||
+       (!pExit || !Number.isFinite(pExit) || pExit <= 0))) {
+      setTradeMsg('Для закрытия парной сделки укажите фактические цены входа и выхода второй ноги.');
+      return;
+    }
     setTradeMsg(null);
     try {
       await apiFetch(`/api/paper-trades/${id}`, {
@@ -280,11 +287,14 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right font-semibold ${
-                          tr.netPnlRub >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          tr.netPnlRub === null || tr.netReturnPct === null
+                            ? 'text-amber-700'
+                            : tr.netPnlRub >= 0 ? 'text-emerald-700' : 'text-rose-700'
                         }`}
                       >
-                        {tr.netPnlRub >= 0 ? '+' : ''}
-                        {Math.round(tr.netPnlRub).toLocaleString('ru-RU')} ₽ ({tr.netReturnPct.toFixed(2)}%)
+                        {tr.netPnlRub === null || tr.netReturnPct === null
+                          ? 'Н/Д · неполный PnL'
+                          : `${tr.netPnlRub >= 0 ? '+' : ''}${Math.round(tr.netPnlRub).toLocaleString('ru-RU')} ₽ (${tr.netReturnPct.toFixed(2)}%)`}
                       </td>
                       <td className="py-2.5 px-3 text-right font-sans whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
@@ -339,7 +349,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                     step="0.01"
                                     value={pairEntryInput}
                                     onChange={(e) => setPairEntryInput(e.target.value)}
-                                    placeholder="опц."
+                                    placeholder="обязательно"
                                     className="w-20 border border-slate-300 rounded px-2 py-1 font-mono bg-white"
                                   />
                                 </label>
