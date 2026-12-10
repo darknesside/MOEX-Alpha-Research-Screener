@@ -398,6 +398,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                 <label className="inline-flex items-center gap-1.5">
                                   <span>Плановая цена {tr.pairSecid}:</span>
                                   <input type="number" step="0.01" value={plannedPairEntryInput}
+                                    required
                                     onChange={(e) => setPlannedPairEntryInput(e.target.value)}
                                     className="w-24 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
                                 </label>
@@ -407,6 +408,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                     type="number"
                                     step="0.01"
                                     value={pairEntryInput}
+                                    required
                                     onChange={(e) => setPairEntryInput(e.target.value)}
                                     placeholder="обязательно"
                                     className="w-20 border border-slate-300 rounded px-2 py-1 font-mono bg-white"
@@ -419,7 +421,8 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                     step="0.01"
                                     value={pairExitInput}
                                     onChange={(e) => setPairExitInput(e.target.value)}
-                                    placeholder="опц."
+                                    placeholder="обязательно"
+                                    required
                                     className="w-20 border border-slate-300 rounded px-2 py-1 font-mono bg-white"
                                   />
                                 </label>
