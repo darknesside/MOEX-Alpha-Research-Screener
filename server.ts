@@ -1373,9 +1373,9 @@ async function startServer() {
   await runDatabaseMigrations();
 
   const port = Number(process.env.PORT ?? 3000);
-  // Bind to loopback by default, even when PORT is set in a local .env file.
-  // Hosted previews must opt in explicitly with HOST=0.0.0.0.
-  const host = process.env.HOST ?? '127.0.0.1';
+  // Bind local installations to loopback even when PORT is set.
+  // Hosted deployments must explicitly set HOST=0.0.0.0 behind their trusted proxy.
+  const host = process.env.HOST?.trim() || '127.0.0.1';
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
