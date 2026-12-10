@@ -39,5 +39,5 @@ export async function updateScreenerSettings(
     })
     .returning();
 
-  return { includeArchivedStrategies: row.includeArchivedStrategies };
+  return { includeArchivedStrategies: row?.includeArchivedStrategies ?? input.includeArchivedStrategies };
 }
