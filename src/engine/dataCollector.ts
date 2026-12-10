@@ -1534,10 +1534,41 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
   const futSpecs = UNIVERSE_SPECS.filter(
     (spec) => spec.assetType === 'future' && spec.futPrefix && spec.underlyingSecid && minuteUnderlyings.has(spec.underlyingSecid)
   );
-  const [spotBars, futureBars] = await Promise.all([
-    fetchMinuteIntradayCandles(equitySpecs.map((spec) => spec.secid), lookbackDays),
-    fetchMinuteSingleStockFuturesCandles(futSpecs, lookbackDays),
-  ]);
+  let spotBars: Array<typeof marketBars.$inferInsert>;
+  let futureBars: Array<typeof marketBars.$inferInsert>;
+  try {
+    [spotBars, futureBars] = await Promise.all([
+      fetchMinuteIntradayCandles(equitySpecs.map((spec) => spec.secid), lookbackDays),
+      fetchMinuteSingleStockFuturesCandles(futSpecs, lookbackDays),
+    ]);
+    if (spotBars.length === 0) {
+      throw new Error('MOEX returned zero equity minute bars for the configured H1 universe');
+    }
+    if (futureBars.length === 0) {
+      throw new Error('MOEX returned zero futures minute bars for the configured H1 universe');
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    try {
+      await db.insert(ingestionLogs).values({
+        sourceCode: 'MOEX_ISS_TQBR',
+        runType: 'MINUTE_SYNC',
+        startedAt,
+        finishedAt: new Date(),
+        recordsFetched: 0,
+        recordsInserted: 0,
+        duplicatesSkipped: 0,
+        warningsCount: 0,
+        errorsCount: 1,
+        status: 'FAILED',
+        summary: `MOEX ISS 1m: ошибка загрузки — ${message}`,
+        errorDetails: [{ message }],
+      });
+    } catch (logError) {
+      console.error('[MOEX] Failed to persist minute sync error log:', logError);
+    }
+    throw error;
+  }
   const bars = [...spotBars, ...futureBars];
   let inserted = 0;
   let duplicates = 0;
