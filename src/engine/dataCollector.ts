@@ -30,8 +30,9 @@ import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
 
 /**
- * Заполняет provenance у уже существующих непрерывных фьючерсных баров.
- * Цены и остальные поля исторической записи не перезаписываются.
+ * Reconciles existing continuous-futures bars with the selected actual contract.
+ * When a corrected roll decision changes contract_secid, refresh the OHLCV too;
+ * otherwise an old same-day turnover decision would survive ON CONFLICT DO NOTHING.
  */
 async function backfillFuturesContractProvenance(
   bars: Array<typeof marketBars.$inferInsert>,
@@ -40,16 +41,35 @@ async function backfillFuturesContractProvenance(
   let updated = 0;
   for (let i = 0; i < rows.length; i += 500) {
     const chunk = rows.slice(i, i + 500);
-    const values = chunk.map((bar) => sql`(${bar.secid}, ${bar.tradeDate}, ${bar.timeframe ?? '1d'}, ${bar.contractSecid})`);
+    const values = chunk.map((bar) => sql`(
+      ${bar.secid}, ${bar.tradeDate}, ${bar.timeframe ?? '1d'}, ${bar.contractSecid},
+      ${bar.open}, ${bar.high}, ${bar.low}, ${bar.close}, ${bar.adjClose},
+      ${bar.volume}, ${bar.turnoverRub}, ${bar.openInterest ?? null},
+      ${bar.isValid ?? true}, ${bar.qualityFlag ?? 'OK'}
+    )`);
     const result = await db.execute(sql`
       UPDATE market_bars AS target
-      SET contract_secid = incoming.contract_secid
-      FROM (VALUES ${sql.join(values, sql`, `)}) AS incoming(secid, trade_date, timeframe, contract_secid)
+      SET contract_secid = incoming.contract_secid,
+          open = incoming.open,
+          high = incoming.high,
+          low = incoming.low,
+          close = incoming.close,
+          adj_close = incoming.adj_close,
+          volume = incoming.volume,
+          turnover_rub = incoming.turnover_rub,
+          open_interest = incoming.open_interest,
+          is_valid = incoming.is_valid,
+          quality_flag = incoming.quality_flag,
+          fetched_at = NOW()
+      FROM (VALUES ${sql.join(values, sql`, `)}) AS incoming(
+        secid, trade_date, timeframe, contract_secid, open, high, low, close,
+        adj_close, volume, turnover_rub, open_interest, is_valid, quality_flag
+      )
       WHERE target.secid = incoming.secid
         AND target.trade_date = incoming.trade_date
         AND target.timeframe = incoming.timeframe
-        AND target.contract_secid IS NULL
         AND incoming.contract_secid IS NOT NULL
+        AND target.contract_secid IS DISTINCT FROM incoming.contract_secid
     `);
     updated += Number(result.rowCount ?? 0);
   }
