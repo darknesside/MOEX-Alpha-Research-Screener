@@ -548,6 +548,32 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
       skipDividendCutoffDays: 2,
     };
 
+    // A signal on the penultimate available session must still be executable
+    // when its one-session holding period exits on the final available close.
+    const finalSessionTrades = runCanonicalBacktestTrades(ds, {
+      strategyCode: 'H1',
+      params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 1, minTurnoverRub: 300_000_000, skipDividendCutoffDays: 2 },
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[36],
+      trainEndDate: ds.allDates[25],
+      commissionBuyBps: 0,
+      commissionSellBps: 0,
+      exchangeFeeBps: 0,
+      futuresContractFeeRub: 0,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 0,
+      slippageModel: 'fixed',
+      slippageBps: 0,
+    });
+    assert.ok(
+      finalSessionTrades.some((trade) =>
+        trade.signalDate === ds.allDates[35] &&
+        trade.entryDate === ds.allDates[36] &&
+        trade.exitDate === ds.allDates[36]
+      ),
+      'последняя доступная сессия должна учитываться как допустимая дата выхода'
+    );
+
     const btTrades = runCanonicalBacktestTrades(ds, {
       strategyCode: 'H1',
       params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 10, minTurnoverRub: 300_000_000, skipDividendCutoffDays: 2 },
