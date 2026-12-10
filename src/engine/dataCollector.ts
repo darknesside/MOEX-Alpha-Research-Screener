@@ -109,6 +109,12 @@ async function backfillFuturesContractProvenance(
         AND target.trade_date = incoming.trade_date
         AND target.timeframe = incoming.timeframe
         AND incoming.contract_secid IS NOT NULL
+        -- A NOT VALID CHECK is enforced on every updated row too. Do not let
+        -- provenance backfill attempt to rewrite legacy rows with invalid adj_close.
+        AND incoming.adj_close > 0
+        AND incoming.adj_close <> 'NaN'::double precision
+        AND incoming.adj_close <> 'Infinity'::double precision
+        AND incoming.adj_close <> '-Infinity'::double precision
         AND (
           target.contract_secid IS DISTINCT FROM incoming.contract_secid
           OR target.open IS DISTINCT FROM incoming.open
