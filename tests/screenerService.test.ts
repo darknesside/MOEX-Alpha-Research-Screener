@@ -9,6 +9,9 @@ import {
   resolveTickerHistoricalEvidence,
   resolveTickerVerificationStatus,
   resolveSignalStrategyStatus,
+  isResearchOnlyStrategy,
+  shouldEvaluateScreenerStrategy,
+  resolveScreenerVerificationStatus,
 } from '../src/engine/screenerService.ts';
 
 describe('Формирование Telegram-сводки (screenerService)', () => {
@@ -69,6 +72,47 @@ describe('Формирование Telegram-сводки (screenerService)', () 
     const empty = buildTelegramDigestText(sampleSignals, 95, true, 18.0);
     assert.ok(empty.includes('Сигналов с силой ≥ 95 (OOS Confirmed) не найдено.'));
     assert.ok(empty.includes('18.00%'));
+  });
+});
+
+
+describe('Переключатель исследовательских стратегий', () => {
+  const active = { isClosed: false, status: 'Monitoring' };
+  const closed = { isClosed: true, status: 'Archived' };
+  const archivedByStatus = { isClosed: false, status: 'Archived' };
+
+  it('оставляет операционные стратегии доступными при выключенном и включённом режиме', () => {
+    assert.equal(shouldEvaluateScreenerStrategy(active, false), true);
+    assert.equal(shouldEvaluateScreenerStrategy(active, true), true);
+  });
+
+  it('не оценивает закрытые/архивные гипотезы по умолчанию и включает их только по opt-in', () => {
+    assert.equal(isResearchOnlyStrategy(closed), true);
+    assert.equal(shouldEvaluateScreenerStrategy(closed, false), false);
+    assert.equal(shouldEvaluateScreenerStrategy(closed, true), true);
+    assert.equal(shouldEvaluateScreenerStrategy(archivedByStatus, false), false);
+    assert.equal(shouldEvaluateScreenerStrategy(archivedByStatus, true), true);
+  });
+
+  it('не изменяет lifecycle-метаданные стратегии при вычислении исследовательского режима', () => {
+    const immutable = Object.freeze({ isClosed: true, status: 'Archived', closedReason: 'Negative OOS' });
+    assert.equal(shouldEvaluateScreenerStrategy(immutable, true), true);
+    assert.deepEqual(immutable, { isClosed: true, status: 'Archived', closedReason: 'Negative OOS' });
+  });
+
+  it('никогда не повышает исследовательский сигнал до Promising/OOS Confirmed', () => {
+    const evidence = resolveTickerHistoricalEvidence(
+      { tradesCount: 20, meanTradeReturnPct: 2.1, winRatePct: 70 },
+      { tradesCount: 100, meanTradeReturnPct: 1.2, winRatePct: 65 }
+    );
+    assert.equal(resolveScreenerVerificationStatus(true, 'OOS Confirmed', evidence), 'Research only');
+    assert.equal(resolveScreenerVerificationStatus(false, 'OOS Confirmed', evidence), 'OOS Confirmed');
+  });
+
+  it('исключает исследовательские сигналы из Telegram-дайджеста', () => {
+    const researchSignal = { ...sampleSignals[0], secid: 'RESEARCH_ONLY', researchOnly: true };
+    const digest = buildTelegramDigestText([...sampleSignals, researchSignal], 0, false);
+    assert.equal(digest.includes('RESEARCH_ONLY'), false);
   });
 });
 
