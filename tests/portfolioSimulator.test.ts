@@ -209,6 +209,15 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       false,
       'A present but invalid second-leg bar is not an executable exit price'
     );
+
+    const nonFiniteSpot = makeBar(date, 280);
+    nonFiniteSpot.adjClose = Number.NaN;
+    ds.barBySecidDate.get('SBER')!.set(date, nonFiniteSpot);
+    assert.equal(
+      hasCompletePortfolioExitBars(ds, 'H2', 'SBER', null, date),
+      false,
+      'A bar with a non-finite adjusted close is not an executable exit price'
+    );
   });
 
   it('excludes the unfinished current session from intraday-exit slippage estimates', () => {
