@@ -346,6 +346,25 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               Закрыть
                             </button>
                           )}
+                          {tr.status === 'CLOSED' && tr.pnlQuality === 'INCOMPLETE' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setClosingId(closingId === tr.id ? null : tr.id);
+                                setExitPriceInput(String(tr.actualExitPrice ?? tr.actualEntryPrice));
+                                setPairEntryInput(tr.pairEntryPrice == null ? '' : String(tr.pairEntryPrice));
+                                setPlannedPairEntryInput(tr.plannedPairEntryPrice == null ? '' : String(tr.plannedPairEntryPrice));
+                                setPairExitInput(tr.pairExitPrice == null ? '' : String(tr.pairExitPrice));
+                                setPrimaryQuantityInput(tr.primaryQuantity == null ? '' : String(tr.primaryQuantity));
+                                setPairQuantityInput(tr.pairQuantity == null ? '' : String(tr.pairQuantity));
+                                setDeviationInput(tr.deviationValue == null ? '' : String(tr.deviationValue));
+                                setHedgeRatioInput(tr.hedgeRatio == null ? '' : String(tr.hedgeRatio));
+                              }}
+                              className="text-amber-700 hover:text-amber-900 font-medium"
+                            >
+                              Уточнить PnL
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleDeleteTrade(tr.id)}
@@ -377,6 +396,12 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                             {tr.direction === 'Pair / Spread' && tr.pairSecid && (
                               <>
                                 <label className="inline-flex items-center gap-1.5">
+                                  <span>Плановая цена {tr.pairSecid}:</span>
+                                  <input type="number" step="0.01" value={plannedPairEntryInput}
+                                    onChange={(e) => setPlannedPairEntryInput(e.target.value)}
+                                    className="w-24 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+                                </label>
+                                <label className="inline-flex items-center gap-1.5">
                                   <span>Вход {tr.pairSecid}:</span>
                                   <input
                                     type="number"
@@ -400,6 +425,34 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                                 </label>
                               </>
                             )}
+                            {tr.direction === 'Pair / Spread' && tr.pairSecid && <>
+                              <label className="inline-flex items-center gap-1.5">
+                                <span>Кол-во {tr.secid}:</span>
+                                <input type="number" min="1" step="1" value={primaryQuantityInput}
+                                  onChange={(e) => setPrimaryQuantityInput(e.target.value)}
+                                  className="w-20 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+                              </label>
+                              <label className="inline-flex items-center gap-1.5">
+                                <span>Кол-во {tr.pairSecid}:</span>
+                                <input type="number" min="1" step="1" value={pairQuantityInput}
+                                  onChange={(e) => setPairQuantityInput(e.target.value)}
+                                  className="w-20 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+                              </label>
+                              <label className="inline-flex items-center gap-1.5">
+                                <span>Отклонение:</span>
+                                <input type="number" step="0.0001" value={deviationInput}
+                                  onChange={(e) => setDeviationInput(e.target.value)}
+                                  className="w-20 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+                              </label>
+                              {tr.strategyCode === 'H7' && (
+                                <label className="inline-flex items-center gap-1.5">
+                                  <span>Hedge ratio:</span>
+                                  <input type="number" min="0.000001" step="0.0001" value={hedgeRatioInput}
+                                    onChange={(e) => setHedgeRatioInput(e.target.value)}
+                                    className="w-20 border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+                                </label>
+                              )}
+                            </>}
                             <label className="inline-flex items-center gap-1.5">
                               <span>Дата выхода:</span>
                               <input
@@ -417,7 +470,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
                               onClick={() => handleCloseTrade(tr.id)}
                               className="px-3 py-1 bg-emerald-700 text-white rounded font-medium hover:bg-emerald-800"
                             >
-                              Подтвердить закрытие
+                              {tr.status === 'OPEN' ? 'Подтвердить закрытие' : 'Пересчитать PnL'}
                             </button>
                             <button
                               type="button"
