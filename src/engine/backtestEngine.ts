@@ -699,6 +699,7 @@ function executeTradeCore(
           const signalFutureBar = pairMap?.get(signalDate);
           const signalContract = signalFutureBar?.contractSecid ?? null;
           const entryContract = pairEntryBar.contractSecid ?? null;
+          if (Boolean(signalContract) !== Boolean(entryContract)) continue;
           if (signalContract && entryContract) {
             if (signalContract !== entryContract) continue;
             for (let dIdx = i + 2; dIdx <= effectiveMaxExitIdx; dIdx++) {
