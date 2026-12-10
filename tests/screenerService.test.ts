@@ -110,8 +110,20 @@ describe('Переключатель исследовательских стра
   });
 
   it('исключает исследовательские сигналы из Telegram-дайджеста', () => {
-    const researchSignal = { ...sampleSignals[0], secid: 'RESEARCH_ONLY', researchOnly: true };
-    const digest = buildTelegramDigestText([...sampleSignals, researchSignal], 0, false);
+    const researchSignal = {
+      secid: 'RESEARCH_ONLY',
+      pairSecid: null,
+      strategyCode: 'H5',
+      direction: 'Long',
+      signalStrength: 99,
+      closePrice: 100,
+      expectedNetReturnPct: 5,
+      verificationStatus: 'Research only',
+      researchOnly: true,
+      signalDate: '2026-11-30',
+      plannedEntryDate: '2026-12-01',
+    };
+    const digest = buildTelegramDigestText([researchSignal], 0, false);
     assert.equal(digest.includes('RESEARCH_ONLY'), false);
   });
 });
