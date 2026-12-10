@@ -1203,10 +1203,52 @@ async function fetchHourlyIntradayCandles(
  * Each timestamp is stitched from the most liquid quarterly contract, matching
  * the daily continuous-futures convention used by H1.
  */
+/**
+ * Selects the contract for each trading day using only the previous observed
+ * trading day's turnover. This prevents intraday look-ahead from using the
+ * current session's final liquidity to decide which contract was active.
+ */
+function selectDominantContractFromPriorDayTurnover(
+  turnoverByContractDay: Map<string, number>
+): Map<string, string> {
+  const turnoverByInstrument = new Map<string, Map<string, Map<string, number>>>();
+  for (const [key, turnoverRub] of turnoverByContractDay) {
+    const [secid, tradeDay, code] = key.split('|');
+    if (!secid || !tradeDay || !code) continue;
+    const days = turnoverByInstrument.get(secid) ?? new Map<string, Map<string, number>>();
+    const contracts = days.get(tradeDay) ?? new Map<string, number>();
+    contracts.set(code, turnoverRub);
+    days.set(tradeDay, contracts);
+    turnoverByInstrument.set(secid, days);
+  }
+
+  const selected = new Map<string, string>();
+  for (const [secid, days] of turnoverByInstrument) {
+    const orderedDays = Array.from(days.keys()).sort();
+    for (let index = 1; index < orderedDays.length; index++) {
+      const priorDay = orderedDays[index - 1];
+      const currentDay = orderedDays[index];
+      const priorContracts = days.get(priorDay);
+      if (!priorContracts || priorContracts.size === 0) continue;
+      let dominantCode: string | null = null;
+      let dominantTurnover = -1;
+      for (const [code, turnoverRub] of priorContracts) {
+        if (turnoverRub > dominantTurnover) {
+          dominantCode = code;
+          dominantTurnover = turnoverRub;
+        }
+      }
+      if (dominantCode) selected.set(`${secid}|${currentDay}`, dominantCode);
+    }
+  }
+  return selected;
+}
+
 async function fetchHourlySingleStockFuturesCandles(
   futSpecs: InstrumentUniverseSpec[]
 ): Promise<Array<typeof marketBars.$inferInsert>> {
-  const fromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
+  const requestedFromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
+  const fromDate = new Date(Date.now() - 45 * 86400_000).toISOString().slice(0, 10);
   const tillDate = new Date().toISOString().slice(0, 10);
   const quarterCodes = [
     { month: 3, code: 'H' },
@@ -1338,18 +1380,11 @@ async function fetchHourlySingleStockFuturesCandles(
     }
   });
 
-  const dominantHourlyContractByDay = new Map<string, { code: string; turnoverRub: number }>();
-  for (const [key, turnoverRub] of hourlyTurnoverByContractDay) {
-    const [secid, tradeDay, code] = key.split('|');
-    const dayKey = `${secid}|${tradeDay}`;
-    const current = dominantHourlyContractByDay.get(dayKey);
-    if (!current || turnoverRub > current.turnoverRub) {
-      dominantHourlyContractByDay.set(dayKey, { code, turnoverRub });
-    }
-  }
+  const dominantHourlyContractByDay = selectDominantContractFromPriorDayTurnover(hourlyTurnoverByContractDay);
 
   return Array.from(hourlyCandidates.values())
-    .filter((bar) => dominantHourlyContractByDay.get(`${bar.fut.secid}|${bar.tradeDate.slice(0, 10)}`)?.code === bar.code)
+    .filter((bar) => bar.tradeDate.slice(0, 10) >= requestedFromDate)
+    .filter((bar) => dominantHourlyContractByDay.get(`${bar.fut.secid}|${bar.tradeDate.slice(0, 10)}`) === bar.code)
     .map((bar) => ({
       secid: bar.fut.secid,
       tradeDate: bar.tradeDate,
@@ -1470,7 +1505,10 @@ async function fetchMinuteSingleStockFuturesCandles(
   futSpecs: InstrumentUniverseSpec[],
   lookbackDays = 2
 ): Promise<{ bars: Array<typeof marketBars.$inferInsert>; errors: string[] }> {
-  const fromDate = new Date(Date.now() - lookbackDays * 86400_000).toISOString().slice(0, 10);
+  const requestedFromDate = new Date(Date.now() - lookbackDays * 86400_000).toISOString().slice(0, 10);
+  // Include a prior-week buffer so the first requested session can be selected
+  // from already-completed trading-day liquidity rather than same-day turnover.
+  const fromDate = new Date(Date.now() - (lookbackDays + 7) * 86400_000).toISOString().slice(0, 10);
   const tillDate = new Date().toISOString().slice(0, 10);
   const quarterCodes = [
     { month: 3, code: 'H' },
@@ -1611,18 +1649,11 @@ async function fetchMinuteSingleStockFuturesCandles(
     throw new Error(`MOEX returned no minute futures data: all ${contractJobs.length} contract requests failed`);
   }
 
-  const dominantMinuteContractByDay = new Map<string, { code: string; turnoverRub: number }>();
-  for (const [key, turnoverRub] of minuteTurnoverByContractDay) {
-    const [secid, tradeDay, code] = key.split('|');
-    const dayKey = `${secid}|${tradeDay}`;
-    const current = dominantMinuteContractByDay.get(dayKey);
-    if (!current || turnoverRub > current.turnoverRub) {
-      dominantMinuteContractByDay.set(dayKey, { code, turnoverRub });
-    }
-  }
+  const dominantMinuteContractByDay = selectDominantContractFromPriorDayTurnover(minuteTurnoverByContractDay);
 
   const bars = Array.from(minuteCandidates.values())
-    .filter((bar) => dominantMinuteContractByDay.get(`${bar.fut.secid}|${bar.tradeDate.slice(0, 10)}`)?.code === bar.code)
+    .filter((bar) => bar.tradeDate.slice(0, 10) >= requestedFromDate)
+    .filter((bar) => dominantMinuteContractByDay.get(`${bar.fut.secid}|${bar.tradeDate.slice(0, 10)}`) === bar.code)
     .map((bar) => ({
       secid: bar.fut.secid,
       tradeDate: bar.tradeDate,
