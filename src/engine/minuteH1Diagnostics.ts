@@ -106,13 +106,14 @@ export function evaluateMinuteH1Diagnostics(
       if (future.assetType !== 'future' || !future.underlyingSecid) continue;
       const spot = instruments.get(future.underlyingSecid);
       if (!spot || spot.assetType !== 'stock' && spot.assetType !== 'pref') continue;
+      // The caller supplies map entries for the explicitly configured minute
+      // universe, including empty maps for pairs with zero returned bars.
+      // Ignore other daily/hourly futures rather than reporting them as missing
+      // minute history.
+      if (!maps.has(future.secid) || !maps.has(spot.secid)) continue;
       candidatePairs++;
-      const futureMap = maps?.get(future.secid);
-      const spotMap = maps?.get(spot.secid);
-      if (!futureMap || !spotMap) {
-        insufficientHistoryPairs++;
-        continue;
-      }
+      const futureMap = maps.get(future.secid)!;
+      const spotMap = maps.get(spot.secid)!;
 
       const timestamps = Array.from(futureMap.keys())
         .filter((timestamp) => spotMap.has(timestamp))
