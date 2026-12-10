@@ -29,6 +29,42 @@ import { pitPeriodRank } from './moexCalendar.ts';
 import { fetchAllowlistedJson, fetchAllowlistedText } from './moexClient.ts';
 import { invalidateMarketCache } from './marketCache.ts';
 
+/** Preserve the PostgreSQL diagnostic hidden behind Drizzle's "Failed query" wrapper. */
+function formatSyncError(error: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = error;
+  const seen = new Set<unknown>();
+  for (let depth = 0; current && depth < 4 && !seen.has(current); depth++) {
+    seen.add(current);
+    if (typeof current !== 'object') {
+      parts.push(String(current));
+      break;
+    }
+    const item = current as {
+      message?: unknown; code?: unknown; detail?: unknown; hint?: unknown;
+      constraint?: unknown; table?: unknown; column?: unknown; cause?: unknown;
+    };
+    const message = typeof item.message === 'string' ? item.message : '';
+    const code = typeof item.code === 'string' ? item.code : '';
+    const detail = typeof item.detail === 'string' ? item.detail : '';
+    const hint = typeof item.hint === 'string' ? item.hint : '';
+    const constraint = typeof item.constraint === 'string' ? item.constraint : '';
+    const table = typeof item.table === 'string' ? item.table : '';
+    const column = typeof item.column === 'string' ? item.column : '';
+    // Drizzle's outer message embeds the entire SQL statement and all parameters;
+    // prefer the nested driver error so the UI exposes the actionable PG reason.
+    if (message && !message.startsWith('Failed query:')) parts.push(message);
+    if (code) parts.push(`code=${code}`);
+    if (detail) parts.push(`detail=${detail}`);
+    if (constraint) parts.push(`constraint=${constraint}`);
+    if (table) parts.push(`table=${table}`);
+    if (column) parts.push(`column=${column}`);
+    if (hint) parts.push(`hint=${hint}`);
+    current = item.cause;
+  }
+  return parts.length > 0 ? parts.join(' | ') : 'Unknown database sync error';
+}
+
 /**
  * Reconciles existing continuous-futures bars with the selected actual contract.
  * When a corrected roll decision changes contract_secid, refresh the OHLCV too;
@@ -2577,7 +2613,7 @@ export async function syncLatestFromMoexIss(): Promise<{
       }
     } catch (err) {
       errors++;
-      errorDetails.push(`${fut.secid}: ${err instanceof Error ? err.message : 'RFUD sync failed'}`);
+      errorDetails.push(`${fut.secid}: ${formatSyncError(err)}`);
     }
   });
 
