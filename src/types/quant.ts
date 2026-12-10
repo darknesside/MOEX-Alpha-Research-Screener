@@ -451,8 +451,8 @@ export interface PaperTradeRow {
   commissionRub: number;
   fundingCostRub: number;
   slippageRub: number;
-  netPnlRub: number;
-  netReturnPct: number;
+  netPnlRub: number | null;
+  netReturnPct: number | null;
   status: string;
   notes: string;
   createdAt: string;
