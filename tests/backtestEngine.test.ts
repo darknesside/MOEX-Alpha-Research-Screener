@@ -152,8 +152,8 @@ describe('Движок бэктестинга и оптимизатор сетк
     const baseReq: BacktestRequest = {
       strategyCode: 'H2',
       params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000 },
-      dateFrom: ds.allDates[0],
-      dateTo: ds.allDates[ds.allDates.length - 1],
+      dateFrom: baseline.allDates[0],
+      dateTo: baseline.allDates[baseline.allDates.length - 1],
       trainEndDate: ds.allDates[Math.floor(ds.allDates.length / 2)],
       commissionBuyBps: 3.0,
       commissionSellBps: 3.0,
@@ -233,7 +233,7 @@ describe('Движок бэктестинга и оптимизатор сетк
       brokerBorrowSpreadPct: 2.5,
       slippageModel: 'liquidity',
       slippageBps: 3.0,
-    });
+    };
 
     const baselineTrades = runCanonicalBacktestTrades(baseline, req);
     const stopTrade = baselineTrades.find((trade) => trade.exitReason === 'STOP_LOSS' || trade.exitReason === 'GAP_STOP');
