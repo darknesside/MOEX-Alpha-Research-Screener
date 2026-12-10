@@ -153,6 +153,7 @@ export function SignalCardModal({
   const [paperNotional, setPaperNotional] = useState(500000);
   const [paperPrice, setPaperPrice] = useState<number>(0);
   const [paperPairPrice, setPaperPairPrice] = useState('');
+  const [paperPlannedPairPrice, setPaperPlannedPairPrice] = useState('');
   const [paperPrimaryEntryAt, setPaperPrimaryEntryAt] = useState('');
   const [paperPairEntryAt, setPaperPairEntryAt] = useState('');
   const [paperPrimaryQuantity, setPaperPrimaryQuantity] = useState('');
@@ -177,6 +178,7 @@ export function SignalCardModal({
           setData(res);
           setPaperPrice(res.signal.plannedEntryPrice || res.signal.closePrice);
           setPaperPairPrice('');
+          setPaperPlannedPairPrice('');
         }
       })
       .catch((err) => {
@@ -193,10 +195,15 @@ export function SignalCardModal({
   const handleBookPaperTrade = async () => {
     if (!data) return;
     const pairEntryPrice = data.signal.pairSecid ? Number(paperPairPrice) : null;
+    const plannedPairEntryPrice = data.signal.pairSecid ? Number(paperPlannedPairPrice) : null;
     const rawHedgeRatio = data.signal.paramsSnapshot.hedgeRatio;
     const hedgeRatio = typeof rawHedgeRatio === 'number' ? rawHedgeRatio : null;
     if (data.signal.pairSecid && (!Number.isFinite(pairEntryPrice) || pairEntryPrice! <= 0)) {
       setPaperFeedback(`Укажите фактическую цену входа второй ноги ${data.signal.pairSecid}.`);
+      return;
+    }
+    if (data.signal.pairSecid && (!Number.isFinite(plannedPairEntryPrice) || plannedPairEntryPrice! <= 0)) {
+      setPaperFeedback(`Укажите плановую цену входа второй ноги ${data.signal.pairSecid} для расчёта проскальзывания.`);
       return;
     }
     if (data.signal.strategyCode === 'H7' && (!hedgeRatio || hedgeRatio <= 0)) {
@@ -228,6 +235,7 @@ export function SignalCardModal({
           plannedEntryPrice: data.signal.plannedEntryPrice || data.signal.closePrice,
           actualEntryPrice: paperPrice,
           ...(pairEntryPrice !== null ? { pairEntryPrice } : {}),
+          ...(plannedPairEntryPrice !== null ? { plannedPairEntryPrice } : {}),
           ...(paperPrimaryEntryAt ? { primaryEntryAt: `${paperPrimaryEntryAt}:00+03:00` } : {}),
           ...(paperPairEntryAt ? { pairEntryAt: `${paperPairEntryAt}:00+03:00` } : {}),
           ...(paperPrimaryQuantity ? { primaryQuantity: Number(paperPrimaryQuantity) } : {}),
@@ -430,6 +438,15 @@ export function SignalCardModal({
                         className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono"
                       />
                     </label>
+                    {data.signal.pairSecid && (
+                      <label>
+                        <span className="text-slate-600 block mb-1">Плановая цена входа {data.signal.pairSecid} (₽)</span>
+                        <input type="number" min="0.000001" step="0.01" value={paperPlannedPairPrice}
+                          onChange={(e) => setPaperPlannedPairPrice(e.target.value)}
+                          placeholder="Для оценки проскальзывания"
+                          className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" required />
+                      </label>
+                    )}
                     {data.signal.pairSecid && (
                       <label>
                         <span className="text-slate-600 block mb-1">Фактическая цена входа {data.signal.pairSecid} (₽)</span>
