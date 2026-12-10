@@ -149,7 +149,9 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
 
   const openCount = trades.filter((t) => t.status === 'OPEN').length;
   const closedTrades = trades.filter((t) => t.status === 'CLOSED');
-  const realizedPnlRub = closedTrades.reduce((s, t) => s + t.netPnlRub, 0);
+  const exactClosedTrades = closedTrades.filter((t) => t.pnlQuality === 'EXACT' && t.netPnlRub !== null);
+  const incompleteClosedTrades = closedTrades.length - exactClosedTrades.length;
+  const realizedPnlRub = exactClosedTrades.reduce((s, t) => s + (t.netPnlRub ?? 0), 0);
   const totalFeesRub = trades.reduce((s, t) => s + t.commissionRub + t.fundingCostRub, 0);
   const avgSlippageBps =
     trades.length > 0
@@ -181,7 +183,7 @@ export function PaperTradingView({ brokerTariffId }: { brokerTariffId: string })
             {Math.round(realizedPnlRub).toLocaleString('ru-RU')} ₽
           </div>
           <div className="text-xs text-slate-500 mt-1">
-            Закрытых сделок: {closedTrades.length}
+            Подтверждённый PnL: {exactClosedTrades.length} из {closedTrades.length}; неполных: {incompleteClosedTrades}
           </div>
         </div>
         <div className="p-4">
