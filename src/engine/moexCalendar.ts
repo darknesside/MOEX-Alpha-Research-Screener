@@ -76,11 +76,8 @@ export function isTradingWeekday(dateStr: string): boolean {
 export function isMoexNonTradingHoliday(dateStr: string): boolean {
   const dt = parseIsoUtcDate(dateStr);
   if (!dt) return false;
-  // Для 2026 года используем опубликованные MOEX исключения вместо общего списка праздников.
-  if (dt.getUTCFullYear() === 2026) {
-    if (MOEX_2026_TRADING_DATES.has(dateStr)) return false;
-    if (MOEX_2026_NON_TRADING_DATES.has(dateStr)) return true;
-  }
+  // В 2026 году отдельные государственные праздники являются торговыми днями.
+  if (dt.getUTCFullYear() === 2026 && MOEX_2026_TRADING_DATES.has(dateStr)) return false;
   const mmdd = dateStr.slice(5);
   if (MOEX_FIXED_HOLIDAYS_MMDD.has(mmdd)) return true;
   // 7 января (Рождество): на MOEX с 2023 года является неторговым днём
