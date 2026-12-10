@@ -916,9 +916,15 @@ app.get('/api/data/auto-sync-status', attachWorkspace, (_req: WorkspaceRequest, 
   res.json(getAutoDataSyncStatus());
 });
 
-app.post('/api/data/auto-sync-run', attachWorkspace, (_req: WorkspaceRequest, res) => {
-  void runAutoDataSyncCheck();
-  res.json(getAutoDataSyncStatus());
+app.post('/api/data/auto-sync-run', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    // Manual runs must bypass the freshness short-circuit and return only after completion.
+    await runAutoDataSyncCheck(true);
+    res.json(getAutoDataSyncStatus());
+  } catch (error) {
+    console.error('Manual data sync error:', error);
+    res.status(500).json({ error: 'Не удалось выполнить ручную проверку обновления данных.' });
+  }
 });
 
 app.get('/api/data/cache-status', attachWorkspace, async (_req: WorkspaceRequest, res) => {
