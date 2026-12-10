@@ -15,6 +15,7 @@ export function resolveTradeClass(
   direction: SignalDirection | string
 ): InstrumentTradeClass {
   if (direction === 'Pair / Spread') {
+    if (strategyCode !== 'H1' && strategyCode !== 'H7') return 0;
     if (strategyCode === 'H1') return 'H1_FUT_SPREAD';
     return 'H7_PAIR';
   }
@@ -40,6 +41,9 @@ export function validatePairTradeEntry(params: {
   pairQuantity?: number | null;
 }): string | null {
   if (params.direction !== 'Pair / Spread') return null;
+  if (params.strategyCode !== 'H1' && params.strategyCode !== 'H7') {
+    return 'Парные сделки поддерживаются только для H1 и H7.';
+  }
   if (!params.pairSecid) return 'Для парной сделки не указан инструмент второй ноги.';
   if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) {
     return 'Для новой парной сделки обязательна фактическая цена входа второй ноги.';
@@ -209,6 +213,7 @@ export function resolveTradePnlQuality(params: {
   referenceNotionalRub?: number | null;
 }): TradePnlQuality {
   if (params.direction !== 'Pair / Spread') return 'EXACT';
+  if (params.strategyCode !== 'H1' && params.strategyCode !== 'H7') return 'INCOMPLETE';
   if (!Number.isFinite(params.pairEntryPrice) || (params.pairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
   if (!Number.isFinite(params.plannedPairEntryPrice) || (params.plannedPairEntryPrice ?? 0) <= 0) return 'INCOMPLETE';
   if (!Number.isFinite(params.pairExitPrice) || (params.pairExitPrice ?? 0) <= 0) return 'INCOMPLETE';
