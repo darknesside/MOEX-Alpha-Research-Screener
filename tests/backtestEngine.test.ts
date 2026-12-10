@@ -558,6 +558,20 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.equal(delayedPortfolioTrade.exitDate, nextJointlyValidDate);
     assert.equal(delayedBacktestTrade.exitReason, 'HOLDING_EXPIRY');
     assert.equal(delayedPortfolioTrade.exitReason, 'HOLDING_EXPIRY');
+    assert.ok(
+      Math.abs(
+        (delayedPortfolioTrade.grossPnlRub / delayedPortfolioTrade.notionalRub) * 100 -
+        delayedBacktestTrade.grossReturnPct
+      ) < 0.05,
+      'Delayed H7 exit must preserve gross PnL parity between BacktestLab and portfolio execution'
+    );
+    assert.ok(
+      Math.abs(
+        (delayedPortfolioTrade.commissionRub / delayedPortfolioTrade.notionalRub) * 10000 -
+        delayedBacktestTrade.commissionBpsTotal
+      ) < 0.1,
+      'Delayed H7 exit must preserve normalized commission parity between both engines'
+    );
     assert.ok((h7Bt.rawSignalsCount ?? 0) >= h7Bt.tradesCount, 'Сгенерированные сигналы должны считаться отдельно от исполненных сделок');
     assert.ok((h7Bt.testRawSignalsCount ?? 0) >= 0);
     assert.ok(h7Bt.yearlyBreakdown.every((year) => year.signalsCount >= 0 && year.signalsPerMonth >= 0));
