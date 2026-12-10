@@ -2240,6 +2240,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
 
   // Insert 1d and 1h bars in batches
   const combinedBars = [...allBarRows, ...hourlyBars];
+  await backfillFuturesContractProvenance(combinedBars);
   for (let i = 0; i < combinedBars.length; i += 1000) {
     const chunk = combinedBars.slice(i, i + 1000);
     const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
