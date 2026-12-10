@@ -48,6 +48,7 @@ const EXIT_REASON_LABELS: Record<PortfolioTradeExitReason, string> = {
   TAKE_PROFIT: 'Take-Profit',
   GAP_STOP: 'Гэп-стоп',
   GAP_TAKE: 'Гэп-тейк',
+  CONTRACT_ROLL: 'Смена квартального контракта',
   OPEN_AT_END: 'Открыта на конец',
 };
 
