@@ -168,6 +168,32 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.equal(h1.length, 14);
     assert.equal(h1, h2);
     assert.notEqual(h1, h3);
+
+    const effectiveDefaults = hashBacktestParams({
+      ...baseReq,
+      multipleTestingTrials: 1,
+      commissionStressMaxBps: 15,
+      commissionStressStepBps: 2.5,
+      marketImpactCoefficientBps: 10,
+    });
+    assert.equal(effectiveDefaults, h1, 'omitted options must hash like their effective defaults');
+    assert.equal(hashBacktestParams({ ...baseReq, multipleTestingTrials: Number.NaN }), h1);
+    assert.equal(hashBacktestParams({ ...baseReq, multipleTestingTrials: Number.POSITIVE_INFINITY }), h1);
+
+    const resultAffectingOverrides: Partial<BacktestRequest>[] = [
+      { multipleTestingTrials: 12 },
+      { commissionStressMaxBps: 20 },
+      { commissionStressStepBps: 1.0 },
+      { initialCapitalRub: 5_000_000 },
+      { marketImpactCoefficientBps: 15 },
+    ];
+    for (const override of resultAffectingOverrides) {
+      assert.notEqual(
+        hashBacktestParams({ ...baseReq, ...override }),
+        h1,
+        `result-affecting option must change paramsHash: ${Object.keys(override)[0]}`
+      );
+    }
   });
 
   it('строго соблюдает Purge/Embargo на границе TRAIN/TEST и обрабатывает Stop-Loss / Take-Profit', () => {
