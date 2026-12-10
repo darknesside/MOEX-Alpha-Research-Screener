@@ -91,7 +91,7 @@ export function evaluateMinuteH1Diagnostics(
     'Исследовательская минутная диагностика, не торговый сигнал и не команда на исполнение.',
     'PIT-дивиденды учитываются по announcementDate источника; исходная временная метка объявления может быть недоступна.',
     'Издержки ориентировочные: комиссия, проскальзывание и сбор за фьючерс; стакан и market impact не моделируются.',
-    'В минутной склейке пока нет идентификатора конкретного квартального контракта для точного моделирования ролловера.',
+    'Сигналы не рассчитываются через границу смены квартального контракта; после ролловера требуется полный lookback внутри новой серии.',
   ];
   const pairs: MinuteH1PairDiagnostic[] = [];
   let candidatePairs = 0;
@@ -128,7 +128,25 @@ export function evaluateMinuteH1Diagnostics(
         continue;
       }
 
-      const historyTimes = timestamps.slice(-(lookbackBars + 1));
+      // Use a contiguous window from the latest known quarterly contract only.
+      // Never calculate an intraday basis z-score across a synthetic roll boundary.
+      const latestTimestamp = timestamps[timestamps.length - 1];
+      const latestContract = futureMap.get(latestTimestamp)?.contractSecid ?? null;
+      const historyTimes: string[] = [];
+      if (latestContract) {
+        for (let idx = timestamps.length - 1; idx >= 0; idx--) {
+          const timestamp = timestamps[idx];
+          const contract = futureMap.get(timestamp)?.contractSecid ?? null;
+          if (!contract || contract !== latestContract) break;
+          historyTimes.push(timestamp);
+          if (historyTimes.length >= lookbackBars + 1) break;
+        }
+        historyTimes.reverse();
+      }
+      if (historyTimes.length < lookbackBars + 1) {
+        insufficientHistoryPairs++;
+        continue;
+      }
       const excessBasisHistory: number[] = [];
       const spotHistory: BarPoint[] = [];
       const futureHistory: BarPoint[] = [];
