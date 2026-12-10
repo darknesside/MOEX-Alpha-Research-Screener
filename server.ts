@@ -1216,6 +1216,32 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
     const isPair = existing.direction === 'Pair / Spread';
     const resolvedDeviationValue = deviationValue;
     const resolvedHedgeRatio = hedgeRatio;
+    const entryCosts = calcTradeExecutionCosts({
+      strategyCode: existing.strategyCode,
+      direction: existing.direction,
+      deviationValue: resolvedDeviationValue ?? 0,
+      hedgeRatio: resolvedHedgeRatio,
+      contractNotionalRub: existing.strategyCode === 'H1' ? pairEntryPrice : null,
+      ...(existing.strategyCode === 'H1' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub: existing.notionalRub,
+            spotNotionalRub: primaryQuantity * existing.actualEntryPrice,
+            futuresNotionalRub: pairQuantity * (pairEntryPrice ?? 0),
+            futuresContractsCount: pairQuantity,
+          }
+        : {}),
+      ...(existing.strategyCode === 'H7' && primaryQuantity !== null && pairQuantity !== null
+        ? {
+            notionalRub: existing.notionalRub,
+            primaryLegNotionalRub: primaryQuantity * existing.actualEntryPrice,
+            pairLegNotionalRub: pairQuantity * (pairEntryPrice ?? 0),
+          }
+        : {}),
+      commissionBuyBps: tariff.commissionBuyBps,
+      commissionSellBps: tariff.commissionSellBps,
+      exchangeFeeBps: tariff.exchangeFeeBps,
+      futuresContractFeeRub: tariff.futuresContractFeeRub,
+    });
     const exitCosts = calcTradeExecutionCosts({
       strategyCode: existing.strategyCode,
       direction: existing.direction,
@@ -1242,8 +1268,9 @@ app.patch('/api/paper-trades/:id', attachWorkspace, async (req: WorkspaceRequest
       exchangeFeeBps: tariff.exchangeFeeBps,
       futuresContractFeeRub: tariff.futuresContractFeeRub,
     });
+    const entryCommRub = existing.notionalRub * (entryCosts.entryAllCommissionBps / 10000);
     const exitCommRub = existing.notionalRub * (exitCosts.exitAllCommissionBps / 10000);
-    const totalCommissionRub = Number((existing.commissionRub + exitCommRub).toFixed(2));
+    const totalCommissionRub = Number((entryCommRub + exitCommRub).toFixed(2));
 
     const calDays = Math.max(
       1,
