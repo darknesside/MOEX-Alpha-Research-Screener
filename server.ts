@@ -46,6 +46,7 @@ import {
 } from './src/engine/marketCache.ts';
 import { evaluateHourlyH1Diagnostics } from './src/engine/hourlyH1Diagnostics.ts';
 import { evaluateMinuteH1Diagnostics } from './src/engine/minuteH1Diagnostics.ts';
+import { evaluateFuturesRolloverDiagnostics } from './src/engine/futuresRolloverDiagnostics.ts';
 import {
   hashBacktestParams,
   runBacktestOnDataset,
@@ -249,6 +250,52 @@ app.get('/api/screener/minute-h1-diagnostics', attachWorkspace, async (_req: Wor
   } catch (error) {
     console.error('Failed to calculate minute H1 diagnostics:', error);
     res.status(500).json({ error: 'Не удалось рассчитать минутную диагностику H1.' });
+  }
+});
+
+app.get('/api/screener/futures-rollover-diagnostics', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    await ensureMarketRepositorySeeded();
+    const dataset = await loadMarketDataset();
+    const futureSecids = Array.from(dataset.instrumentsBySecid.values())
+      .filter((instrument) => instrument.assetType === 'future' && instrument.underlyingSecid)
+      .map((instrument) => instrument.secid);
+    if (futureSecids.length === 0) {
+      return res.json(evaluateFuturesRolloverDiagnostics([]));
+    }
+
+    const longWindowStart = new Date(Date.now() - 180 * 86400_000).toISOString().slice(0, 10);
+    const minuteWindowStart = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);
+    const [longWindowRows, minuteRows] = await Promise.all([
+      db.select({
+        secid: marketBars.secid,
+        tradeDate: marketBars.tradeDate,
+        timeframe: marketBars.timeframe,
+        contractSecid: marketBars.contractSecid,
+        open: marketBars.open,
+        close: marketBars.close,
+      }).from(marketBars).where(and(
+        inArray(marketBars.secid, futureSecids),
+        inArray(marketBars.timeframe, ['1d', '1h']),
+        gte(marketBars.tradeDate, longWindowStart),
+      )),
+      db.select({
+        secid: marketBars.secid,
+        tradeDate: marketBars.tradeDate,
+        timeframe: marketBars.timeframe,
+        contractSecid: marketBars.contractSecid,
+        open: marketBars.open,
+        close: marketBars.close,
+      }).from(marketBars).where(and(
+        inArray(marketBars.secid, futureSecids),
+        eq(marketBars.timeframe, '1m'),
+        gte(marketBars.tradeDate, minuteWindowStart),
+      )),
+    ]);
+    res.json(evaluateFuturesRolloverDiagnostics([...longWindowRows, ...minuteRows]));
+  } catch (error) {
+    console.error('Failed to calculate futures rollover diagnostics:', error);
+    res.status(500).json({ error: 'Не удалось рассчитать диагностику переключения фьючерсных контрактов.' });
   }
 });
 
