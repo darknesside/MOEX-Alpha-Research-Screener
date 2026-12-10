@@ -1741,7 +1741,7 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
     throw error;
   }
   const bars = [...spotBars, ...futureBars];
-  await backfillFuturesContractProvenance(bars);
+  const provenanceUpdated = await backfillFuturesContractProvenance(bars);
   let inserted = 0;
   let duplicates = 0;
   for (let i = 0; i < bars.length; i += 500) {
@@ -1756,7 +1756,7 @@ export async function syncMinuteCandlesFromMoexIss(): Promise<{
   }
   invalidateMarketCache();
   const status = requestErrors.length > 0 ? 'PARTIAL' : 'SUCCESS';
-  const summary = `MOEX ISS 1m: получено ${bars.length}, новых ${inserted}, дублей ${duplicates}; окно ${lookbackDays} дн., пар ${futSpecs.length}; ошибок запросов ${requestErrors.length}.`;
+  const summary = `MOEX ISS 1m: получено ${bars.length}, новых ${inserted}, дублей ${duplicates}, восстановлено contract ID ${provenanceUpdated}; окно ${lookbackDays} дн., пар ${futSpecs.length}; ошибок запросов ${requestErrors.length}.`;
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
     runType: 'MINUTE_SYNC',
@@ -2119,6 +2119,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
 
   let fetched = 0;
   let inserted = 0;
+  let provenanceUpdated = 0;
   let errors = 0;
   const errorDetails: string[] = [];
   const allBarRows: Array<typeof marketBars.$inferInsert> = [];
@@ -2240,7 +2241,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
 
   // Insert 1d and 1h bars in batches
   const combinedBars = [...allBarRows, ...hourlyBars];
-  await backfillFuturesContractProvenance(combinedBars);
+  provenanceUpdated += await backfillFuturesContractProvenance(combinedBars);
   for (let i = 0; i < combinedBars.length; i += 1000) {
     const chunk = combinedBars.slice(i, i + 1000);
     const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
@@ -2275,7 +2276,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
     UPDATE data_sources SET last_sync_at = NOW()
   `);
 
-  const summary = `Загружена 100% реальная история MOEX ISS + ЦБ РФ + Smart-Lab (2022–н.в.): получено ${fetched} баров (1d + 1h), записано ${inserted}, дивидендов/КД: ${events.length}, PIT-отчётов МСФО: ${pitRows.length}.`;
+  const summary = `Загружена 100% реальная история MOEX ISS + ЦБ РФ + Smart-Lab (2022–н.в.): получено ${fetched} баров (1d + 1h), записано ${inserted}, восстановлено contract ID ${provenanceUpdated}, дивидендов/КД: ${events.length}, PIT-отчётов МСФО: ${pitRows.length}.`;
 
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
@@ -2384,6 +2385,7 @@ export async function syncLatestFromMoexIss(): Promise<{
   let fetched = 0;
   let inserted = 0;
   let duplicates = 0;
+  let provenanceUpdated = 0;
   let warnings = 0;
   let errors = 0;
   let sourceReached = false;
@@ -2480,7 +2482,7 @@ export async function syncLatestFromMoexIss(): Promise<{
       const spotMap = spotCloseByDate.get(fut.underlyingSecid ?? 'SBER') ?? new Map<string, number>();
       const futBars = await fetchQuarterlyFuturesSeries(fut, spotMap, fromDate);
       fetched += futBars.length;
-      await backfillFuturesContractProvenance(futBars);
+      provenanceUpdated += await backfillFuturesContractProvenance(futBars);
       for (let i = 0; i < futBars.length; i += 500) {
         const chunk = futBars.slice(i, i + 500);
         const res = await db.insert(marketBars).values(chunk).onConflictDoNothing().returning({ id: marketBars.id });
@@ -2500,7 +2502,7 @@ export async function syncLatestFromMoexIss(): Promise<{
     const hourlyFutures = await fetchHourlySingleStockFuturesCandles(futSpecs);
     const hourly = [...hourlyEquities, ...hourlyFutures];
     fetched += hourly.length;
-    await backfillFuturesContractProvenance(hourly);
+    provenanceUpdated += await backfillFuturesContractProvenance(hourly);
     for (let i = 0; i < hourly.length; i += 500) {
       const res = await db.insert(marketBars).values(hourly.slice(i, i + 500)).onConflictDoNothing().returning({ id: marketBars.id });
       inserted += res.length;
