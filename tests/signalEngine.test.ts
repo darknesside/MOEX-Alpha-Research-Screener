@@ -60,24 +60,6 @@ describe('Движок сигналов H1–H7 и защитные фильтр
         },
       },
     });
-    // Corrupt/inconsistent PIT row: effective date is in the past but publication is in the future.
-    // It must not pass the as-of filter or supersede the genuinely available report.
-    pitList.push({
-      secid: 'LKOH',
-      reportPeriod: '2025-Q2-FUTURE-PUBLICATION',
-      standard: 'МСФО',
-      publicationDate: futureDate,
-      effectiveTradeDate: ds.allDates[45],
-      isRestatement: false,
-      pe: 2.0,
-      evEbitda: 1.0,
-      pb: 0.5,
-      evSales: 0.3,
-      fcfYield: 20,
-      debtEbitda: 0.1,
-      roe: 30,
-    });
-
     const sigDate = ds.allDates[55];
     const sigs = evaluateSignalsForDate(
       ds,
@@ -233,6 +215,23 @@ describe('Движок сигналов H1–H7 и защитные фильтр
       fcfYield: 10,
       debtEbitda: 0.4,
       roe: 18,
+    });
+    // Contradictory PIT row: the effective date is earlier, but publication is after the signal date.
+    // It must not be visible to the historical signal.
+    pitList.push({
+      secid: 'LKOH',
+      reportPeriod: '2025-Q2-FUTURE-PUBLICATION',
+      standard: 'МСФО',
+      publicationDate: futureDate,
+      effectiveTradeDate: ds.allDates[45],
+      isRestatement: false,
+      pe: 2.0,
+      evEbitda: 1.0,
+      pb: 0.5,
+      evSales: 0.3,
+      fcfYield: 20,
+      debtEbitda: 0.1,
+      roe: 30,
     });
 
     const sigDate = ds.allDates[55];
