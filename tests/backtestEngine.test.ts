@@ -598,6 +598,7 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
 
     const posPort = port.trades.find(
       (t) =>
+        t.signalDate === posBt.signalDate &&
         t.entryDate === posBt.entryDate &&
         t.secid === 'SBER' &&
         t.deviationValue > 1.5 &&
@@ -606,6 +607,7 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
     );
     const negPort = port.trades.find(
       (t) =>
+        t.signalDate === negBt.signalDate &&
         t.entryDate === negBt.entryDate &&
         t.secid === 'SBER' &&
         t.deviationValue < -1.5 &&
