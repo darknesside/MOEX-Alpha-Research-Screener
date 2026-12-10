@@ -498,7 +498,7 @@ export function runPortfolioSimulation(
             pos.pairSecid,
             recordedExitDate,
             req.slippageBps,
-            exitReason !== 'HOLDING_EXPIRY'
+            true
           ),
         });
 
