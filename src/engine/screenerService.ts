@@ -27,6 +27,7 @@ import { validateH7ResearchUniverse } from './h7ResearchValidation.ts';
 import { validateH1DividendFairBasis } from './h1DividendFairValue.ts';
 import { validateH4EarningsSensitivity } from './h4EarningsSensitivity.ts';
 import { calcTradeExecutionCosts, computeTradeBorrowFraction } from './tradeAccounting.ts';
+import { getScreenerSettings } from './screenerSettings.ts';
 
 /** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
 function getNextBusinessDate(dateStr: string): string {
@@ -140,6 +141,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       18.0,
       2.5
     );
+    const { includeArchivedStrategies } = await getScreenerSettings();
     const generatedRows: Array<typeof screenerSignals.$inferInsert> = [];
     const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; temporalGapFilteredCount: number; staleFxObservationCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; strategyOosMeanNetReturnPct: number; oosTickerValidatedCount: number; positiveOosTickerCount: number; signalsWithPositiveOosEvidence: number }> = [];
 
@@ -239,7 +241,8 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           .where(eq(researchExperiments.id, existingSeedExp[0].id));
       }
 
-      if (strat.isClosed || strat.status === 'Archived') continue;
+      const researchOnly = strat.isClosed || strat.status === 'Archived';
+      if (researchOnly && !includeArchivedStrategies) continue;
 
       // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening.
       // Keep the full filter funnel so "zero signals" can be explained rather than guessed.
@@ -347,7 +350,10 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           histMeanNetReturnPct: Number(histMeanNet.toFixed(2)),
           histWinRatePct: Number(histWinRate.toFixed(1)),
           sampleSize,
-          verificationStatus: resolveTickerVerificationStatus(signalStrategyStatus, evidence),
+          verificationStatus: researchOnly
+            ? 'Research only'
+            : resolveTickerVerificationStatus(signalStrategyStatus, evidence),
+          researchOnly,
           dataQualityFlag: sig.dataQualityFlag,
           reasonSummary: sig.reasonSummary,
           paramsSnapshot: {
@@ -552,6 +558,7 @@ export function buildTelegramDigestText(
     closePrice: number;
     expectedNetReturnPct: number;
     verificationStatus: string;
+    researchOnly?: boolean;
     signalDate: string;
     plannedEntryDate: string;
   }>,
@@ -560,6 +567,7 @@ export function buildTelegramDigestText(
   latestKeyRatePct?: number | null
 ): string {
   const filtered = signals
+    .filter((s) => !s.researchOnly)
     .filter((s) => s.signalStrength >= minStrength)
     .filter((s) => !onlyOosConfirmed || s.verificationStatus === 'OOS Confirmed');
 
