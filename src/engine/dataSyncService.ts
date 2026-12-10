@@ -3,10 +3,11 @@ import { db } from '../db/index.ts';
 import { ingestionLogs } from '../db/schema.ts';
 import { loadMarketDataset } from './marketCache.ts';
 import { refreshDailyScreener } from './screenerService.ts';
-import { syncLatestFromMoexIss } from './dataCollector.ts';
+import { syncLatestFromMoexIss, syncMinuteCandlesFromMoexIss } from './dataCollector.ts';
 
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const FRESHNESS_WINDOW_MS = 60 * 60 * 1000;
+const MINUTE_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 
 export type AutoDataSyncStatus = {
   state: 'CHECKING' | 'SYNCING' | 'CURRENT' | 'ERROR';
@@ -118,4 +119,33 @@ export function startAutoDataSync(runImmediately = true): void {
   // until repository seeding is complete to avoid racing the initial load.
   timer = setInterval(() => void runAutoDataSyncCheck(), CHECK_INTERVAL_MS);
   timer.unref?.();
+}
+
+
+let minuteTimer: ReturnType<typeof setInterval> | null = null;
+let minuteRunning: Promise<void> | null = null;
+
+/** Refreshes the limited paired 1m universe independently of the hourly EOD/data sync. */
+export async function runMinuteDataSyncCheck(): Promise<void> {
+  if (minuteRunning) return minuteRunning;
+  minuteRunning = (async () => {
+    try {
+      const result = await syncMinuteCandlesFromMoexIss();
+      console.info('[minute-data-sync]', result.summary);
+    } catch (error) {
+      console.error('[minute-data-sync] Minute candle synchronization failed:', error);
+    }
+  })();
+  try {
+    await minuteRunning;
+  } finally {
+    minuteRunning = null;
+  }
+}
+
+export function startAutoMinuteDataSync(runImmediately = true): void {
+  if (minuteTimer) return;
+  if (runImmediately) void runMinuteDataSyncCheck();
+  minuteTimer = setInterval(() => void runMinuteDataSyncCheck(), MINUTE_SYNC_INTERVAL_MS);
+  minuteTimer.unref?.();
 }
