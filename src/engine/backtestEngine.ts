@@ -663,7 +663,8 @@ function executeTradeCore(
   let contractProvenanceFilteredCount = 0;
   let contractRollExitCount = 0;
 
-  for (let i = 0; i < relevantDates.length - holdingDays - 1; i++) {
+  // Include the final signal whose holding window exits on the last available session.
+  for (let i = 0; i < relevantDates.length - holdingDays; i++) {
     const signalDate = relevantDates[i];
     const entryDate = relevantDates[i + 1];
     const maxExitIdx = i + holdingDays;
