@@ -30,19 +30,19 @@ describe('Валидация парных сделок', () => {
   it('requires the second-leg fill and source deviation; H7 also requires hedge ratio', () => {
     assert.match(validatePairTradeEntry({
       strategyCode: 'H1', direction: 'Pair / Spread', pairSecid: 'AFLT-FUT',
-      pairEntryPrice: null, deviationValue: 2,
+      pairEntryPrice: null, plannedPairEntryPrice: 3_299, deviationValue: 2,
     }) ?? '', /фактическая цена входа второй ноги/);
     assert.match(validatePairTradeEntry({
       strategyCode: 'H1', direction: 'Pair / Spread', pairSecid: 'AFLT-FUT',
-      pairEntryPrice: 3_300, deviationValue: null,
+      pairEntryPrice: 3_300, plannedPairEntryPrice: 3_299, deviationValue: null,
     }) ?? '', /исходное отклонение/);
     assert.match(validatePairTradeEntry({
       strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
-      pairEntryPrice: 250, deviationValue: 2, primaryQuantity: 100, pairQuantity: 100,
+      pairEntryPrice: 250, plannedPairEntryPrice: 249, deviationValue: 2, primaryQuantity: 100, pairQuantity: 100,
     }) ?? '', /hedge ratio/);
     assert.equal(validatePairTradeEntry({
       strategyCode: 'H7', direction: 'Pair / Spread', pairSecid: 'SBER',
-      pairEntryPrice: 250, deviationValue: 2, hedgeRatio: 1.1,
+      pairEntryPrice: 250, plannedPairEntryPrice: 249, deviationValue: 2, hedgeRatio: 1.1,
       primaryQuantity: 100, pairQuantity: 100,
     }), null);
   });
