@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, "codex/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "feat/intraday-signal-foundation"]
   # Ежедневный прогон проверок после закрытия основной сессии TQBR (19:25 МСК = 16:25 UTC).
   # Живой sync MOEX / Telegram здесь не запускаются — только quality gate.
   schedule:
