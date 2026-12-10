@@ -706,6 +706,7 @@ function executeTradeCore(
         // H1 positions must stay in the exact quarterly contract used by the
         // signal. Never price a held contract with the next contract's stitched
         // continuous-series bars.
+        let stoppedAtContractBoundary = false;
         if (req.strategyCode === 'H1') {
           const signalFutureBar = pairMap?.get(signalDate);
           const signalContract = signalFutureBar?.contractSecid ?? null;
@@ -717,10 +718,9 @@ function executeTradeCore(
             continue;
           }
 
-          let stoppedAtContractBoundary = false;
           for (let dIdx = i + 2; dIdx <= effectiveMaxExitIdx; dIdx++) {
             const heldBar = pairMap?.get(relevantDates[dIdx]);
-            if (!heldBar || !heldBar.contractSecid || heldBar.contractSecid !== entryContract) {
+            if (!heldBar || !heldBar.isValid || heldBar.close <= 0 || !heldBar.contractSecid || heldBar.contractSecid !== entryContract) {
               // Walk back to the last jointly valid spot/futures close in the
               // entered contract; the immediately preceding calendar session
               // may itself have a data gap.
