@@ -699,20 +699,22 @@ function executeTradeCore(
           const signalFutureBar = pairMap?.get(signalDate);
           const signalContract = signalFutureBar?.contractSecid ?? null;
           const entryContract = pairEntryBar.contractSecid ?? null;
-          if (Boolean(signalContract) !== Boolean(entryContract)) continue;
-          if (signalContract && entryContract) {
-            if (signalContract !== entryContract) continue;
-            for (let dIdx = i + 2; dIdx <= effectiveMaxExitIdx; dIdx++) {
-              const heldBar = pairMap?.get(relevantDates[dIdx]);
-              if (!heldBar || !heldBar.contractSecid || heldBar.contractSecid !== entryContract) {
-                effectiveMaxExitIdx = dIdx - 1;
-                break;
-              }
+          // Without provenance we cannot prove that continuous-series prices
+          // belong to the same tradable quarterly contract. Exclude the trade.
+          if (!signalContract || !entryContract || signalContract !== entryContract) continue;
+
+          for (let dIdx = i + 2; dIdx <= effectiveMaxExitIdx; dIdx++) {
+            const heldBar = pairMap?.get(relevantDates[dIdx]);
+            if (!heldBar || !heldBar.contractSecid || heldBar.contractSecid !== entryContract) {
+              // Close at the previous available session's close. This may be
+              // the entry session itself if the next session is a roll/missing ID.
+              effectiveMaxExitIdx = dIdx - 1;
+              break;
             }
-            if (effectiveMaxExitIdx <= i + 1) continue;
-            actualExitIdx = effectiveMaxExitIdx;
-            exitDate = relevantDates[effectiveMaxExitIdx];
           }
+          if (effectiveMaxExitIdx < i + 1) continue;
+          actualExitIdx = effectiveMaxExitIdx;
+          exitDate = relevantDates[effectiveMaxExitIdx];
         }
 
         const pairInAdj = pairEntryBar.close > 0 ? pairEntryBar.adjClose / pairEntryBar.close : 1;
