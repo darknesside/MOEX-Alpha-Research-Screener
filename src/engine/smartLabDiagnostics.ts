@@ -25,3 +25,9 @@ export function recordSmartLabFetchIssue(
   const target = isSmartLabPageUnavailable(error) ? unavailable : warnings;
   if (target === unavailable || target.length < 30) target.push(detail);
 }
+
+/** Format expected missing Smart-Lab pages as informational coverage, never as an operational warning. */
+export function formatSmartLabUnavailableNote(unavailable: string[]): string | null {
+  if (unavailable.length === 0) return null;
+  return `Smart-Lab: ${unavailable.length} страниц/разделов вернули HTTP 404 (данные не опубликованы для этих тикеров): ${unavailable.slice(0, 3).join(' | ')}`;
+}
