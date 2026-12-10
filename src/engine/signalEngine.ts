@@ -840,6 +840,11 @@ export function evaluateSignalsWithStats(
             rollSplitIdx = idx;
           }
         }
+      } else if (windowPoints.some((point) => point.contractSecid !== null)) {
+        // Partially populated provenance is ambiguous; do not silently fall back
+        // to a price-gap heuristic that could bridge an unknown contract switch.
+        insufficientHistoryCount++;
+        continue;
       } else {
         rollSplitIdx = windowPoints.findIndex(
           (pt, idx) =>
