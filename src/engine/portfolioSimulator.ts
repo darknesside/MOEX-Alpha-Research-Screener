@@ -452,6 +452,8 @@ export function runPortfolioSimulation(
       }
 
       if (shouldExit && grossReturnRatio !== null) {
+        const recordedExitDate = h1ContractBoundary ? pos.lastMarkDate : today;
+        const recordedExitIdx = Math.max(pos.entryBarIdx, dates.indexOf(recordedExitDate));
         const exitCosts = calcTradeExecutionCosts({
           strategyCode: pos.strategyCode,
           direction: pos.direction,
@@ -471,7 +473,7 @@ export function runPortfolioSimulation(
             pos.strategyCode,
             pos.secid,
             pos.pairSecid,
-            today,
+            recordedExitDate,
             req.slippageBps,
             exitReason !== 'HOLDING_EXPIRY'
           ),
@@ -507,8 +509,8 @@ export function runPortfolioSimulation(
           direction: pos.direction,
           signalDate: pos.signalDate,
           entryDate: pos.entryDate,
-          exitDate: today,
-          holdingDays: Math.max(1, i - pos.entryBarIdx + 1),
+          exitDate: recordedExitDate,
+          holdingDays: Math.max(1, recordedExitIdx - pos.entryBarIdx + 1),
           entryPrice: Number(pos.entryPrice.toFixed(2)),
           exitPrice: Number(fillExitPrice.toFixed(2)),
           pairEntryPrice: pos.pairEntryPrice !== null ? Number(pos.pairEntryPrice.toFixed(2)) : null,
