@@ -81,6 +81,17 @@ describe('Качество PnL парных сделок', () => {
     }), 'EXACT');
   });
 
+  it('rejects zero exit prices for single and paired trades', () => {
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H2', direction: 'Long', entryPrice: 100, exitPrice: 0,
+    }), 0);
+    assert.equal(computeTradeGrossReturnRatio({
+      strategyCode: 'H1', direction: 'Pair / Spread',
+      entryPrice: 100, exitPrice: 105,
+      pairEntryPrice: 10_000, pairExitPrice: 0, deviationValue: 2,
+    }), 0);
+  });
+
   it('calculates H7 journal PnL from actual executed quantities when supplied', () => {
     const ratio = computeTradeGrossReturnRatio({
       strategyCode: 'H7',
