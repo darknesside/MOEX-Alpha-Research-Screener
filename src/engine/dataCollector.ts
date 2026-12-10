@@ -1,7 +1,7 @@
 /**
  * @file Коллектор и ETL-пайплайн строго реальных рыночных данных:
  * MOEX ISS (TQBR акции, индексы SNDX/RTSI, склейка квартальных фьючерсов RFUD, CNY/RUB, часовые свечи 1h),
- * Банк России (USD/RUB, ключевая ставка ЦБ РФ), Yahoo Finance (сырьё) и Smart-Lab (дивиденды + PIT МСФО).
+ * Банк России (USD/RUB, ключевая ставка ЦБ РФ), Yahoo Finance (сырьё) и Smart-Lab (дивиденды + текущие финансовые срезы, не versioned PIT).
  */
 import crypto from 'node:crypto';
 import { db } from '../db/index.ts';
@@ -786,7 +786,7 @@ function pitPeriodPriority(reportPeriod: string): number {
   return 1;
 }
 
-/** Объединяет и дедуплицирует годовые, квартальные и `LTM`-срезы МСФО по дате публикации (`secid|publicationDate`). */
+/** Объединяет и дедуплицирует текущие годовые, квартальные и `LTM`-срезы Smart-Lab по дате строки отчёта (`secid|report-date proxy`). */
 export function mergeSmartLabPitSnapshots(
   rows: Array<typeof pitFinancials.$inferInsert>
 ): Array<typeof pitFinancials.$inferInsert> {
@@ -1893,14 +1893,14 @@ async function seedStaticMetadata() {
     },
     {
       code: 'CORP_DISCLOSURE_PIT',
-      name: 'Раскрытие МСФО и реестр дивидендов (Smart-Lab / MOEX)',
+      name: 'Финансовые срезы и дивидендный календарь (Smart-Lab)',
       category: 'Фундаментальные данные и КД',
-      dataComposition: 'Реальные даты публикации отчётности МСФО (P/E, EV/EBITDA, FCF, ROE) и даты дивидендных отсечек Т-1',
-      historicalDepth: '2022 — текущий период',
-      updateFrequency: 'По факту публикации отчётности и рекомендаций СД',
-      qualityRating: 'Высокое (строго по фактическим датам публикации без look-ahead)',
-      termsOfUse: 'Открытые сводные раскрытия эмитентов',
-      knownLimitations: 'Часть компаний не публиковала промежуточную МСФО в 2022–2023 гг.',
+      dataComposition: 'Текущие исторические таблицы Smart-Lab (P/E, EV/EBITDA, FCF, ROE) с неподтверждённой датой строки отчёта; календарь дивидендов с датой наблюдения',
+      historicalDepth: 'Текущие доступные срезы; история версий не сохраняется',
+      updateFrequency: 'При ежедневной синхронизации данных',
+      qualityRating: 'Ограниченное (только research; строгий PIT не подтверждён)',
+      termsOfUse: 'Публичные страницы Smart-Lab; условия и ограничения источника применяются',
+      knownLimitations: 'Дата «Дата отчёта» не является подтверждённой датой публичного раскрытия; исторические значения не versioned, предыдущие снимки заменяются. Не использовать для подтверждённого PIT-бэктеста.',
       lastSyncAt: new Date(),
       status: 'Active',
     },
@@ -2155,7 +2155,7 @@ async function seedStaticMetadata() {
   }
 }
 
-/** Загружает полную реальную историю с 2022 года из MOEX ISS, ЦБ РФ, Yahoo Finance и Smart-Lab. */
+/** Загружает рыночную историю с 2022 года из MOEX ISS, ЦБ РФ, Yahoo Finance и текущие финансовые срезы Smart-Lab. */
 export async function syncFullHistoricalDataFromMoex(options?: {
   purgeExisting?: boolean;
 }): Promise<{
@@ -2875,7 +2875,7 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
   if (missingPitTickers.length > 0) {
     findings.push({
       secid: 'PIT-GAP',
-      check: 'Отсутствующие МСФО-отчёты Smart-Lab',
+      check: 'Отсутствующие финансовые срезы Smart-Lab',
       severity: 'WARNING',
       details: `Нет снимков PIT для: ${missingPitTickers.join(', ')}. Стратегия H4 автоматически пропускает эти бумаги.`,
     });
@@ -2883,9 +2883,9 @@ export async function runFullDataQualityAudit(): Promise<FullDataAuditReport> {
   for (const st of stalePitTickers) {
     findings.push({
       secid: st.secid,
-      check: 'Устаревшая отчётность МСФО (H4)',
+      check: 'Устаревшая дата строки отчёта Smart-Lab (не дата раскрытия)',
       severity: 'WARNING',
-      details: `Последний доступный отчёт Smart-Lab ${st.period} от ${st.pubDate} (> 550д назад — эмитент не публикует свежую МСФО; H4 заблокирован).`,
+      details: `Последний доступный срез Smart-Lab для ${st.secid}: период ${st.period}, дата строки отчёта ${st.pubDate} (> 550 дней). Это не доказывает отсутствие свежего раскрытия эмитента; дата не подтверждена как disclosure date, H4 не допускается к строгому PIT.`,
     });
   }
 
