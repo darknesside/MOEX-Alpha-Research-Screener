@@ -54,6 +54,7 @@ describe('Качество PnL парных сделок', () => {
       strategyCode: 'H1',
       direction: 'Pair / Spread',
       pairEntryPrice: 10_000,
+      plannedPairEntryPrice: 10_050,
       pairExitPrice: 9_800,
       deviationValue: 2,
     };
@@ -75,6 +76,7 @@ describe('Качество PnL парных сделок', () => {
       strategyCode: 'H7',
       direction: 'Pair / Spread',
       pairEntryPrice: 100,
+      plannedPairEntryPrice: 101,
       pairExitPrice: 95,
       deviationValue: 2,
       hedgeRatio: 1,
