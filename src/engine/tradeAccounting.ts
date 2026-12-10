@@ -35,6 +35,8 @@ export function validatePairTradeEntry(params: {
   pairEntryPrice?: number | null;
   deviationValue?: number | null;
   hedgeRatio?: number | null;
+  primaryQuantity?: number | null;
+  pairQuantity?: number | null;
 }): string | null {
   if (params.direction !== 'Pair / Spread') return null;
   if (!params.pairSecid) return 'Для парной сделки не указан инструмент второй ноги.';
@@ -43,6 +45,10 @@ export function validatePairTradeEntry(params: {
   }
   if (!Number.isFinite(params.deviationValue)) {
     return 'Для новой парной сделки обязательно исходное отклонение сигнала.';
+  }
+  if (!Number.isInteger(params.primaryQuantity) || (params.primaryQuantity ?? 0) <= 0 ||
+    !Number.isInteger(params.pairQuantity) || (params.pairQuantity ?? 0) <= 0) {
+    return 'Для точного PnL укажите фактическое целое количество обеих ног.';
   }
   if (params.strategyCode === 'H7' &&
     (!Number.isFinite(params.hedgeRatio) || (params.hedgeRatio ?? 0) <= 0)) {
