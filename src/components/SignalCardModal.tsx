@@ -204,11 +204,11 @@ export function SignalCardModal({
       return;
     }
     if (data.signal.pairSecid && (
-      (paperPrimaryQuantity && (!Number.isInteger(Number(paperPrimaryQuantity)) || Number(paperPrimaryQuantity) <= 0)) ||
-      (paperPairQuantity && (!Number.isInteger(Number(paperPairQuantity)) || Number(paperPairQuantity) <= 0)) ||
-      (!!paperPrimaryQuantity !== !!paperPairQuantity)
+      !paperPrimaryQuantity || !paperPairQuantity ||
+      !Number.isInteger(Number(paperPrimaryQuantity)) || Number(paperPrimaryQuantity) <= 0 ||
+      !Number.isInteger(Number(paperPairQuantity)) || Number(paperPairQuantity) <= 0
     )) {
-      setPaperFeedback('Количество обеих ног должно быть указано вместе и целым положительным числом.');
+      setPaperFeedback('Для точного PnL укажите фактическое целое количество обеих ног.');
       return;
     }
     setPaperSaving(true);
@@ -454,13 +454,13 @@ export function SignalCardModal({
                       </label>
                       <label>
                         <span className="text-slate-600 block mb-1">Количество {data.signal.secid} (акции)</span>
-                        <input type="number" min="1" step="1" value={paperPrimaryQuantity}
+                        <input type="number" min="1" step="1" required value={paperPrimaryQuantity}
                           onChange={(e) => setPaperPrimaryQuantity(e.target.value)}
                           className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
                       </label>
                       <label>
                         <span className="text-slate-600 block mb-1">Количество {data.signal.pairSecid} (контракты / шт.)</span>
-                        <input type="number" min="1" step="1" value={paperPairQuantity}
+                        <input type="number" min="1" step="1" required value={paperPairQuantity}
                           onChange={(e) => setPaperPairQuantity(e.target.value)}
                           className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
                       </label>
