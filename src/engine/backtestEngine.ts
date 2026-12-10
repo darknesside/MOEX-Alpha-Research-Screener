@@ -721,9 +721,22 @@ function executeTradeCore(
           for (let dIdx = i + 2; dIdx <= effectiveMaxExitIdx; dIdx++) {
             const heldBar = pairMap?.get(relevantDates[dIdx]);
             if (!heldBar || !heldBar.contractSecid || heldBar.contractSecid !== entryContract) {
-              // Close at the previous available session's close. This may be
-              // the entry session itself if the next session is a roll/missing ID.
-              effectiveMaxExitIdx = dIdx - 1;
+              // Walk back to the last jointly valid spot/futures close in the
+              // entered contract; the immediately preceding calendar session
+              // may itself have a data gap.
+              let lastSafeIdx = dIdx - 1;
+              while (lastSafeIdx >= i + 1) {
+                const closeDate = relevantDates[lastSafeIdx];
+                const safeSpot = spotMap?.get(closeDate);
+                const safeFuture = pairMap?.get(closeDate);
+                if (
+                  safeSpot?.isValid && safeSpot.close > 0 &&
+                  safeFuture?.isValid && safeFuture.close > 0 &&
+                  safeFuture.contractSecid === entryContract
+                ) break;
+                lastSafeIdx--;
+              }
+              effectiveMaxExitIdx = lastSafeIdx;
               stoppedAtContractBoundary = true;
               break;
             }
