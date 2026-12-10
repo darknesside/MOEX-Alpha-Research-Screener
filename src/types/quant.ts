@@ -33,7 +33,7 @@ export type StopLossTakeProfitMode = 'none' | 'atr' | 'pct';
 export type PairUniverseMode = 'ord_pref' | 'sector_peers' | 'all';
 
 /** Причина закрытия позиции в историческом тесте. */
-export type ExitReason = 'HOLDING_EXPIRY' | 'STOP_LOSS' | 'TAKE_PROFIT' | 'GAP_STOP' | 'GAP_TAKE';
+export type ExitReason = 'HOLDING_EXPIRY' | 'STOP_LOSS' | 'TAKE_PROFIT' | 'GAP_STOP' | 'GAP_TAKE' | 'CONTRACT_ROLL';
 
 /** Параметры расчёта сигналов и риск-фильтров торговой стратегии. */
 export interface StrategyParamSchema {
