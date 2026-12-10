@@ -159,16 +159,49 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0004_futures_contract_provenance.sql');
     }
 
-    const pairExecutionColumn = await client.query<{ has_column: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1
-         FROM information_schema.columns
-         WHERE table_schema = 'public'
-           AND table_name = 'paper_trades'
-           AND column_name = 'pair_entry_price'
-       ) AS has_column`,
+    const pairExecutionState = await client.query<{
+      execution_columns: number;
+      nullable_pnl_columns: number;
+      execution_constraints: number;
+    }>(
+      `SELECT
+         (
+           SELECT COUNT(*)::int
+           FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND table_name = 'paper_trades'
+             AND column_name = ANY(ARRAY[
+               'pair_entry_price', 'pair_exit_price',
+               'primary_entry_at', 'pair_entry_at', 'primary_exit_at', 'pair_exit_at',
+               'primary_quantity', 'pair_quantity', 'pair_entry_price_source',
+               'pnl_quality', 'deviation_value', 'hedge_ratio'
+             ]::text[])
+         ) AS execution_columns,
+         (
+           SELECT COUNT(*)::int
+           FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND table_name = 'paper_trades'
+             AND column_name = ANY(ARRAY['net_pnl_rub', 'net_return_pct']::text[])
+             AND is_nullable = 'YES'
+         ) AS nullable_pnl_columns,
+         (
+           SELECT COUNT(*)::int
+           FROM pg_constraint
+           WHERE conrelid = to_regclass('public.paper_trades')
+             AND conname = ANY(ARRAY[
+               'paper_trades_pnl_quality_check',
+               'paper_trades_pair_prices_positive_check',
+               'paper_trades_pair_quantities_positive_check'
+             ]::text[])
+         ) AS execution_constraints`,
     );
-    if (!pairExecutionColumn.rows[0]?.has_column) {
+    const pairState = pairExecutionState.rows[0];
+    const pairExecutionReady =
+      pairState?.execution_columns === 12 &&
+      pairState?.nullable_pnl_columns === 2 &&
+      pairState?.execution_constraints === 3;
+    if (!pairExecutionReady) {
       const pairExecutionSql = await readFile(
         new URL('./migrations/0005_paper_trade_pair_execution_accounting.sql', import.meta.url),
         'utf8',
