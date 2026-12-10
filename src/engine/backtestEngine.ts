@@ -45,6 +45,10 @@ interface InternalTrade extends TradeRecord {
   entryAllCommissionBps: number;
   exitAllCommissionBps: number;
   avgDailyTurnoverRub: number;
+  /** Exact H1 execution legs retained for tariff and cost-sensitivity recalculation. */
+  h1SpotNotionalRub?: number;
+  h1FuturesNotionalRub?: number;
+  h1FuturesContractsCount?: number;
 }
 
 /** Рассчитывает проскальзывание на одну сторону сделки (б.п.) по модели (`fixed`, `liquidity`, `stress`). */
@@ -599,6 +603,10 @@ function recomputeTradeWithAdjustedCosts(
     commissionSellBps,
     exchangeFeeBps,
     futuresContractFeeRub,
+    notionalRub: trade.h1SpotNotionalRub,
+    spotNotionalRub: trade.h1SpotNotionalRub,
+    futuresNotionalRub: trade.h1FuturesNotionalRub,
+    futuresContractsCount: trade.h1FuturesContractsCount,
     slippageBpsPerSide: 0,
   });
   const newNet =
@@ -1128,6 +1136,9 @@ function executeTradeCore(
         entryAllCommissionBps: costs.entryAllCommissionBps,
         exitAllCommissionBps: costs.exitAllCommissionBps,
         avgDailyTurnoverRub: Math.max(0, sig.avgTurnoverRub ?? 0),
+        h1SpotNotionalRub: h1Execution?.stockNotionalRub,
+        h1FuturesNotionalRub: h1Execution?.futuresNotionalRub,
+        h1FuturesContractsCount: h1Execution?.futuresContracts,
       });
 
       for (const key of lockKeys) {
@@ -1159,6 +1170,9 @@ function stripInternalFields(t: InternalTrade): TradeRecord {
     entryAllCommissionBps: _eac,
     exitAllCommissionBps: _xac,
     avgDailyTurnoverRub: _turnover,
+    h1SpotNotionalRub: _h1SpotNotional,
+    h1FuturesNotionalRub: _h1FuturesNotional,
+    h1FuturesContractsCount: _h1FuturesContracts,
     ...rest
   } = t;
   return rest;
