@@ -1,8 +1,11 @@
 -- The only persisted screener strength is the PIT-calibrated historical extremeness percentile.
--- Legacy heuristic values are not comparable across H1-H7 and must not survive as if they were calibrated.
+-- Preserve already-calibrated values from the in-progress implementation; discard legacy heuristic scores.
 ALTER TABLE screener_signals
   ALTER COLUMN signal_strength DROP NOT NULL;
 
 UPDATE screener_signals
-SET signal_strength = NULL
-WHERE signal_strength IS NOT NULL;
+SET signal_strength = CASE
+  WHEN jsonb_typeof(params_snapshot #> '{signalStrengthCalibration,percentile}') = 'number'
+    THEN (params_snapshot #>> '{signalStrengthCalibration,percentile}')::double precision
+  ELSE NULL
+END;
