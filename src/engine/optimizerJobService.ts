@@ -268,8 +268,10 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
         });
         await db.update(optimizerCandidates).set({
           testMetrics: testOutput.testMetrics,
+          errorMessage: null,
           diagnostics: {
             ...(existing.diagnostics as Record<string, unknown>),
+            finalTestFailed: false,
             finalTest: {
               testTrades: testOutput.testMetrics.tradesCount,
               testNetReturnPct: testOutput.testMetrics.netReturnPct,
