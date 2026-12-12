@@ -89,6 +89,22 @@ export function getAutoOptimizerAllowedAxes(strategyCode: string): Set<GridSearc
   ]);
 }
 
+/**
+ * Activates ATR exits before evaluating the risk grid. The grid only varies numeric
+ * multipliers; without these modes the backtest engine intentionally ignores them.
+ */
+export function applyAutoOptimizerPhaseParams(
+  phaseId: AutoOptimizerPhase['id'],
+  params: StrategyParamSchema
+): StrategyParamSchema {
+  if (phaseId !== 'risk') return params;
+  return {
+    ...params,
+    stopLossMode: 'atr',
+    takeProfitMode: 'atr',
+  };
+}
+
 /** H4 uses non-revisioned historical fundamentals only behind an explicit research-only opt-in. */
 export function getAutoOptimizerBlockReason(
   strategyCode: string,

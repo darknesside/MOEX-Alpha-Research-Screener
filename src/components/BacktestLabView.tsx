@@ -19,7 +19,7 @@ import {
 } from '../types/quant.ts';
 import { DualEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
-import { getAutoOptimizerAllowedAxes, getAutoOptimizerBlockReason, getAutoOptimizerCandidateCount, getAutoOptimizerDeploymentBlockReason, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
+import { applyAutoOptimizerPhaseParams, getAutoOptimizerAllowedAxes, getAutoOptimizerBlockReason, getAutoOptimizerCandidateCount, getAutoOptimizerDeploymentBlockReason, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
 
 /** Метаданные исследовательской стратегии из базы данных. */
 interface AutoSweepAuditRow {
@@ -478,6 +478,7 @@ export function BacktestLabView({
         let tested = 0;
         try {
           for (const phase of getAutoOptimizerPhases(code)) {
+            candidateParams = applyAutoOptimizerPhaseParams(phase.id, candidateParams);
             const response = await apiFetch<GridSearchOutput>('/api/backtest/grid-search', {
               method: 'POST',
               body: JSON.stringify({
