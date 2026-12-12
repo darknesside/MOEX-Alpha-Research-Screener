@@ -73,16 +73,16 @@ function consecutiveValidCount(dataset: MarketDataset, secid: string, date: stri
   const bars = dataset.barsBySecid.get(secid) ?? [];
   const idx = dataset.barIdxMapBySecid.get(secid)?.get(date);
   if (idx === undefined) return 0;
+  const calendar = dataset.moexDateToIndex ?? dataset.dateToIndex;
   let count = 0;
   for (let i = idx; i >= 0; i--) {
     const bar = bars[i];
     if (!bar?.isValid) break;
-    if (i < idx && !dataset.moexDateToIndex?.has(bar.tradeDate) && dataset.moexDateToIndex) break;
     count++;
-    if (i > 0 && dataset.moexDateToIndex) {
+    if (i > 0) {
       const prev = bars[i - 1];
-      const a = dataset.moexDateToIndex.get(prev.tradeDate);
-      const b = dataset.moexDateToIndex.get(bar.tradeDate);
+      const a = calendar.get(prev.tradeDate);
+      const b = calendar.get(bar.tradeDate);
       if (a === undefined || b !== a + 1) break;
     }
   }
@@ -111,9 +111,34 @@ function classifyEquity(
   const avgTurn = recent.length ? recent.reduce((sum,b)=>sum+b.turnoverRub,0)/recent.length : 0;
   if (code !== 'H5' && code !== 'H6' && avgTurn < params.minTurnoverRub) return 'INSUFFICIENT_LIQUIDITY';
 
+  if (code === 'H2') {
+    const peers = Array.from(dataset.instrumentsBySecid.values()).filter(
+      item => item.secid !== secid && (item.assetType === 'stock' || item.assetType === 'pref') &&
+        item.sector === meta.sector && activeOnDate(item, date)
+    );
+    const useIndex = params.benchmarkMode === 'sector_index' || peers.length === 0;
+    if (useIndex) {
+      const sectorIndexes: Record<string, string> = {
+        'Финансы': 'MOEXFN', 'Нефть и газ': 'MOEXOG', 'Металлы и добыча': 'MOEXMM',
+        'Ритейл': 'MOEXCN', 'ИТ и Телеком': 'MOEXINN', 'Электроэнергетика': 'MOEXEU',
+        'Транспорт': 'MOEXTN', 'Химия': 'MOEXCH', 'Недвижимость': 'IMOEX',
+      };
+      const benchmark = dataset.barBySecidDate.get(sectorIndexes[meta.sector] ?? 'IMOEX');
+      if (!benchmark?.get(date)?.isValid) return 'MISSING_FACTOR';
+    }
+  }
   if (code === 'H3') {
     const factor = params.factorCode && params.factorCode !== 'AUTO_EXPORT' ? params.factorCode : H3_FACTOR_BY_SECID[secid];
-    if (!factor || !dataset.barBySecidDate.has(factor) || !dataset.barBySecidDate.has('USDRUB')) return 'MISSING_FACTOR';
+    const factorMap = factor ? dataset.barBySecidDate.get(factor) : undefined;
+    const fxMap = dataset.barBySecidDate.get('USDRUB');
+    if (!factorMap || !fxMap || !factorMap.get(date)?.isValid || !fxMap.get(date)?.isValid) return 'MISSING_FACTOR';
+    let aligned = 0;
+    const start = Math.max(0, idx - params.lookbackDays - 4);
+    for (const bar of bars.slice(start, idx + 1)) {
+      if (bar.isValid && factorMap.get(bar.tradeDate)?.isValid && fxMap.get(bar.tradeDate)?.isValid) aligned++;
+      else aligned = 0;
+    }
+    if (aligned - 1 < Math.max(20, Math.ceil(params.lookbackDays * 0.8))) return 'MISSING_FACTOR';
   }
   if (code === 'H4') {
     if (params.allowUnverifiedPitResearch !== true) return 'MISSING_PIT_HISTORY';
@@ -159,6 +184,12 @@ function buildOne(
             const from = Math.max(0, ia - params.lookbackDays);
             const aligned = barsA.slice(from, ia + 1).filter(x => x.isValid && mapB?.get(x.tradeDate)?.isValid);
             if (aligned.length < Math.max(40, Math.floor(params.lookbackDays * 0.7))) reason = 'MISSING_SYNCHRONIZED_PAIR_DATA';
+            const barsB = dataset.barsBySecid.get(pair.legB) ?? [];
+            const recentA = barsA.slice(Math.max(0, ia - 19), ia + 1).filter(x => x.isValid);
+            const recentB = barsB.slice(Math.max(0, ib - 19), ib + 1).filter(x => x.isValid);
+            const avgA = recentA.reduce((sum, bar) => sum + bar.turnoverRub, 0) / Math.max(1, recentA.length);
+            const avgB = recentB.reduce((sum, bar) => sum + bar.turnoverRub, 0) / Math.max(1, recentB.length);
+            if (!reason && Math.min(avgA, avgB) < params.minTurnoverRub) reason = 'INSUFFICIENT_LIQUIDITY';
           }
         }
       }
