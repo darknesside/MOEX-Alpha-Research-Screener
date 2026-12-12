@@ -71,6 +71,8 @@ describe('signal risk plan', () => {
     expect(plan.status).toBe('READY');
     expect(plan.primaryQuantity).toBe(5000);
     expect(plan.pairQuantity).toBe(50);
+    expect(plan.primaryDirection).toBe('Long');
+    expect(plan.pairDirection).toBe('Short');
     expect(plan.grossExposureRub).toBe(1_000_000);
     expect(plan.stopLossPrice).toBeNull();
     expect(plan.takeProfitPrice).toBeNull();
@@ -91,6 +93,8 @@ describe('signal risk plan', () => {
     expect(plan.pairQuantity! % 10).toBe(0);
     expect(plan.primaryNotionalRub!).toBeGreaterThan(0);
     expect(plan.pairNotionalRub!).toBeGreaterThan(plan.primaryNotionalRub!);
+    expect(plan.primaryDirection).toBe('Short');
+    expect(plan.pairDirection).toBe('Long');
     expect(plan.stopLossPrice).toBeNull();
   });
 
