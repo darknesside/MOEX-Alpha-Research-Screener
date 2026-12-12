@@ -18,6 +18,7 @@ import {
   dataSources,
   ingestionLogs,
   instruments,
+  optimizerRuns,
   marketBars,
   paperTrades,
   pitFinancials,
@@ -80,6 +81,7 @@ import { nextMoexTradingDay } from './src/engine/moexCalendar.ts';
 import { fetchAllowlistedText } from './src/engine/moexClient.ts';
 import { BacktestRequest, GridSearchRequest, PortfolioSimRequest } from './src/types/quant.ts';
 import { getAutoDataSyncStatus, runAutoDataSyncCheck, startAutoDataSync, runMinuteDataSyncCheck, startAutoMinuteDataSync } from './src/engine/dataSyncService.ts';
+import { cancelOptimizerRun, createOptimizerRun, getOptimizerRun, pauseOptimizerRun, recoverOptimizerRuns, resumeOptimizerRun } from './src/engine/optimizerJobService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -786,6 +788,37 @@ app.post('/api/backtest/run', attachWorkspace, async (req: WorkspaceRequest, res
   }
 });
 
+// Durable multidimensional optimizer jobs. All routes are workspace-scoped.
+app.post('/api/optimizer/runs', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try { const run = await createOptimizerRun(req.body, req.user!.uid); res.status(202).json(run); }
+  catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Некорректный запрос оптимизатора.' }); }
+});
+
+app.get('/api/optimizer/runs', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const rows = await db.select().from(optimizerRuns).where(eq(optimizerRuns.userUid, req.user!.uid)).orderBy(desc(optimizerRuns.createdAt)).limit(30);
+    res.json(rows);
+  } catch (error) { console.error('Failed to list optimizer runs:', error); res.status(500).json({ error: 'Не удалось загрузить журнал оптимизаций.' }); }
+});
+
+app.get('/api/optimizer/runs/:id', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Некорректный ID запуска.' });
+  try { const run = await getOptimizerRun(id, req.user!.uid); if (!run) return res.status(404).json({ error: 'Запуск оптимизатора не найден.' }); res.json(run); }
+  catch (error) { console.error('Failed to fetch optimizer run:', error); res.status(500).json({ error: 'Не удалось загрузить состояние оптимизатора.' }); }
+});
+
+for (const action of ['resume', 'pause', 'cancel'] as const) {
+  app.post('/api/optimizer/runs/:id/' + action, attachWorkspace, async (req: WorkspaceRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Некорректный ID запуска.' });
+    try {
+      const result = action === 'resume' ? await resumeOptimizerRun(id, req.user!.uid) : action === 'pause' ? await pauseOptimizerRun(id, req.user!.uid) : await cancelOptimizerRun(id, req.user!.uid);
+      if (!result) return res.status(404).json({ error: 'Запуск не найден или уже находится в конечном состоянии.' });
+      res.json(result);
+    } catch (error) { console.error('Optimizer action failed:', error); res.status(500).json({ error: 'Не удалось изменить состояние запуска.' }); }
+  });
+}
 // 2D Grid-Search Parameter Optimizer (OOS Heatmap)
 app.post('/api/backtest/grid-search', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
@@ -1735,6 +1768,7 @@ app.post('/api/alerts/send-test', attachWorkspace, async (_req: WorkspaceRequest
 async function startServer() {
   // Apply required PostgreSQL schema changes before accepting traffic.
   await runDatabaseMigrations();
+  await recoverOptimizerRuns();
 
   const port = Number(process.env.PORT ?? 3000);
   // Bind local installations to loopback even when PORT is set.
