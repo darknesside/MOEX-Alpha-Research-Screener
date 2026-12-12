@@ -181,7 +181,7 @@ export function generateRefinementCandidates(
   const dimensions = getOptimizerDimensions(strategyCode);
   const byKey = new Map(broadCandidates.map((candidate) => [candidate.candidateKey, candidate]));
   const ranked = scores
-    .filter((score) => Number.isFinite(score.trainScore) && Number.isFinite(score.walkForwardScore))
+    .filter((score) => Number.isFinite(score.trainScore) && Number.isFinite(score.walkForwardScore) && score.walkForwardScore > -9)
     .map((score) => ({ score, candidate: byKey.get(score.candidateKey) }))
     .filter((item): item is { score: OptimizerCandidateScore; candidate: OptimizerCandidate } => Boolean(item.candidate))
     .sort((a, b) => (b.score.walkForwardScore * 0.6 + b.score.trainScore * 0.4) - (a.score.walkForwardScore * 0.6 + a.score.trainScore * 0.4));
