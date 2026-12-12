@@ -66,11 +66,23 @@ Candidate execution must preserve the existing backtest accounting. Do not fabri
 10. H4 cannot be activated by the optimizer under any outcome; no strategy parameters are activated automatically.
 11. Full tests, typecheck, lint and production build pass; API integration tests cover create/status/pause/resume/finalize.
 
+## Implementation status
+
+- [x] Strategy-aware candidate dimensions and deterministic broad/refinement generators.
+- [x] PostgreSQL run/candidate schema and migration.
+- [x] Durable repository primitives: atomic run creation, SKIP LOCKED candidate claims, result journaling, heartbeat recovery, pause/resume/cancel and terminal-state calculation.
+- [ ] Server worker/API lifecycle that invokes the repository.
+- [ ] TRAIN + TRAIN-contained Walk-Forward scoring, frozen finalist set and one-time TEST evaluation.
+- [ ] UI progress, candidate journal and resume controls.
+- [ ] Integration tests, migration checks, full test/lint/build and PR review.
+
+The repository layer is not yet a running optimizer: no worker is wired to it, and no create/status/pause/resume API is exposed yet. Do not treat this branch as deployable until those steps and local checks are complete.
+
 ## Delivery sequence
 
 Implement in this order within this branch:
-1. Strategy-owned parameter schemas and deterministic candidate generator, with focused unit tests.
-2. Database migration and repository layer for durable runs/candidates/checkpoints.
+1. Strategy-owned parameter schemas and deterministic candidate generator, with focused unit tests. (Implemented; tests still require execution.)
+2. Database migration and repository layer for durable runs/candidates/checkpoints. (Implemented; migration and SQL behavior still require local verification.)
 3. Server worker/API lifecycle and resume semantics.
 4. TRAIN + Walk-Forward-only coarse-to-fine selection and one-time finalist TEST evaluation.
 5. UI progress, journal and resume controls.
