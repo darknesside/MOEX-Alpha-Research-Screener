@@ -62,13 +62,12 @@ function WorkspaceShell() {
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [selectedSignalId, setSelectedSignalId] = useState<number | null>(null);
   const [brokerTariffId, setBrokerTariffId] = useState<string>('bcs_trader');
-  const [includeArchivedStrategies, setIncludeArchivedStrategies] = useState(false);
 
   const loadWorkspaceData = useCallback(async () => {
     setLoading(true);
     setGlobalError(null);
     try {
-      const [screenerRes, expRes, diagnosticsRes, screenerSettingsRes] = await Promise.all([
+      const [screenerRes, expRes, diagnosticsRes] = await Promise.all([
         apiFetch<{
           signals: ScreenerSignalRow[];
           strategies: StrategyMeta[];
@@ -77,7 +76,6 @@ function WorkspaceShell() {
         }>('/api/screener/signals'),
         apiFetch<ExperimentRow[]>('/api/research/experiments'),
         apiFetch<{ diagnostics: ScreenerDiagnostics | null }>('/api/screener/diagnostics'),
-        apiFetch<{ includeArchivedStrategies: boolean }>('/api/screener/settings'),
       ]);
       setSignals(screenerRes.signals);
       setScreenerDiagnostics(diagnosticsRes.diagnostics);
@@ -85,7 +83,6 @@ function WorkspaceShell() {
       setSignalDate(screenerRes.signalDate);
       setPlannedEntryDate(screenerRes.plannedEntryDate);
       setExperiments(expRes);
-      setIncludeArchivedStrategies(screenerSettingsRes.includeArchivedStrategies);
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Ошибка загрузки рабочего пространства');
     } finally {
@@ -110,27 +107,7 @@ function WorkspaceShell() {
     }
   };
 
-  const handleIncludeArchivedStrategiesChange = async (enabled: boolean) => {
-    const previous = includeArchivedStrategies;
-    let settingSaved = false;
-    setIncludeArchivedStrategies(enabled);
-    setGlobalError(null);
-    try {
-      await apiFetch('/api/screener/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({ includeArchivedStrategies: enabled }),
-      });
-      settingSaved = true;
-      setRefreshing(true);
-      await apiFetch('/api/screener/refresh', { method: 'POST' });
-      await loadWorkspaceData();
-    } catch (err) {
-      if (!settingSaved) setIncludeArchivedStrategies(previous);
-      setGlobalError(err instanceof Error ? err.message : 'Не удалось изменить режим исследовательских стратегий');
-    } finally {
-      setRefreshing(false);
-    }
-  };
+
 
   const [autoSyncStatus, setAutoSyncStatus] = useState<AutoSyncStatus | null>(null);
 
@@ -314,8 +291,6 @@ function WorkspaceShell() {
               onNavigateToBacktest={() => setActiveTab('backtest')}
               brokerTariffId={brokerTariffId}
               onChangeBrokerTariff={setBrokerTariffId}
-              includeArchivedStrategies={includeArchivedStrategies}
-              onChangeIncludeArchivedStrategies={handleIncludeArchivedStrategiesChange}
             />
           )}
 

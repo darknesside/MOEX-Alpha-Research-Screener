@@ -21,8 +21,8 @@ function getStrengthCalibrationSummary(paramsSnapshot: Record<string, unknown>):
   const start = typeof calibration.referenceStartDate === 'string' ? calibration.referenceStartDate : '—';
   const end = typeof calibration.referenceEndDate === 'string' ? calibration.referenceEndDate : '—';
   return sampleSize < minimum
-    ? `Недостаточно прошлых наблюдений: ${sampleSize}/${minimum} · ${metric}`
-    : `Выборка: ${sampleSize} · ${metric} · ${start} — ${end}`;
+    ? `Калибровка перцентиля: недостаточно наблюдений ${sampleSize}/${minimum} · ${metric}`
+    : `Калибровка перцентиля: n=${sampleSize} · ${metric} · ${start} — ${end}`;
 }
 
 interface SignalDetailData {
@@ -166,6 +166,7 @@ export function SignalCardModal({
 
   const [paperOpen, setPaperOpen] = useState(false);
   const [paperNotional, setPaperNotional] = useState(500000);
+  const [paperPlannedPrice, setPaperPlannedPrice] = useState('');
   const [paperPrice, setPaperPrice] = useState<number>(0);
   const [paperPairPrice, setPaperPairPrice] = useState('');
   const [paperPlannedPairPrice, setPaperPlannedPairPrice] = useState('');
@@ -191,7 +192,9 @@ export function SignalCardModal({
       .then((res) => {
         if (!cancelled) {
           setData(res);
-          setPaperPrice(res.signal.plannedEntryPrice || res.signal.closePrice);
+          // The previous close is not the next session's executable Open. Require explicit planned and actual fills.
+          setPaperPlannedPrice('');
+          setPaperPrice(0);
           setPaperPairPrice('');
           setPaperPlannedPairPrice('');
         }
@@ -213,6 +216,14 @@ export function SignalCardModal({
     const plannedPairEntryPrice = data.signal.pairSecid ? Number(paperPlannedPairPrice) : null;
     const rawHedgeRatio = data.signal.paramsSnapshot.hedgeRatio;
     const hedgeRatio = typeof rawHedgeRatio === 'number' ? rawHedgeRatio : null;
+    if (!paperPlannedPrice || !Number.isFinite(Number(paperPlannedPrice)) || Number(paperPlannedPrice) <= 0) {
+      setPaperFeedback('Укажите плановую цену входа основной ноги. Цена закрытия предыдущей сессии не является ценой исполнения.');
+      return;
+    }
+    if (!Number.isFinite(paperPrice) || paperPrice <= 0) {
+      setPaperFeedback('Укажите фактическую цену исполнения основной ноги.');
+      return;
+    }
     if (data.signal.pairSecid && (!Number.isFinite(pairEntryPrice) || pairEntryPrice! <= 0)) {
       setPaperFeedback(`Укажите фактическую цену входа второй ноги ${data.signal.pairSecid}.`);
       return;
@@ -247,7 +258,7 @@ export function SignalCardModal({
           brokerTariffId,
           signalDate: data.signal.signalDate,
           entryDate: data.signal.plannedEntryDate,
-          plannedEntryPrice: data.signal.plannedEntryPrice || data.signal.closePrice,
+          plannedEntryPrice: Number(paperPlannedPrice),
           actualEntryPrice: paperPrice,
           ...(pairEntryPrice !== null ? { pairEntryPrice } : {}),
           ...(plannedPairEntryPrice !== null ? { plannedPairEntryPrice } : {}),
@@ -363,12 +374,12 @@ export function SignalCardModal({
                 </div>
 
                 <div className="p-4">
-                  <div className="text-xs text-slate-500">Вход следующей сессии</div>
+                  <div className="text-xs text-slate-500">Дата возможного входа (Open t+1)</div>
                   <div className="mt-1 font-mono tabular-nums text-base font-semibold text-slate-900">
                     {data.signal.plannedEntryDate}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
-                    Закрытие {data.signal.signalDate}: {data.signal.closePrice.toFixed(2)} ₽
+                    Предыдущее закрытие: {data.signal.closePrice.toFixed(2)} ₽ · цена Open заранее неизвестна
                   </div>
                 </div>
 
@@ -419,6 +430,12 @@ export function SignalCardModal({
                 </div>
               </div>
 
+              {data.testMetrics.netReturnPct < 0 && data.testMetrics.sharpeRatio <= 0 && (
+                <div role="alert" className="border border-rose-300 bg-rose-50 text-rose-900 rounded-md p-3 text-sm">
+                  <strong>Отрицательное OOS-свидетельство.</strong> На тестовом периоде стратегия показала отрицательную чистую доходность ({data.testMetrics.netReturnPct.toFixed(2)}%) и Sharpe ({data.testMetrics.sharpeRatio.toFixed(2)}). Перцентиль сигнала не отменяет этот результат. Используйте сигнал только для исследования и Paper Trading, не как подтверждённую торговую рекомендацию.
+                </div>
+              )}
+
               {/* Quick Book Paper Trade Bar */}
               <div className="border border-slate-200 rounded-md p-3.5 bg-white space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -441,6 +458,13 @@ export function SignalCardModal({
                 {paperOpen && (
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100 text-xs items-end">
                     <label>
+                      <span className="text-slate-600 block mb-1">Плановая цена входа (₽)</span>
+                      <input type="number" min="0.000001" step="0.01" value={paperPlannedPrice}
+                        onChange={(e) => setPaperPlannedPrice(e.target.value)}
+                        placeholder="Цена, по которой планируете войти"
+                        className="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" required />
+                    </label>
+                    <label>
                       <span className="text-slate-600 block mb-1">Объём позиции (₽)</span>
                       <input
                         type="number"
@@ -452,9 +476,10 @@ export function SignalCardModal({
                       />
                     </label>
                     <label>
-                      <span className="text-slate-600 block mb-1">Факт. цена входа (₽)</span>
+                      <span className="text-slate-600 block mb-1">Фактическая цена исполнения (₽)</span>
                       <input
                         type="number"
+                        min="0.000001"
                         step="0.01"
                         value={paperPrice}
                         onChange={(e) => setPaperPrice(Number(e.target.value))}
@@ -555,8 +580,8 @@ export function SignalCardModal({
                   {Object.entries(data.signal.paramsSnapshot).map(([k, v]) => (
                     <div key={k}>
                       <span className="text-slate-500">{k}: </span>
-                      <span className="font-mono tabular-nums text-slate-800 font-medium">
-                        {String(v)}
+                      <span className="font-mono tabular-nums text-slate-800 font-medium break-words">
+                        {v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)}
                       </span>
                     </div>
                   ))}

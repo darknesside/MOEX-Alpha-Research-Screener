@@ -101,11 +101,11 @@ describe('Переключатель исследовательских стра
     assert.equal(shouldEvaluateScreenerStrategy(active, true), true);
   });
 
-  it('не оценивает закрытые/архивные гипотезы по умолчанию и включает их только по opt-in', () => {
+  it('всегда оценивает гипотезы, даже если старые lifecycle-поля помечены как закрытые', () => {
     assert.equal(isResearchOnlyStrategy(closed), true);
-    assert.equal(shouldEvaluateScreenerStrategy(closed, false), false);
+    assert.equal(shouldEvaluateScreenerStrategy(closed, false), true);
     assert.equal(shouldEvaluateScreenerStrategy(closed, true), true);
-    assert.equal(shouldEvaluateScreenerStrategy(archivedByStatus, false), false);
+    assert.equal(shouldEvaluateScreenerStrategy(archivedByStatus, false), true);
     assert.equal(shouldEvaluateScreenerStrategy(archivedByStatus, true), true);
   });
 
@@ -220,19 +220,20 @@ describe('Разделение утверждённого статуса и ко
 });
 
 describe('Защита архивированных гипотез', () => {
-  it('не позволяет повторно открыть гипотезу с isClosed=true', () => {
+  it('позволяет вернуть закрытую гипотезу в Research и запрещает повторную архивацию', () => {
     assert.equal(canTransitionStrategyStatus('Promising', true, 'Monitoring'), false);
-    assert.equal(canTransitionStrategyStatus('Archived', true, 'Archived'), true);
+    assert.equal(canTransitionStrategyStatus('Archived', true, 'Research'), true);
+    assert.equal(canTransitionStrategyStatus('Research', false, 'Archived'), false);
   });
 
-  it('не позволяет повторно открыть вручную архивированную гипотезу при isClosed=false', () => {
+  it('позволяет снять Archived статус только возвратом в Research', () => {
     assert.equal(canTransitionStrategyStatus('Archived', false, 'OOS Confirmed'), false);
-    assert.equal(canTransitionStrategyStatus('Archived', false, 'Research'), false);
-    assert.equal(canTransitionStrategyStatus('Archived', false, 'Archived'), true);
+    assert.equal(canTransitionStrategyStatus('Archived', false, 'Research'), true);
+    assert.equal(canTransitionStrategyStatus('Archived', false, 'Archived'), false);
   });
 
   it('не блокирует обычные переходы для активной гипотезы', () => {
     assert.equal(canTransitionStrategyStatus('Monitoring', false, 'Promising'), true);
-    assert.equal(canTransitionStrategyStatus('Research', false, 'Archived'), true);
+    assert.equal(canTransitionStrategyStatus('Research', false, 'Archived'), false);
   });
 });

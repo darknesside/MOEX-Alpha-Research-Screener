@@ -132,35 +132,45 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
   });
 
 
-  it('сохраняет настройку исследовательских стратегий между запросами', async () => {
-    const initial = await apiJson<{ includeArchivedStrategies: boolean }>('/api/screener/settings');
-    assert.equal(initial.status, 200);
-    assert.equal(typeof initial.data.includeArchivedStrategies, 'boolean');
-
-    try {
-      const updated = await apiJson<{ includeArchivedStrategies: boolean }>('/api/screener/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({ includeArchivedStrategies: true }),
-      });
-      assert.equal(updated.status, 200);
-      assert.equal(updated.data.includeArchivedStrategies, true);
-
-      const persisted = await apiJson<{ includeArchivedStrategies: boolean }>('/api/screener/settings');
-      assert.equal(persisted.status, 200);
-      assert.equal(persisted.data.includeArchivedStrategies, true);
-
-      const invalid = await apiJson<{ error: string }>('/api/screener/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({ includeArchivedStrategies: 'true' }),
-      });
-      assert.equal(invalid.status, 400);
-    } finally {
-      await apiJson('/api/screener/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({ includeArchivedStrategies: initial.data.includeArchivedStrategies }),
-      });
+  it('возвращает все H1–H7 как открытые гипотезы без архивного opt-in', { timeout: 300_000 }, async () => {
+    const response = await apiJson<Array<{ code: string; status: string; isClosed: boolean }>>('/api/strategies');
+    assert.equal(response.status, 200);
+    for (const code of ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']) {
+      const strategy = response.data.find((item) => item.code === code);
+      assert.ok(strategy, `Missing strategy ${code}`);
+      assert.notEqual(strategy.status, 'Archived', `${code} must not be archived`);
+      assert.equal(strategy.isClosed, false, `${code} must remain open for evaluation`);
     }
+    const refresh = await apiJson<{ signalDate: string; signalsGenerated: number }>('/api/screener/refresh', { method: 'POST' });
+    assert.equal(refresh.status, 200);
+    const diagnostics = await apiJson<{ diagnostics: { strategies: Array<{ strategyCode: string; timingMs: { baselineBacktest: number; currentSignalEvaluation: number; historicalStrengthCalibration: number; other: number; total: number } }> } }>('/api/screener/diagnostics');
+    assert.equal(diagnostics.status, 200);
+    const evaluatedCodes = new Set(diagnostics.data.diagnostics.strategies.map((item) => item.strategyCode));
+    for (const code of ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']) {
+      assert.ok(evaluatedCodes.has(code), `Daily screener did not evaluate ${code}`);
+      const timing = diagnostics.data.diagnostics.strategies.find((item) => item.strategyCode === code)?.timingMs;
+      assert.ok(timing, `${code} must expose phase timings`);
+      for (const phase of ['baselineBacktest', 'currentSignalEvaluation', 'historicalStrengthCalibration', 'other', 'total'] as const) {
+        assert.ok(Number.isFinite(timing[phase]) && timing[phase] >= 0, `${code} ${phase} timing must be non-negative`);
+      }
+    }
+
+    const archiveAttempt = await apiJson('/api/strategies/H1/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'Archived', note: 'Архивация запрещена тестом' }),
+    });
+    assert.equal(archiveAttempt.status, 400);
+    const legacySettings = await apiJson<{ includeArchivedStrategies: boolean; deprecated: boolean }>('/api/screener/settings');
+    assert.equal(legacySettings.status, 200);
+    assert.equal(legacySettings.data.includeArchivedStrategies, true);
+    assert.equal(legacySettings.data.deprecated, true);
+    const disabledToggle = await apiJson('/api/screener/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ includeArchivedStrategies: false }),
+    });
+    assert.equal(disabledToggle.status, 410);
   });
+
 
   it('выполняет 2D Grid-Search оптимизацию и отклоняет некорректные оси', async () => {
     const badGrid = await apiJson<{ error: string }>('/api/backtest/grid-search', {
