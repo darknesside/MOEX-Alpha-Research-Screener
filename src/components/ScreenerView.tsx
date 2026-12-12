@@ -200,8 +200,6 @@ export function ScreenerView({
   onNavigateToBacktest,
   brokerTariffId: controlledBrokerTariffId,
   onChangeBrokerTariff,
-  includeArchivedStrategies,
-  onChangeIncludeArchivedStrategies,
 }: {
   signals: ScreenerSignalRow[];
   signalDate: string;
@@ -214,8 +212,6 @@ export function ScreenerView({
   onNavigateToBacktest?: () => void;
   brokerTariffId?: string;
   onChangeBrokerTariff?: (id: string) => void;
-  includeArchivedStrategies: boolean;
-  onChangeIncludeArchivedStrategies: (enabled: boolean) => void;
 }) {
   const [search, setSearch] = useState('');
   const [strategyFilter, setStrategyFilter] = useState('ALL');
@@ -681,18 +677,11 @@ export function ScreenerView({
       <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800">
-              <input
-                type="checkbox"
-                checked={includeArchivedStrategies}
-                onChange={(e) => onChangeIncludeArchivedStrategies(e.target.checked)}
-                disabled={refreshing}
-                className="rounded border-slate-300"
-              />
-              Исследовательские стратегии
-            </label>
+            <div className="text-sm font-semibold text-slate-800">
+              Все гипотезы H1–H7 оцениваются ежедневно
+            </div>
             <p className="text-[11px] text-slate-500 max-w-2xl">
-              Включает сигналы закрытых гипотез H2–H7 только для исследования. Исторические OOS/портфельные результаты этих гипотез были отрицательными или статистически недостаточными; это не торговые рекомендации.
+              Слабые и отрицательные результаты остаются в исследовательской выборке и не скрывают сигналы. Статус Research не означает подтверждённую доходность или рекомендацию к торговле.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
