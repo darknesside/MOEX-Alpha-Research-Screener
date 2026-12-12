@@ -215,11 +215,11 @@ function buildOne(
           const bars = dataset.barsBySecid.get(meta.secid) ?? [];
           const idx = dataset.barIdxMapBySecid.get(meta.secid)?.get(date) ?? -1;
           const spotMap = dataset.barBySecidDate.get(spot.secid);
-          const window = bars.slice(Math.max(0, idx - params.lookbackDays + 1), idx + 1).filter(
-            bar => bar.isValid && bar.adjClose > 0 && spotMap?.get(bar.tradeDate)?.isValid &&
-              (spotMap.get(bar.tradeDate)?.adjClose ?? 0) > 0 &&
-              !(bar.high <= bar.low && bar.turnoverRub > 0)
-          );
+          const window = bars.slice(Math.max(0, idx - params.lookbackDays + 1), idx + 1).filter(bar => {
+            const spotBar = spotMap?.get(bar.tradeDate);
+            return bar.isValid && bar.adjClose > 0 && Boolean(spotBar?.isValid) &&
+              (spotBar?.adjClose ?? 0) > 0 && !(bar.high <= bar.low && bar.turnoverRub > 0);
+          });
           if (window.length < 15) reason = 'MISSING_SYNCHRONIZED_PAIR_DATA';
           else if (window.some(b => !b.contractSecid)) reason = 'MISSING_CONTRACT_PROVENANCE';
           else {
