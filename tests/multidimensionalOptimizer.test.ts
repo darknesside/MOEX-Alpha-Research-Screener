@@ -30,7 +30,10 @@ describe('Multidimensional optimizer candidate generation', () => {
     assert.ok(!getOptimizerDimensions('H5').some((item) => item.key === 'zScoreThreshold'));
     assert.ok(!getOptimizerDimensions('H6').some((item) => item.key === 'zScoreThreshold'));
     assert.ok(getOptimizerDimensions('H6').some((item) => item.key === 'turnoverRatioThreshold'));
-    assert.ok(getOptimizerDimensions('H7').some((item) => item.key === 'pairUniverse'));
+    const h7 = getOptimizerDimensions('H7').map((item) => item.key);
+    assert.ok(h7.includes('pairUniverse'));
+    assert.ok(!h7.includes('stopLossMode'));
+    assert.ok(!h7.includes('takeProfitMode'));
   });
 
   it('generates deterministic, unique broad candidates within the requested budget', () => {
