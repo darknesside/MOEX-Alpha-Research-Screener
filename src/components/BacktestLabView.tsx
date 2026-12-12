@@ -140,6 +140,10 @@ export function BacktestLabView({
       holdingDays: [3, 15, 3],
       stopLossValue: [1.0, 3.5, 0.5],
       takeProfitValue: [2.0, 6.0, 1.0],
+      bbPeriod: [10, 40, 5],
+      bbStdDev: [1.5, 3.0, 0.5],
+      turnoverRatioThreshold: [1.2, 3.0, 0.3],
+      consecutiveDays: [2, 5, 1],
     };
     const [mn, mx, st] = presets[key];
     if (axis === 'x') {
