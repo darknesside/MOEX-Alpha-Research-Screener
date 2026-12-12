@@ -1,0 +1,376 @@
+import crypto from 'node:crypto';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import { optimizerCandidates, optimizerRuns } from '../db/schema.ts';
+import { loadMarketDataset } from './marketCache.ts';
+import { runBacktestOnDataset } from './backtestEngine.ts';
+import {
+  generateBroadOptimizerCandidates,
+  generateRefinementCandidates,
+  type OptimizerCandidate,
+  type OptimizerCandidateScore,
+} from './multidimensionalOptimizer.ts';
+import type { BacktestRequest, BacktestOutput } from '../types/quant.ts';
+
+const ALGORITHM_VERSION = 'multidimensional-v1';
+const STALE_HEARTBEAT_MS = 90_000;
+const running = new Set<number>();
+
+export interface OptimizerRunRequest {
+  baseRequest: BacktestRequest;
+  broadCandidateCount?: number;
+  refinementCandidateCount?: number;
+  finalistCount?: number;
+}
+
+function normalizeRequest(input: OptimizerRunRequest): OptimizerRunRequest {
+  const base = input?.baseRequest;
+  if (!base || !/^H[1-7]$/.test(base.strategyCode) || !base.params ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(base.dateFrom) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(base.dateTo) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(base.trainEndDate) ||
+      base.dateFrom >= base.trainEndDate || base.trainEndDate >= base.dateTo) {
+    throw new Error('Некорректный запрос: укажите H1–H7 и корректные периоды TRAIN/TEST.');
+  }
+  const broad = input.broadCandidateCount ?? 1000;
+  const refinement = input.refinementCandidateCount ?? 500;
+  const finalists = input.finalistCount ?? 25;
+  if (!Number.isInteger(broad) || broad < 10 || broad > 5000 ||
+      !Number.isInteger(refinement) || refinement < 0 || refinement > 5000 ||
+      !Number.isInteger(finalists) || finalists < 1 || finalists > 100) {
+    throw new Error('Лимиты: broad 10–5000, refinement 0–5000, finalists 1–100.');
+  }
+
+  // Identical conservative cost assumptions are fingerprinted into every run.
+  const fixedRequest: BacktestRequest = {
+    ...base,
+    commissionBuyBps: 3.45,
+    commissionSellBps: 3.45,
+    exchangeFeeBps: Math.max(0, base.exchangeFeeBps ?? 0),
+    futuresContractFeeRub: 1.5,
+    fundingMode: 'cbr_dynamic',
+    brokerBorrowSpreadPct: 2.5,
+    slippageModel: 'fixed',
+    slippageBps: 3,
+    runWalkForward: true,
+    multipleTestingTrials: broad + refinement,
+    marketImpactCoefficientBps: Math.max(10, base.marketImpactCoefficientBps ?? 10),
+  };
+  return { baseRequest: fixedRequest, broadCandidateCount: broad, refinementCandidateCount: refinement, finalistCount: finalists };
+}
+
+function candidateScore(output: BacktestOutput) {
+  const folds = output.walkForwardFolds ?? [];
+  const validFolds = folds.filter((fold) => fold.tradesCount > 0);
+  const wfSharpe = validFolds.length
+    ? validFolds.reduce((sum, fold) => sum + fold.testSharpe, 0) / validFolds.length
+    : -2;
+  const wfReturn = validFolds.length
+    ? validFolds.reduce((sum, fold) => sum + fold.testNetReturnPct, 0) / validFolds.length
+    : -100;
+  const train = output.trainMetrics;
+  const score = 0.45 * train.sharpeRatio + 0.45 * wfSharpe +
+    0.10 * Math.max(-10, Math.min(10, wfReturn / 5));
+  return {
+    trainScore: Number.isFinite(train.sharpeRatio) ? train.sharpeRatio : -10,
+    walkForwardScore: Number.isFinite(wfSharpe) ? wfSharpe : -10,
+    compositeScore: Number.isFinite(score) ? score : -100,
+    folds: folds.length,
+    validFolds: validFolds.length,
+    wfMeanNetReturnPct: wfReturn,
+    trainTrades: train.tradesCount,
+  };
+}
+
+function candidateMetrics(output: BacktestOutput) {
+  return {
+    train: output.trainMetrics,
+    walkForward: output.walkForwardFolds ?? [],
+    score: candidateScore(output),
+    diagnostics: {
+      instrumentsCount: output.instrumentsCount,
+      tradesCount: output.tradesCount,
+      statisticalTests: output.statisticalTests,
+      confirmationChecklist: output.confirmationChecklist,
+      recommendedStatus: output.recommendedStatus,
+      isNegativeResult: output.isNegativeResult,
+    },
+  };
+}
+
+async function updateRunProgress(runId: number, phase: string) {
+  const [counts] = await db.select({
+    total: sql<number>`count(*)::int`,
+    completed: sql<number>`count(*) filter (where status in ('COMPLETED','EXCLUDED','FAILED'))::int`,
+  }).from(optimizerCandidates).where(eq(optimizerCandidates.runId, runId));
+  await db.update(optimizerRuns).set({
+    totalCandidates: counts?.total ?? 0,
+    completedCandidates: counts?.completed ?? 0,
+    currentPhase: phase,
+    heartbeatAt: new Date(),
+    updatedAt: new Date(),
+  }).where(eq(optimizerRuns.id, runId));
+}
+
+async function persistCandidates(runId: number, candidates: OptimizerCandidate[]) {
+  if (!candidates.length) return;
+  for (let offset = 0; offset < candidates.length; offset += 250) {
+    const batch = candidates.slice(offset, offset + 250);
+    await db.insert(optimizerCandidates).values(batch.map((candidate) => ({
+      runId,
+      candidateKey: candidate.candidateKey,
+      ordinal: candidate.ordinal,
+      phase: candidate.phase,
+      status: 'PENDING',
+      paramsJson: candidate.params,
+    }))).onConflictDoNothing();
+  }
+}
+
+async function processPhase(runId: number, request: BacktestRequest, phase: 'BROAD' | 'REFINEMENT', dataset: Awaited<ReturnType<typeof loadMarketDataset>>) {
+  const pending = await db.select().from(optimizerCandidates)
+    .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.phase, phase), eq(optimizerCandidates.status, 'PENDING')))
+    .orderBy(asc(optimizerCandidates.ordinal));
+  const scores: OptimizerCandidateScore[] = [];
+  for (const row of pending) {
+    const started = Date.now();
+    await db.update(optimizerCandidates).set({ status: 'RUNNING', startedAt: new Date(), errorMessage: null })
+      .where(and(eq(optimizerCandidates.id, row.id), eq(optimizerCandidates.status, 'PENDING')));
+    await db.update(optimizerRuns).set({ status: 'RUNNING', currentPhase: phase, heartbeatAt: new Date(), updatedAt: new Date() })
+      .where(eq(optimizerRuns.id, runId));
+    try {
+      // The search request ends at trainEndDate. The external TEST interval is not
+      // present in this execution, so it cannot affect ranking or refinement.
+      const trainOnly: BacktestRequest = {
+        ...request,
+        params: row.paramsJson as BacktestRequest['params'],
+        dateTo: request.trainEndDate,
+        trainEndDate: request.trainEndDate,
+        runWalkForward: true,
+      };
+      const output = runBacktestOnDataset(dataset, trainOnly);
+      const metrics = candidateMetrics(output);
+      const score = metrics.score;
+      await db.update(optimizerCandidates).set({
+        status: 'COMPLETED',
+        trainMetrics: metrics.train,
+        walkForwardMetrics: metrics.walkForward,
+        diagnostics: metrics.diagnostics,
+        elapsedMs: Date.now() - started,
+        completedAt: new Date(),
+      }).where(eq(optimizerCandidates.id, row.id));
+      scores.push({ candidateKey: row.candidateKey, trainScore: score.trainScore, walkForwardScore: score.walkForwardScore });
+    } catch (error) {
+      await db.update(optimizerCandidates).set({
+        status: 'FAILED',
+        errorMessage: error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000),
+        elapsedMs: Date.now() - started,
+        completedAt: new Date(),
+      }).where(eq(optimizerCandidates.id, row.id));
+    }
+    await updateRunProgress(runId, phase);
+  }
+  return scores;
+}
+
+export async function executeOptimizerRun(runId: number): Promise<void> {
+  if (running.has(runId)) return;
+  running.add(runId);
+  try {
+    const [run] = await db.select().from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
+    if (!run || ['CANCELLED', 'COMPLETED'].includes(run.status)) return;
+    if (run.status === 'PAUSED') return;
+    const request = run.requestJson as OptimizerRunRequest;
+    const base = request.baseRequest;
+    const dataset = await loadMarketDataset();
+    await db.update(optimizerRuns).set({ status: 'RUNNING', errorMessage: null, heartbeatAt: new Date(), updatedAt: new Date() })
+      .where(eq(optimizerRuns.id, runId));
+
+    const broadExisting = await db.select().from(optimizerCandidates)
+      .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.phase, 'BROAD')));
+    if (broadExisting.length === 0) {
+      const broad = generateBroadOptimizerCandidates(base.strategyCode, base.params, request.broadCandidateCount ?? 1000);
+      await persistCandidates(runId, broad);
+      await updateRunProgress(runId, 'BROAD');
+    }
+    const broadScores = await processPhase(runId, base, 'BROAD', dataset);
+
+    const broadRows = await db.select().from(optimizerCandidates)
+      .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.phase, 'BROAD'), eq(optimizerCandidates.status, 'COMPLETED')))
+      .orderBy(asc(optimizerCandidates.ordinal));
+    const broadCandidates: OptimizerCandidate[] = broadRows.map((row) => ({
+      candidateKey: row.candidateKey,
+      ordinal: row.ordinal,
+      phase: 'BROAD',
+      params: row.paramsJson as BacktestRequest['params'],
+    }));
+    const savedScores: OptimizerCandidateScore[] = broadRows.map((row) => {
+      const diagnostic = row.diagnostics as { score?: { trainScore?: number; walkForwardScore?: number } };
+      return {
+        candidateKey: row.candidateKey,
+        trainScore: Number(diagnostic.score?.trainScore ?? (row.trainMetrics as { sharpeRatio?: number } | null)?.sharpeRatio ?? -10),
+        walkForwardScore: Number(diagnostic.score?.walkForwardScore ?? -10),
+      };
+    });
+    const refinementExisting = await db.select().from(optimizerCandidates)
+      .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.phase, 'REFINEMENT')));
+    if ((request.refinementCandidateCount ?? 0) > 0 && refinementExisting.length === 0) {
+      const refinement = generateRefinementCandidates(
+        base.strategyCode, base.params, broadScores.length ? broadScores : savedScores,
+        broadCandidates, request.refinementCandidateCount ?? 500,
+      );
+      await persistCandidates(runId, refinement);
+      await updateRunProgress(runId, 'REFINEMENT');
+    }
+    const refinementScores = await processPhase(runId, base, 'REFINEMENT', dataset);
+    const allScored = [...savedScores, ...refinementScores]
+      .sort((a, b) => (b.walkForwardScore * 0.6 + b.trainScore * 0.4) - (a.walkForwardScore * 0.6 + a.trainScore * 0.4));
+    const finalists = allScored.slice(0, request.finalistCount ?? 25);
+    await db.update(optimizerRuns).set({ currentPhase: 'FINAL_TEST', heartbeatAt: new Date(), updatedAt: new Date() }).where(eq(optimizerRuns.id, runId));
+
+    let finalOrdinal = 0;
+    for (const finalist of finalists) {
+      const [existing] = await db.select().from(optimizerCandidates).where(and(
+        eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.candidateKey, finalist.candidateKey),
+      )).limit(1);
+      if (!existing || existing.testMetrics !== null) continue;
+      const started = Date.now();
+      try {
+        const testOutput = runBacktestOnDataset(dataset, {
+          ...base,
+          params: existing.paramsJson as BacktestRequest['params'],
+          runWalkForward: false,
+          multipleTestingTrials: (request.broadCandidateCount ?? 1000) + (request.refinementCandidateCount ?? 0),
+        });
+        await db.update(optimizerCandidates).set({
+          testMetrics: testOutput.testMetrics,
+          diagnostics: {
+            ...(existing.diagnostics as Record<string, unknown>),
+            finalTest: {
+              testTrades: testOutput.testMetrics.tradesCount,
+              testNetReturnPct: testOutput.testMetrics.netReturnPct,
+              testSharpe: testOutput.testMetrics.sharpeRatio,
+              statisticalTests: testOutput.statisticalTests,
+              confirmationChecklist: testOutput.confirmationChecklist,
+              recommendedStatus: testOutput.recommendedStatus,
+              researchOnly: base.strategyCode === 'H4',
+              activationAllowed: false,
+            },
+          },
+          elapsedMs: (existing.elapsedMs ?? 0) + Date.now() - started,
+          completedAt: new Date(),
+        }).where(eq(optimizerCandidates.id, existing.id));
+      } catch (error) {
+        await db.update(optimizerCandidates).set({
+          errorMessage: `Final TEST: ${error instanceof Error ? error.message : String(error)}`.slice(0, 2000),
+          diagnostics: { ...(existing.diagnostics as Record<string, unknown>), finalTestFailed: true },
+        }).where(eq(optimizerCandidates.id, existing.id));
+      }
+      finalOrdinal++;
+      await updateRunProgress(runId, `FINAL_TEST ${finalOrdinal}/${finalists.length}`);
+    }
+
+    await db.update(optimizerRuns).set({
+      status: 'COMPLETED',
+      currentPhase: 'COMPLETED',
+      heartbeatAt: new Date(),
+      updatedAt: new Date(),
+      finishedAt: new Date(),
+    }).where(eq(optimizerRuns.id, runId));
+  } catch (error) {
+    await db.update(optimizerRuns).set({
+      status: 'FAILED',
+      errorMessage: error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000),
+      heartbeatAt: new Date(),
+      updatedAt: new Date(),
+    }).where(eq(optimizerRuns.id, runId));
+  } finally {
+    running.delete(runId);
+  }
+}
+
+export async function createOptimizerRun(input: OptimizerRunRequest, userUid: string) {
+  const request = normalizeRequest(input);
+  const runCode = `OPT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const [run] = await db.insert(optimizerRuns).values({
+    runCode,
+    strategyCode: request.baseRequest.strategyCode,
+    status: 'QUEUED',
+    algorithmVersion: ALGORITHM_VERSION,
+    requestJson: request,
+    userUid,
+  }).returning();
+  void executeOptimizerRun(run.id);
+  return run;
+}
+
+export async function resumeOptimizerRun(runId: number, userUid: string) {
+  const [run] = await db.select().from(optimizerRuns)
+    .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.userUid, userUid))).limit(1);
+  if (!run) return null;
+  if (['COMPLETED', 'CANCELLED'].includes(run.status)) return run;
+  await db.update(optimizerCandidates).set({ status: 'PENDING', startedAt: null })
+    .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.status, 'RUNNING')));
+  await db.update(optimizerRuns).set({ status: 'QUEUED', errorMessage: null, finishedAt: null, updatedAt: new Date() })
+    .where(eq(optimizerRuns.id, runId));
+  void executeOptimizerRun(runId);
+  return run;
+}
+
+export async function pauseOptimizerRun(runId: number, userUid: string) {
+  const [run] = await db.update(optimizerRuns).set({ status: 'PAUSED', updatedAt: new Date() })
+    .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.userUid, userUid), inArray(optimizerRuns.status, ['QUEUED', 'RUNNING'])))
+    .returning();
+  return run ?? null;
+}
+
+export async function cancelOptimizerRun(runId: number, userUid: string) {
+  const [run] = await db.update(optimizerRuns).set({ status: 'CANCELLED', finishedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.userUid, userUid), inArray(optimizerRuns.status, ['QUEUED', 'RUNNING', 'PAUSED'])))
+    .returning();
+  return run ?? null;
+}
+
+export async function getOptimizerRun(runId: number, userUid: string) {
+  const [run] = await db.select().from(optimizerRuns)
+    .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.userUid, userUid))).limit(1);
+  if (!run) return null;
+  const candidates = await db.select().from(optimizerCandidates)
+    .where(eq(optimizerCandidates.runId, runId))
+    .orderBy(asc(optimizerCandidates.phase), asc(optimizerCandidates.ordinal));
+  const now = Date.now();
+  const elapsedMs = Math.max(0, now - run.createdAt.getTime());
+  const completed = candidates.filter((candidate) => ['COMPLETED', 'EXCLUDED', 'FAILED'].includes(candidate.status)).length;
+  const pending = candidates.filter((candidate) => candidate.status === 'PENDING').length;
+  const recent = candidates.filter((candidate) => candidate.completedAt).slice(-30);
+  const durations = recent.map((candidate) => candidate.elapsedMs ?? 0).filter((value) => value > 0);
+  const throughput = durations.length ? 1000 / (durations.reduce((sum, value) => sum + value, 0) / durations.length) : 0;
+  const remaining = candidates.length - completed;
+  return {
+    ...run,
+    progress: {
+      completed,
+      total: candidates.length,
+      pending,
+      percent: candidates.length ? Number((completed / candidates.length * 100).toFixed(1)) : 0,
+      elapsedMs,
+      candidatesPerSecond: Number(throughput.toFixed(3)),
+      etaMs: throughput > 0 ? Math.round(remaining / throughput * 1000) : null,
+    },
+    candidates,
+  };
+}
+
+export async function recoverOptimizerRuns() {
+  const staleBefore = new Date(Date.now() - STALE_HEARTBEAT_MS);
+  await db.update(optimizerCandidates).set({ status: 'PENDING', startedAt: null })
+    .where(and(eq(optimizerCandidates.status, 'RUNNING'), sql`run_id in (select id from optimizer_runs where status = 'RUNNING' and (heartbeat_at is null or heartbeat_at < ${staleBefore}))`));
+  const stale = await db.select({ id: optimizerRuns.id }).from(optimizerRuns)
+    .where(and(eq(optimizerRuns.status, 'RUNNING'), sql`heartbeat_at is null or heartbeat_at < ${staleBefore}`));
+  for (const run of stale) {
+    await db.update(optimizerRuns).set({ status: 'QUEUED', updatedAt: new Date() }).where(eq(optimizerRuns.id, run.id));
+    void executeOptimizerRun(run.id);
+  }
+  const queued = await db.select({ id: optimizerRuns.id }).from(optimizerRuns).where(eq(optimizerRuns.status, 'QUEUED'));
+  for (const run of queued) void executeOptimizerRun(run.id);
+}
