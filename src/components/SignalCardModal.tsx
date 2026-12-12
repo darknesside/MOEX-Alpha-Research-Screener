@@ -68,6 +68,29 @@ interface SignalDetailData {
     version: string;
     status: string;
   } | null;
+  riskPlan: {
+    status: 'READY' | 'UNAVAILABLE';
+    reason: string | null;
+    referenceNotionalRub: number;
+    riskBaseRub: number | null;
+    grossExposureRub: number | null;
+    primaryQuantity: number | null;
+    pairQuantity: number | null;
+    primaryNotionalRub: number | null;
+    pairNotionalRub: number | null;
+    stopLossPct: number | null;
+    takeProfitPct: number | null;
+    stopLossPrice: number | null;
+    takeProfitPrice: number | null;
+    maxLossRub: number | null;
+    grossRewardRub: number | null;
+    estimatedCostsRub: number | null;
+    netRewardRub: number | null;
+    riskReward: number | null;
+    holdingDays: number;
+    exitRule: string;
+    pricingNote: string;
+  };
   priceHistory: Array<{
     tradeDate: string;
     open: number;
@@ -429,6 +452,79 @@ export function SignalCardModal({
                   </div>
                 </div>
               </div>
+
+              <section className="border border-slate-200 rounded-md p-4 bg-white space-y-3" aria-label="План риска">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-900">План сделки и риск</h3>
+                  <span className="text-[11px] text-slate-500">
+                    Расчётный объём: {data.riskPlan.referenceNotionalRub.toLocaleString('ru-RU')} ₽
+                  </span>
+                </div>
+                {data.riskPlan.status === 'UNAVAILABLE' ? (
+                  <p className="text-sm text-amber-800 bg-amber-50 rounded p-3">
+                    {data.riskPlan.reason ?? 'Недостаточно данных для расчёта плана риска.'}
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div>
+                        <div className="text-[11px] text-slate-500">Количество {data.signal.secid}</div>
+                        <div className="font-mono font-semibold text-sm">{data.riskPlan.primaryQuantity?.toLocaleString('ru-RU')} шт.</div>
+                      </div>
+                      {data.signal.pairSecid && (
+                        <div>
+                          <div className="text-[11px] text-slate-500">Количество {data.signal.pairSecid}</div>
+                          <div className="font-mono font-semibold text-sm">{data.riskPlan.pairQuantity?.toLocaleString('ru-RU')} {data.signal.strategyCode === 'H1' ? 'контр.' : 'шт.'}</div>
+                        </div>
+                      )}
+                      <div>
+                        <div className="text-[11px] text-slate-500">Stop-Loss</div>
+                        <div className="font-mono font-semibold text-sm text-rose-700">
+                          {data.riskPlan.stopLossPct?.toFixed(2)}%
+                          {data.riskPlan.stopLossPrice !== null ? ` · ${data.riskPlan.stopLossPrice.toFixed(2)} ₽` : ''}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Take-Profit</div>
+                        <div className="font-mono font-semibold text-sm text-emerald-700">
+                          {data.riskPlan.takeProfitPct?.toFixed(2)}%
+                          {data.riskPlan.takeProfitPrice !== null ? ` · ${data.riskPlan.takeProfitPrice.toFixed(2)} ₽` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 border-t border-slate-100 pt-3">
+                      <div>
+                        <div className="text-[11px] text-slate-500">Риск до стопа</div>
+                        <div className="font-mono font-semibold text-sm text-rose-700">
+                          {data.riskPlan.maxLossRub?.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Прибыль до издержек</div>
+                        <div className="font-mono font-semibold text-sm">
+                          {data.riskPlan.grossRewardRub?.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Оценка издержек</div>
+                        <div className="font-mono font-semibold text-sm">
+                          {data.riskPlan.estimatedCostsRub?.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">R/R · прибыль нетто</div>
+                        <div className="font-mono font-semibold text-sm">
+                          {data.riskPlan.riskReward?.toFixed(2) ?? 'Н/Д'} · {data.riskPlan.netRewardRub?.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-[11px] text-slate-500 space-y-1">
+                      <p>Совокупный номинал ног: {data.riskPlan.grossExposureRub?.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽. {data.riskPlan.exitRule}</p>
+                      <p>{data.riskPlan.pricingNote} Объём 500 000 ₽ — единый ориентир для сравнения сигналов, не рекомендация по размеру личной позиции.</p>
+                    </div>
+                  </>
+                )}
+              </section>
 
               {data.testMetrics.netReturnPct < 0 && data.testMetrics.sharpeRatio <= 0 && (
                 <div role="alert" className="border border-rose-300 bg-rose-50 text-rose-900 rounded-md p-3 text-sm">
