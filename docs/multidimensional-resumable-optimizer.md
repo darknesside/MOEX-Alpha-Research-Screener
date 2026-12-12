@@ -37,7 +37,7 @@ Run states: QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED. Candidate sta
 
 - Search backtests end exactly at `trainEndDate`; external TEST dates are not available to TRAIN/WF scoring or refinement.
 - Walk-Forward folds are generated from that TRAIN-only date window.
-- Candidate ranking uses TRAIN Sharpe and aggregate Walk-Forward performance. TEST metrics are not part of the score type or refinement input.
+- Candidate ranking uses TRAIN Sharpe and aggregate Walk-Forward performance. Candidates without at least one WF fold containing trades are ineligible for refinement and finalist TEST. TEST metrics are not part of the score type or refinement input.
 - After broad search and refinement are frozen, only the configured finalists are evaluated on the original full request; their external TEST metrics are stored separately.
 - The final TEST result is not read by subsequent candidate ranking. If a process stops before the TEST result is persisted, that incomplete finalist evaluation may be repeated on resume.
 - The exact attempted candidate count is passed to the finalist statistical-testing calculation.
@@ -75,13 +75,13 @@ The older quick H1-H7 sweep remains a separate legacy research action. Neither o
 ## Implementation status
 
 - [x] Strategy-aware candidate dimensions and deterministic broad/refinement generators.
-- [x] Unit tests for deterministic coverage, strategy-specific dimensions, H4 research-only behavior, H7 unsupported risk dimensions and TRAIN-only request boundaries.
+- [x] Unit tests for deterministic coverage, strategy-specific dimensions, H4 research-only behavior, H7 unsupported risk dimensions, TRAIN-only request boundaries and WF eligibility.
 - [x] PostgreSQL run/candidate schema and migration.
 - [x] Workspace-scoped create/list/status/pause/resume/cancel API and startup recovery.
 - [x] Server worker with TRAIN-only search, TRAIN-contained Walk-Forward scoring, deterministic refinement and finalist-only external TEST.
 - [x] Backtest Lab progress, controls and candidate journal.
 - [x] GitHub Actions quality gate passed on code commit `6dab87dcd2dddb909c2d0304be9d5c8176a16a75` (type-check, unit tests and production build).
-- [ ] Re-run quality gate on the latest head after integration-test additions.
+- [ ] Re-run quality gate on the latest head after WF-eligibility and final integration-test additions.
 - [ ] Run migrations and a real small optimizer job on the user's Windows/PostgreSQL installation.
 - [ ] Exercise pause/resume/cancel/restart and verify single-process recovery; add multi-instance/final-TEST concurrency tests.
 - [ ] Complete the final per-strategy parameter-range and exclusion audit.
