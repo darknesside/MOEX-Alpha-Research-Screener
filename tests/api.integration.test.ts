@@ -36,6 +36,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     assert.ok(Array.isArray(strats.data) && strats.data.length >= 7);
     assert.ok(strats.data.some((s) => s.code === 'H1'));
     assert.ok(strats.data.some((s) => s.code === 'H7'));
+    assert.ok(strats.data.every((s) => typeof s.optimizerStatus === 'string'));
 
     const cache = await apiJson<{ warm: boolean; version: number; instrumentsCount: number }>('/api/data/cache-status');
     assert.equal(cache.status, 200);
@@ -395,4 +396,24 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
       }
     }
   });
+  it('валидирует сохранение результатов автоматического подбора и не принимает неизвестный эксперимент', async () => {
+    const invalidCode = await apiJson<{ error: string }>('/api/strategies/H8/optimized-params', {
+      method: 'POST',
+      body: JSON.stringify({ experimentCode: 'not-real', candidateCount: 18 }),
+    });
+    assert.equal(invalidCode.status, 400);
+
+    const invalidCount = await apiJson<{ error: string }>('/api/strategies/H2/optimized-params', {
+      method: 'POST',
+      body: JSON.stringify({ experimentCode: 'not-real', candidateCount: 0 }),
+    });
+    assert.equal(invalidCount.status, 400);
+
+    const missingExperiment = await apiJson<{ error: string }>('/api/strategies/H2/optimized-params', {
+      method: 'POST',
+      body: JSON.stringify({ experimentCode: 'AUTO_OPTIMIZER_TEST_MISSING', candidateCount: 18 }),
+    });
+    assert.equal(missingExperiment.status, 404);
+  });
+
 });
