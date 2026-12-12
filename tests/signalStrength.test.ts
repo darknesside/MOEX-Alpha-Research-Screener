@@ -90,7 +90,7 @@ describe('Point-in-time empirical signal strength', () => {
       'distance_from_one'
     );
     // Distances are [0, 0.1, 0.2, 0.4]; current distance 0.3 ranks above three.
-    assert.equal(result.percentile, 87.5);
+    assert.equal(result.percentile, 75);
     assert.equal(result.sampleSize, 4);
   });
 
