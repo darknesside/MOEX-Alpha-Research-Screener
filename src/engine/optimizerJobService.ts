@@ -66,7 +66,7 @@ function candidateScore(output: BacktestOutput) {
   const validFolds = folds.filter((fold) => fold.tradesCount > 0);
   const wfSharpe = validFolds.length
     ? validFolds.reduce((sum, fold) => sum + fold.testSharpe, 0) / validFolds.length
-    : -2;
+    : -10;
   const wfReturn = validFolds.length
     ? validFolds.reduce((sum, fold) => sum + fold.testNetReturnPct, 0) / validFolds.length
     : -100;
@@ -240,7 +240,11 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     if (!afterRefinement || afterRefinement.status !== 'RUNNING') return;
     const allScored = [...savedScores, ...persistedRefinementScores]
       .sort((a, b) => (b.walkForwardScore * 0.6 + b.trainScore * 0.4) - (a.walkForwardScore * 0.6 + a.trainScore * 0.4));
-    const finalists = allScored.slice(0, request.finalistCount ?? 25);
+    const finalists = allScored.filter((score) => score.walkForwardScore > -9).slice(0, request.finalistCount ?? 25);
+    for (const finalist of finalists) {
+      const [row] = await db.select().from(optimizerCandidates).where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.candidateKey, finalist.candidateKey))).limit(1);
+      if (row) await db.update(optimizerCandidates).set({ diagnostics: { ...(row.diagnostics as Record<string, unknown>), finalistSelected: true } }).where(eq(optimizerCandidates.id, row.id));
+    }
     await db.update(optimizerRuns).set({ currentPhase: 'FINAL_TEST', heartbeatAt: new Date(), updatedAt: new Date() }).where(eq(optimizerRuns.id, runId));
 
     const [trialCountRow] = await db.select({ value: sql<number>`count(*)::int` }).from(optimizerCandidates).where(eq(optimizerCandidates.runId, runId));
@@ -366,7 +370,7 @@ export async function getOptimizerRun(runId: number, userUid: string) {
   const completed = candidates.filter((candidate) => ['COMPLETED', 'EXCLUDED', 'FAILED'].includes(candidate.status)).length;
   const pending = candidates.filter((candidate) => candidate.status === 'PENDING').length;
   const request = run.requestJson as OptimizerRunRequest;
-  const finalTestTotal = Math.min(request.finalistCount ?? 25, candidates.filter((candidate) => candidate.status === 'COMPLETED').length);
+  const finalTestTotal = candidates.filter((candidate) => Boolean((candidate.diagnostics as { finalistSelected?: boolean }).finalistSelected)).length;
   const finalTestCompleted = candidates.filter((candidate) => {
     const diagnostics = candidate.diagnostics as { finalTest?: unknown; finalTestFailed?: boolean };
     return Boolean(diagnostics.finalTest) || diagnostics.finalTestFailed === true;
