@@ -354,7 +354,7 @@ function computeStatisticalTests(
             borrowedTrades.length
           ).toFixed(2)
         )
-      : latestKeyRatePct ?? 0;
+      : 0;
 
   const stopLossExits = allTrades.filter(
     (t) => t.exitReason === 'STOP_LOSS' || t.exitReason === 'GAP_STOP'
@@ -1126,13 +1126,7 @@ function executeTradeCore(
       const appliedFundingRatePct =
         fundingDaysCount > 0
           ? Number((fundingRateSum / fundingDaysCount).toFixed(2))
-          : resolveEffectiveFundingRatePct(
-              dataset,
-              entryDate,
-              fundingMode,
-              fixedRateAnnualPct,
-              brokerBorrowSpreadPct
-            );
+          : 0;
 
       const netReturnPct =
         grossReturnPct -
