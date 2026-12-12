@@ -67,6 +67,29 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     assert.equal(screener.status, 200);
     assert.ok(Array.isArray(screener.data.signals));
     assert.match(screener.data.signalDate, /^\d{4}-\d{2}-\d{2}$/);
+    const firstSignal = (screener.data.signals as Array<{ id: number }>)[0];
+    if (firstSignal) {
+      const detail = await apiJson<{
+        riskPlan: {
+          status: 'READY' | 'UNAVAILABLE';
+          referenceNotionalRub: number;
+          reason: string | null;
+          maxLossRub: number | null;
+          stopLossPct: number | null;
+          takeProfitPct: number | null;
+        };
+      }>(`/api/screener/signals/${firstSignal.id}`);
+      assert.equal(detail.status, 200);
+      assert.ok(['READY', 'UNAVAILABLE'].includes(detail.data.riskPlan.status));
+      assert.equal(detail.data.riskPlan.referenceNotionalRub, 500000);
+      if (detail.data.riskPlan.status === 'READY') {
+        assert.ok((detail.data.riskPlan.maxLossRub ?? 0) > 0);
+        assert.ok((detail.data.riskPlan.stopLossPct ?? 0) > 0);
+        assert.ok((detail.data.riskPlan.takeProfitPct ?? 0) > 0);
+      } else {
+        assert.ok(detail.data.riskPlan.reason);
+      }
+    }
     for (const signal of screener.data.signals as Array<{
       signalStrength: number | null;
       paramsSnapshot?: Record<string, unknown>;
