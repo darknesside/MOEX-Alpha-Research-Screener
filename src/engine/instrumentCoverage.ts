@@ -97,10 +97,12 @@ function classifyEquity(
   const today = dataset.barBySecidDate.get(secid)?.get(date);
   if (!today || !today.isValid || today.adjClose <= 0) return 'INVALID_OR_MISSING_BARS';
 
-  const lookback = code === 'H6'
-    ? 40 + Math.max(1, Math.min(10, Math.round(params.consecutiveDays ?? 2))) - 1
-    : code === 'H5' ? (params.bbPeriod ?? 20)
-    : Math.max(15, params.lookbackDays) + 3;
+  const lookback = Math.max(
+    Math.max(15, params.lookbackDays) + 3,
+    code === 'H5' ? (params.bbPeriod ?? 20)
+      : code === 'H6' ? 40 + Math.max(1, Math.min(10, Math.round(params.consecutiveDays ?? 2))) - 1
+      : 0
+  );
   const validRun = consecutiveValidCount(dataset, secid, date);
   if (validRun < lookback + 1) return dataset.barsBySecid.has(secid) ? 'INSUFFICIENT_UNINTERRUPTED_HISTORY' : 'MISSING_HISTORY';
 
@@ -109,7 +111,7 @@ function classifyEquity(
   const from = Math.max(0, idx - 19);
   const recent = bars.slice(from, idx + 1).filter(b => b.isValid && Number.isFinite(b.turnoverRub));
   const avgTurn = recent.length ? recent.reduce((sum,b)=>sum+b.turnoverRub,0)/recent.length : 0;
-  if (code !== 'H5' && code !== 'H6' && avgTurn < params.minTurnoverRub) return 'INSUFFICIENT_LIQUIDITY';
+  if (avgTurn < params.minTurnoverRub) return 'INSUFFICIENT_LIQUIDITY';
 
   if (code === 'H2') {
     const peers = Array.from(dataset.instrumentsBySecid.values()).filter(
