@@ -25,7 +25,7 @@ export interface ScreenerSignalRow {
   strategyCode: string;
   strategyName: string;
   direction: string;
-  signalStrength: number;
+  signalStrength: number | null;
   deviationMetricName: string;
   deviationValue: number;
   closePrice: number;
@@ -187,13 +187,6 @@ export interface ScreenerDiagnostics {
   };
 }
 
-function getCalibratedStrengthPercentile(paramsSnapshot?: Record<string, unknown>): number | null {
-  const raw = paramsSnapshot?.signalStrengthCalibration;
-  if (!raw || typeof raw !== 'object') return null;
-  const percentile = (raw as Record<string, unknown>).percentile;
-  return typeof percentile === 'number' && Number.isFinite(percentile) ? percentile : null;
-}
-
 /** Представление ежедневного скринера с пересчётом чистой доходности под выбранный брокерский тариф. */
 export function ScreenerView({
   signals,
@@ -263,7 +256,7 @@ export function ScreenerView({
       const deltaBps = brokerCommBps - baseCommBps;
       return {
         ...s,
-        strengthPercentile: getCalibratedStrengthPercentile(s.paramsSnapshot),
+        strengthPercentile: s.signalStrength,
         displayCostBps: Number(Math.max(0, s.expectedCostBps + deltaBps).toFixed(1)),
         displayNetReturnPct: Number((s.histMeanNetReturnPct - deltaBps / 100).toFixed(2)),
       };
