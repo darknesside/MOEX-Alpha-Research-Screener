@@ -536,13 +536,16 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
   const bars = (dataset.barsBySecid.get(signal.secid) ?? []).slice(-90);
   const firstDate = dataset.allDates[0] ?? '2022-01-03';
 
-  const params = (strat?.defaultParams as StrategyParamSchema) ?? {
-    lookbackDays: 40,
-    zScoreThreshold: 1.7,
-    holdingDays: signal.holdingDays,
-    minTurnoverRub: 400000000,
-    allowShort: true,
-  };
+  const params = (signal.paramsSnapshot as StrategyParamSchema) ??
+    ((strat?.code !== 'H4' && strat?.optimizerStatus === 'ACTIVE' && strat.optimizedParams
+      ? strat.optimizedParams
+      : strat?.defaultParams) as StrategyParamSchema) ?? {
+      lookbackDays: 40,
+      zScoreThreshold: 1.7,
+      holdingDays: signal.holdingDays,
+      minTurnoverRub: 400000000,
+      allowShort: true,
+    };
 
   const btReq = {
     strategyCode: signal.strategyCode,
