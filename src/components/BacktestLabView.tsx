@@ -46,7 +46,7 @@ interface DurableOptimizerCandidate {
   walkForwardMetrics?: Array<{ testSharpe: number; testNetReturnPct: number; tradesCount: number }> | null;
   testMetrics?: { netReturnPct?: number; sharpeRatio?: number; tradesCount?: number } | null;
   diagnostics?: { score?: { compositeScore?: number }; finalTest?: { activationAllowed?: boolean } };
-  errorMessage?: string | null;
+  errorMessage?: string | null; exclusionReason?: string | null;
 }
 interface DurableOptimizerRun {
   id: number; runCode: string; strategyCode: string; status: string; currentPhase: string;
@@ -874,7 +874,7 @@ export function BacktestLabView({
                       <td className="p-2">{candidate.ordinal + 1}</td><td className="p-2">{candidate.phase}</td><td className="p-2 whitespace-normal min-w-[260px]">{Object.entries(candidate.paramsJson).filter(([, value]) => value !== undefined).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</td><td className="p-2">{candidate.status}</td>
                       <td className="p-2 text-right">{candidate.trainMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.trainMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.trainMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
                       <td className="p-2 text-right">{candidate.walkForwardMetrics?.length ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
-                      <td className="p-2 text-rose-700">{candidate.errorMessage ?? '—'}</td>
+                      <td className="p-2 text-rose-700">{candidate.errorMessage ?? candidate.exclusionReason ?? '—'}</td>
                     </tr>
                   ))}</tbody>
                 </table>
