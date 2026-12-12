@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
 import { buildSignalRiskPlan, calculateRiskPlanAtrPct } from '../src/engine/signalRiskPlan.ts';
 
 const bars = (close: number) => Array.from({ length: 15 }, (_, i) => ({
@@ -32,27 +33,27 @@ const base = {
 describe('signal risk plan', () => {
   it('calculates ATR using adjusted OHLC and returns valid percentage', () => {
     const atr = calculateRiskPlanAtrPct(bars(100));
-    expect(atr).not.toBeNull();
-    expect(atr!).toBeGreaterThan(1.9);
-    expect(atr!).toBeLessThan(2.1);
+    assert.notEqual(atr, null);
+    assert.ok(atr! > 1.9);
+    assert.ok(atr! < 2.1);
   });
 
   it('sizes a Long position in whole lots and calculates stop/target prices', () => {
     const plan = buildSignalRiskPlan(base);
-    expect(plan.status).toBe('READY');
-    expect(plan.primaryQuantity).toBe(5000);
-    expect(plan.stopLossPrice).toBeLessThan(100);
-    expect(plan.takeProfitPrice).toBeGreaterThan(100);
-    expect(plan.maxLossRub).toBeGreaterThan(0);
-    expect(plan.grossRewardRub).toBeGreaterThan(plan.maxLossRub);
-    expect(plan.estimatedCostsRub).toBe(1000);
+    assert.equal(plan.status, 'READY');
+    assert.equal(plan.primaryQuantity, 5000);
+    assert.ok(plan.stopLossPrice! < 100);
+    assert.ok(plan.takeProfitPrice! > 100);
+    assert.ok(plan.maxLossRub! > 0);
+    assert.ok(plan.grossRewardRub! > plan.maxLossRub!);
+    assert.equal(plan.estimatedCostsRub, 1000);
   });
 
   it('reverses price levels for Short positions', () => {
     const plan = buildSignalRiskPlan({ ...base, direction: 'Short' });
     expect(plan.status).toBe('READY');
-    expect(plan.stopLossPrice).toBeGreaterThan(100);
-    expect(plan.takeProfitPrice).toBeLessThan(100);
+    assert.ok(plan.stopLossPrice! > 100);
+    assert.ok(plan.takeProfitPrice! < 100);
   });
 
   it('sizes H1 in whole futures contracts and matched stock lots', () => {
@@ -70,12 +71,12 @@ describe('signal risk plan', () => {
     });
     expect(plan.status).toBe('READY');
     expect(plan.primaryQuantity).toBe(5000);
-    expect(plan.pairQuantity).toBe(50);
-    expect(plan.primaryDirection).toBe('Long');
-    expect(plan.pairDirection).toBe('Short');
-    expect(plan.grossExposureRub).toBe(1_000_000);
-    expect(plan.stopLossPrice).toBeNull();
-    expect(plan.takeProfitPrice).toBeNull();
+    assert.equal(plan.pairQuantity, 50);
+    assert.equal(plan.primaryDirection, 'Long');
+    assert.equal(plan.pairDirection, 'Short');
+    assert.equal(plan.grossExposureRub, 1_000_000);
+    assert.equal(plan.stopLossPrice, null);
+    assert.equal(plan.takeProfitPrice, null);
   });
 
   it('sizes both H7 legs according to hedge ratio and whole lots', () => {
@@ -89,12 +90,12 @@ describe('signal risk plan', () => {
       pairBars: bars(50),
     });
     expect(plan.status).toBe('READY');
-    expect(plan.primaryQuantity! % 10).toBe(0);
-    expect(plan.pairQuantity! % 10).toBe(0);
-    expect(plan.primaryNotionalRub!).toBeGreaterThan(0);
-    expect(plan.pairNotionalRub!).toBeGreaterThan(plan.primaryNotionalRub!);
-    expect(plan.primaryDirection).toBe('Short');
-    expect(plan.pairDirection).toBe('Long');
+    assert.equal(plan.primaryQuantity! % 10, 0);
+    assert.equal(plan.pairQuantity! % 10, 0);
+    assert.ok(plan.primaryNotionalRub! > 0);
+    assert.ok(plan.pairNotionalRub! > plan.primaryNotionalRub!);
+    assert.equal(plan.primaryDirection, 'Short');
+    assert.equal(plan.pairDirection, 'Long');
     expect(plan.stopLossPrice).toBeNull();
   });
 
@@ -103,8 +104,8 @@ describe('signal risk plan', () => {
       ...base,
       primaryBars: bars(100).slice(0, 10),
     });
-    expect(plan.status).toBe('UNAVAILABLE');
-    expect(plan.maxLossRub).toBeNull();
-    expect(plan.reason).toContain('Stop-Loss');
+    assert.equal(plan.status, 'UNAVAILABLE');
+    assert.equal(plan.maxLossRub, null);
+    assert.match(plan.reason ?? '', /Stop-Loss/);
   });
 });
