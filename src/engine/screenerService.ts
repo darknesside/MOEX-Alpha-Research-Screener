@@ -23,6 +23,7 @@ import {
 import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
 import { nextMoexTradingDay } from './moexCalendar.ts';
 import { evaluateSignalsWithStats } from './signalEngine.ts';
+import { calculateHistoricalExtremenessPercentile } from './signalStrength.ts';
 import { validateH7ResearchUniverse } from './h7ResearchValidation.ts';
 import { validateH1DividendFairBasis } from './h1DividendFairValue.ts';
 import { validateH4EarningsSensitivity } from './h4EarningsSensitivity.ts';
@@ -272,6 +273,17 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       // Keep the full filter funnel so "zero signals" can be explained rather than guessed.
       const evaluation = evaluateSignalsWithStats(dataset, strat.code, params, latestDate);
       const rawSignals = evaluation.signals;
+
+      // Calibrate against valid pre-threshold diagnostics from prior sessions, not
+      // merely prior emitted signals (which would create threshold-selection bias).
+      // A bounded 252-session reference window keeps the daily refresh predictable.
+      const strengthReferenceDates = dataset.allDates
+        .filter((date) => date < latestDate)
+        .slice(-252);
+      const historicalDiagnostics = strengthReferenceDates.flatMap((date) =>
+        evaluateSignalsWithStats(dataset, strat.code, params, date).diagnosticObservations
+      );
+      const currentDiagnostics = evaluation.diagnosticObservations;
       const validatedOosTickers = (histBt.testTickerBreakdown ?? []).filter((stat) => stat.tradesCount >= 5);
       const positiveOosTickers = validatedOosTickers.filter((stat) => stat.meanTradeReturnPct > 0);
       const signalsWithPositiveOosEvidence = rawSignals.filter((signal) => {
@@ -306,6 +318,22 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       });
 
       for (const sig of rawSignals) {
+        const currentDiagnostic = currentDiagnostics.find((item) =>
+          item.secid === sig.secid &&
+          item.pairSecid === sig.pairSecid &&
+          item.strategyCode === sig.strategyCode
+        );
+        const strengthCalibration = currentDiagnostic
+          ? calculateHistoricalExtremenessPercentile(
+              currentDiagnostic.value,
+              historicalDiagnostics
+                .filter((item) => item.strategyCode === sig.strategyCode)
+                .map((item) => ({ date: item.date, value: item.value })),
+              latestDate,
+              100,
+              currentDiagnostic.transform
+            )
+          : { percentile: null, sampleSize: 0, minimumSampleSize: 100, method: 'midrank' as const };
         const lookupKey =
           sig.strategyCode === 'H7' && sig.pairSecid ? `${sig.secid}/${sig.pairSecid}` : sig.secid;
         // Only OOS trades are valid evidence for a ticker/pair-level status.
@@ -380,6 +408,18 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           reasonSummary: sig.reasonSummary,
           paramsSnapshot: {
             ...sig.paramsSnapshot,
+            signalStrengthCalibration: {
+              percentile: strengthCalibration.percentile,
+              sampleSize: strengthCalibration.sampleSize,
+              minimumSampleSize: strengthCalibration.minimumSampleSize,
+              method: strengthCalibration.method,
+              referenceStartDate: strengthReferenceDates[0] ?? null,
+              referenceEndDate: strengthReferenceDates[strengthReferenceDates.length - 1] ?? null,
+              metricName: currentDiagnostic?.metricName ?? sig.deviationMetricName,
+              metricValue: currentDiagnostic?.value ?? sig.deviationValue,
+              transform: currentDiagnostic?.transform ?? 'absolute',
+              interpretation: 'Historical extremeness percentile; not probability of profit or confidence.',
+            },
             turnoverRatio40d: sig.turnoverRatio40d,
             avgTurnoverRub: sig.avgTurnoverRub,
             commissionBpsRoundTrip: commissionRoundTripBps,
