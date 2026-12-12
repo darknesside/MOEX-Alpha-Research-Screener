@@ -1022,7 +1022,7 @@ app.post('/api/data/sync-moex', attachWorkspace, async (_req: WorkspaceRequest, 
 
 app.post('/api/data/sync-moex-full', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
-    const syncRes = await syncFullHistoricalDataFromMoex({ purgeExisting: true });
+    const syncRes = await syncFullHistoricalDataFromMoex();
     const dataset = await loadMarketDataset(true);
     const screenerRes = await refreshDailyScreener(dataset);
     res.json({ ...syncRes, ...screenerRes });
