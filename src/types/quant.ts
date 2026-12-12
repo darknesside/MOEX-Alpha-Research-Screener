@@ -507,6 +507,10 @@ export interface GridSearchCell {
   trainTradesCount: number;
   testTradesCount: number;
   totalTradesCount: number;
+  trainStopLossExits: number;
+  trainTakeProfitExits: number;
+  testStopLossExits: number;
+  testTakeProfitExits: number;
   testWinRatePct: number;
   testMaxDrawdownPct: number;
   oosRatio: number;
