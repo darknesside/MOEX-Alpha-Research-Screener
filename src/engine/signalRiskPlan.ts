@@ -37,6 +37,8 @@ export interface SignalRiskPlan {
   grossExposureRub: number | null;
   primaryQuantity: number | null;
   pairQuantity: number | null;
+  primaryDirection: 'Long' | 'Short' | null;
+  pairDirection: 'Long' | 'Short' | null;
   primaryNotionalRub: number | null;
   pairNotionalRub: number | null;
   stopLossPct: number | null;
@@ -101,6 +103,8 @@ function unavailable(reason: string, input: SignalRiskPlanInput, referenceNotion
     grossExposureRub: null,
     primaryQuantity: null,
     pairQuantity: null,
+    primaryDirection: null,
+    pairDirection: null,
     primaryNotionalRub: null,
     pairNotionalRub: null,
     stopLossPct: null,
@@ -149,6 +153,8 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
 
   let primaryQuantity: number;
   let pairQuantity: number | null = null;
+  let primaryDirection: 'Long' | 'Short' | null = null;
+  let pairDirection: 'Long' | 'Short' | null = null;
   let primaryNotionalRub: number;
   let pairNotionalRub: number | null = null;
   let riskBaseRub: number;
@@ -173,6 +179,8 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     }
     pairQuantity = contracts;
     primaryQuantity = unit.stockShares * contracts;
+    primaryDirection = input.deviationValue > 0 ? 'Long' : 'Short';
+    pairDirection = input.deviationValue > 0 ? 'Short' : 'Long';
     primaryNotionalRub = unit.stockNotionalRub * contracts;
     pairNotionalRub = unit.futuresNotionalRub * contracts;
     riskBaseRub = primaryNotionalRub;
@@ -189,6 +197,8 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     const primaryWeight = 1 / (1 + hedgeRatio);
     const pairWeight = hedgeRatio / (1 + hedgeRatio);
     primaryQuantity = Math.floor((referenceNotionalRub * primaryWeight / input.closePrice) / input.primary.lotSize) * input.primary.lotSize;
+    primaryDirection = input.deviationValue > 0 ? 'Short' : 'Long';
+    pairDirection = input.deviationValue > 0 ? 'Long' : 'Short';
     pairQuantity = Math.floor((referenceNotionalRub * pairWeight / pairClose) / input.pair.lotSize) * input.pair.lotSize;
     if (primaryQuantity < input.primary.lotSize || pairQuantity < input.pair.lotSize) {
       return unavailable('Условного объёма недостаточно для минимального лота одной из ног H7.', input, referenceNotionalRub);
@@ -206,6 +216,7 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
       return unavailable('Условного объёма недостаточно для минимального лота инструмента.', input, referenceNotionalRub);
     }
     primaryNotionalRub = primaryQuantity * input.closePrice;
+    primaryDirection = input.direction;
     riskBaseRub = primaryNotionalRub;
     grossExposureRub = primaryNotionalRub;
   }
@@ -233,6 +244,8 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     grossExposureRub,
     primaryQuantity,
     pairQuantity,
+    primaryDirection,
+    pairDirection,
     primaryNotionalRub,
     pairNotionalRub,
     stopLossPct,
