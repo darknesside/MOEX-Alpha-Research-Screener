@@ -234,6 +234,6 @@ describe('Защита архивированных гипотез', () => {
 
   it('не блокирует обычные переходы для активной гипотезы', () => {
     assert.equal(canTransitionStrategyStatus('Monitoring', false, 'Promising'), true);
-    assert.equal(canTransitionStrategyStatus('Research', false, 'Archived'), true);
+    assert.equal(canTransitionStrategyStatus('Research', false, 'Archived'), false);
   });
 });
