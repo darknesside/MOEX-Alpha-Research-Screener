@@ -19,7 +19,7 @@ import {
 } from '../types/quant.ts';
 import { DualEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
-import { getAutoOptimizerBlockReason, getAutoOptimizerCandidateCount, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
+import { getAutoOptimizerAllowedAxes, getAutoOptimizerBlockReason, getAutoOptimizerCandidateCount, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
 
 /** Метаданные исследовательской стратегии из базы данных. */
 interface StrategyStatusHistoryRow {
@@ -59,6 +59,9 @@ export function BacktestLabView({
   const { apiFetch } = useApi();
   const [selectedCode, setSelectedCode] = useState<string>('H2');
   const currentStrat = strategies.find((s) => s.code === selectedCode) ?? strategies[0];
+  const allowedManualAxes = currentStrat
+    ? getAutoOptimizerAllowedAxes(currentStrat.code)
+    : new Set<GridSearchAxisKey>();
 
   const [params, setParams] = useState<StrategyParamSchema>({
     lookbackDays: 40,
@@ -256,6 +259,15 @@ export function BacktestLabView({
       setAutoGridBestParams(null);
       setAutoGridError(null);
       setAutoGridSummary(null);
+      const signalPhase = getAutoOptimizerPhases(currentStrat.code)[0];
+      setXAxisKey(signalPhase.xAxis.key);
+      setXMin(signalPhase.xAxis.values[0]);
+      setXMax(signalPhase.xAxis.values[signalPhase.xAxis.values.length - 1]);
+      setXStep(signalPhase.xAxis.values[1] - signalPhase.xAxis.values[0]);
+      setYAxisKey(signalPhase.yAxis.key);
+      setYMin(signalPhase.yAxis.values[0]);
+      setYMax(signalPhase.yAxis.values[signalPhase.yAxis.values.length - 1]);
+      setYStep(signalPhase.yAxis.values[1] - signalPhase.yAxis.values[0]);
     }
   }, [selectedCode, currentStrat]);
 
@@ -1223,15 +1235,19 @@ export function BacktestLabView({
                 onChange={(e) => handleAxisPreset('x', e.target.value as GridSearchAxisKey)}
                 className="col-span-4 sm:col-span-1 border border-slate-300 rounded px-2 py-1.5 bg-white"
               >
-                <option value="zScoreThreshold">Порог Z</option>
-                <option value="lookbackDays">Окно (д)</option>
-                <option value="holdingDays">Удержание</option>
-                <option value="stopLossValue">Stop-Loss</option>
-                <option value="takeProfitValue">Take-Profit</option>
-                <option value="bbPeriod">Период Bollinger</option>
-                <option value="bbStdDev">Множитель Bollinger</option>
-                <option value="turnoverRatioThreshold">Порог оборота</option>
-                <option value="consecutiveDays">Дней подряд</option>
+                {([
+                  ['zScoreThreshold', 'Порог Z'],
+                  ['lookbackDays', 'Окно (д)'],
+                  ['holdingDays', 'Удержание'],
+                  ['stopLossValue', 'Stop-Loss (ATR)'],
+                  ['takeProfitValue', 'Take-Profit (ATR)'],
+                  ['bbPeriod', 'Период Bollinger'],
+                  ['bbStdDev', 'Множитель Bollinger'],
+                  ['turnoverRatioThreshold', 'Порог оборота'],
+                  ['consecutiveDays', 'Дней подряд'],
+                ] as Array<[GridSearchAxisKey, string]>)
+                  .filter(([key]) => allowedManualAxes.has(key))
+                  .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
               <label>
                 <span className="text-slate-500 block mb-0.5">От</span>
@@ -1274,15 +1290,19 @@ export function BacktestLabView({
                 onChange={(e) => handleAxisPreset('y', e.target.value as GridSearchAxisKey)}
                 className="col-span-4 sm:col-span-1 border border-slate-300 rounded px-2 py-1.5 bg-white"
               >
-                <option value="holdingDays">Удержание</option>
-                <option value="zScoreThreshold">Порог Z</option>
-                <option value="lookbackDays">Окно (д)</option>
-                <option value="stopLossValue">Stop-Loss</option>
-                <option value="takeProfitValue">Take-Profit</option>
-                <option value="bbPeriod">Период Bollinger</option>
-                <option value="bbStdDev">Множитель Bollinger</option>
-                <option value="turnoverRatioThreshold">Порог оборота</option>
-                <option value="consecutiveDays">Дней подряд</option>
+                {([
+                  ['zScoreThreshold', 'Порог Z'],
+                  ['lookbackDays', 'Окно (д)'],
+                  ['holdingDays', 'Удержание'],
+                  ['stopLossValue', 'Stop-Loss (ATR)'],
+                  ['takeProfitValue', 'Take-Profit (ATR)'],
+                  ['bbPeriod', 'Период Bollinger'],
+                  ['bbStdDev', 'Множитель Bollinger'],
+                  ['turnoverRatioThreshold', 'Порог оборота'],
+                  ['consecutiveDays', 'Дней подряд'],
+                ] as Array<[GridSearchAxisKey, string]>)
+                  .filter(([key]) => allowedManualAxes.has(key))
+                  .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
               <label>
                 <span className="text-slate-500 block mb-0.5">От</span>
