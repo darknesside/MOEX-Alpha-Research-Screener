@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { optimizerCandidates, optimizerRuns } from '../db/schema.ts';
 import { loadMarketDataset } from './marketCache.ts';
+import { ensureMarketRepositorySeeded } from './dataCollector.ts';
 import { runBacktestOnDataset } from './backtestEngine.ts';
 import {
   generateBroadOptimizerCandidates,
@@ -184,6 +185,7 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     if (run.status === 'PAUSED') return;
     const request = run.requestJson as OptimizerRunRequest;
     const base = request.baseRequest;
+    await ensureMarketRepositorySeeded();
     const dataset = await loadMarketDataset();
     await db.update(optimizerRuns).set({ status: 'RUNNING', errorMessage: null, heartbeatAt: new Date(), updatedAt: new Date() })
       .where(eq(optimizerRuns.id, runId));
