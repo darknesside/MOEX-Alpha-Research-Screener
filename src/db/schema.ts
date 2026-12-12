@@ -260,7 +260,7 @@ export const screenerSignals = pgTable('screener_signals', {
   strategyCode: text('strategy_code').notNull(),
   strategyVersion: text('strategy_version').notNull(),
   direction: text('direction').notNull(), // Long | Short | Pair / Spread | Neutral
-  signalStrength: doublePrecision('signal_strength').notNull(),
+  signalStrength: doublePrecision('signal_strength'),
   deviationMetricName: text('deviation_metric_name').notNull(),
   deviationValue: doublePrecision('deviation_value').notNull(),
   closePrice: doublePrecision('close_price').notNull(),
