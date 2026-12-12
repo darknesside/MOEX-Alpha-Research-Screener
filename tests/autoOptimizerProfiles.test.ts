@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyAutoOptimizerPhaseParams,
   getAutoOptimizerAllowedAxes,
   getAutoOptimizerBlockReason,
   getAutoOptimizerCandidateCount,
@@ -23,6 +24,29 @@ describe('Strategy-aware automatic optimizer profiles', () => {
       assert.equal(phases[1].yAxis.values.length, 3);
       assert.equal(getAutoOptimizerCandidateCount(strategyCode), 18);
     }
+  });
+
+  it('activates ATR stop-loss and take-profit modes before the risk phase', () => {
+    const base = {
+      lookbackDays: 40,
+      zScoreThreshold: 1.8,
+      holdingDays: 4,
+      minTurnoverRub: 300_000_000,
+      stopLossMode: 'none' as const,
+      stopLossValue: 2,
+      takeProfitMode: 'none' as const,
+      takeProfitValue: 3,
+    };
+    const signalParams = applyAutoOptimizerPhaseParams('signal', base);
+    assert.equal(signalParams.stopLossMode, 'none');
+    assert.equal(signalParams.takeProfitMode, 'none');
+
+    const riskParams = applyAutoOptimizerPhaseParams('risk', base);
+    assert.equal(riskParams.stopLossMode, 'atr');
+    assert.equal(riskParams.takeProfitMode, 'atr');
+    assert.equal(riskParams.stopLossValue, 2);
+    assert.equal(riskParams.takeProfitValue, 3);
+    assert.equal(base.stopLossMode, 'none', 'phase application must not mutate its input');
   });
 
   it('uses strategy-native parameters rather than generic Z-score axes for H5 and H6', () => {
