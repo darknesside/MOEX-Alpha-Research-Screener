@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { and, asc, count, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
+import { withDatabaseReadRetry } from './src/db/readRetry.ts';
 import { runDatabaseMigrations } from './src/db/migrate.ts';
 import {
   alertSettings,
@@ -796,7 +797,10 @@ app.post('/api/optimizer/runs', attachWorkspace, async (req: WorkspaceRequest, r
 
 app.get('/api/optimizer/runs', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
-    const rows = await db.select().from(optimizerRuns).where(eq(optimizerRuns.userUid, req.user!.uid)).orderBy(desc(optimizerRuns.createdAt)).limit(30);
+    const rows = await withDatabaseReadRetry(
+      () => db.select().from(optimizerRuns).where(eq(optimizerRuns.userUid, req.user!.uid)).orderBy(desc(optimizerRuns.createdAt)).limit(30),
+      'optimizer run list',
+    );
     res.json(rows);
   } catch (error) { console.error('Failed to list optimizer runs:', error); res.status(500).json({ error: 'Не удалось загрузить журнал оптимизаций.' }); }
 });
@@ -804,7 +808,7 @@ app.get('/api/optimizer/runs', attachWorkspace, async (req: WorkspaceRequest, re
 app.get('/api/optimizer/runs/:id', attachWorkspace, async (req: WorkspaceRequest, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Некорректный ID запуска.' });
-  try { const run = await getOptimizerRun(id, req.user!.uid); if (!run) return res.status(404).json({ error: 'Запуск оптимизатора не найден.' }); res.json(run); }
+  try { const run = await withDatabaseReadRetry(() => getOptimizerRun(id, req.user!.uid), 'optimizer run details'); if (!run) return res.status(404).json({ error: 'Запуск оптимизатора не найден.' }); res.json(run); }
   catch (error) { console.error('Failed to fetch optimizer run:', error); res.status(500).json({ error: 'Не удалось загрузить состояние оптимизатора.' }); }
 });
 
