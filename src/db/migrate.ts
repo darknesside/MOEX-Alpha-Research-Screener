@@ -277,6 +277,24 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0008_screener_research_toggle.sql');
     }
 
+    const calibratedStrengthColumn = await client.query<{ is_nullable: string | null }>(
+      `SELECT is_nullable
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'screener_signals'
+         AND column_name = 'signal_strength'`,
+    );
+    if (calibratedStrengthColumn.rows[0]?.is_nullable !== 'YES') {
+      const calibratedStrengthSql = await readFile(
+        new URL('./migrations/0009_calibrated_screener_strength.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(calibratedStrengthSql);
+      console.info('Applied database migration: 0009_calibrated_screener_strength.sql');
+    } else {
+      console.info('Database migration already applied: 0009_calibrated_screener_strength.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);

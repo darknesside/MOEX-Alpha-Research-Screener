@@ -94,6 +94,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.ok(sberFutSig.deviationValue > 1.5);
     assert.ok(typeof sberFutSig.paramsSnapshot.keyRatePct === 'number');
     assert.ok(typeof sberFutSig.paramsSnapshot.fairBasisPct === 'number');
+    const h1Evaluation = evaluateSignalsWithStats(ds, 'H1', { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000 }, sigDate);
+    assert.ok(h1Evaluation.diagnosticObservations.some((item) => item.secid === 'SBER' && item.pairSecid === 'SBRF-FUT' && item.transform === 'absolute'));
 
     // Legacy continuous futures bars without an exact quarterly ID must be
     // excluded and reported separately from generic insufficient history.
@@ -171,6 +173,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.equal(longSber.paramsSnapshot.sectorClassificationPIT, false);
     assert.equal(longSber.paramsSnapshot.historicalMarketCapWeightsAvailable, false);
     assert.ok(longSber.riskNotes.some((note) => note.includes('не Point-in-Time')));
+    const h2Evaluation = evaluateSignalsWithStats(ds, 'H2', { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, benchmarkMode: 'equal_weight_basket', allowShort: true }, ds.allDates[55]);
+    assert.ok(h2Evaluation.diagnosticObservations.some((item) => item.secid === 'SBER' && item.strategyCode === 'H2'));
 
     const shortAllowed = evaluateSignalsForDate(
       ds,
@@ -266,6 +270,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.ok(lkohH3);
     assert.equal(lkohH3.pairSecid, 'BRENT+USDRUB');
     assert.equal(lkohH3.direction, 'Long');
+    const h3Evaluation = evaluateSignalsWithStats(ds, 'H3', { lookbackDays: 25, zScoreThreshold: 1.4, holdingDays: 5, minTurnoverRub: 300_000_000, factorCode: 'AUTO_EXPORT' }, sigDate);
+    assert.ok(h3Evaluation.diagnosticObservations.some((item) => item.secid === 'LKOH' && item.strategyCode === 'H3'));
 
     const h4Default = evaluateSignalsWithStats(
       ds,
@@ -288,6 +294,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.equal(lkohH4.direction, 'Long');
     assert.equal(lkohH4.paramsSnapshot.pitDateSemantics, 'SMARTLAB_REPORT_DATE_UNVERIFIED');
     assert.equal(lkohH4.paramsSnapshot.pitSourceVersioned, false);
+    const h4Evaluation = evaluateSignalsWithStats(ds, 'H4', { allowUnverifiedPitResearch: true, lookbackDays: 25, zScoreThreshold: 1.2, holdingDays: 10, minTurnoverRub: 300_000_000 }, sigDate);
+    assert.ok(h4Evaluation.diagnosticObservations.some((item) => item.secid === 'LKOH' && item.strategyCode === 'H4'));
     assert.equal(lkohH4.paramsSnapshot.strictPitVerified, false);
     assert.equal(lkohH4.paramsSnapshot.epsAssumedUnchangedSinceReport, true);
     assert.equal(lkohH4.paramsSnapshot.pitReportingFrequency, 'nine_month');
@@ -420,6 +428,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
       d55
     );
     assert.ok(h5.some((s) => s.secid === 'SBER' && s.direction === 'Long'));
+    const h5Evaluation = evaluateSignalsWithStats(ds, 'H5', { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, bbPeriod: 20, bbStdDev: 1.5 }, d55);
+    assert.ok(h5Evaluation.diagnosticObservations.some((item) => item.secid === 'SBER' && item.strategyCode === 'H5'));
 
     const h6 = evaluateSignalsForDate(
       ds,
@@ -428,6 +438,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
       d55
     );
     assert.ok(h6.some((s) => s.secid === 'SBER'));
+    const h6Evaluation = evaluateSignalsWithStats(ds, 'H6', { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, turnoverRatioThreshold: 1.5 }, d55);
+    assert.ok(h6Evaluation.diagnosticObservations.some((item) => item.secid === 'SBER' && item.transform === 'distance_from_one'));
 
     const h7All = evaluateSignalsForDate(
       ds,
@@ -440,6 +452,8 @@ describe('Движок сигналов H1–H7 и защитные фильтр
     assert.ok(sberPair.hedgeRatio !== null && sberPair.hedgeRatio! >= 0.55 && sberPair.hedgeRatio! <= 1.65);
     assert.equal(sberPair.paramsSnapshot.hedgeRatioMethod, 'rolling_level_ols_with_engle_granger_adf');
     assert.equal(sberPair.paramsSnapshot.cointegrationValidated, true);
+    const h7Evaluation = evaluateSignalsWithStats(ds, 'H7', { lookbackDays: 55, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, pairUniverse: 'all' }, d55);
+    assert.ok(h7Evaluation.diagnosticObservations.some((item) => item.secid === 'SBER' && item.pairSecid === 'SBERP' && item.strategyCode === 'H7'));
 
     const h7OrdPref = evaluateSignalsForDate(
       ds,

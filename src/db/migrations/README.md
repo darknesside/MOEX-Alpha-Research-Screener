@@ -28,6 +28,8 @@ No manual SQL execution is required for normal upgrades.
 | `0005_paper_trade_pair_execution_accounting.sql` | Adds auditable two-leg execution details and incomplete-PnL safeguards for paper trades. |
 | `0006_finite_positive_adjusted_close.sql` | Rejects non-positive and non-finite adjusted closes on new/updated market bars while leaving legacy rows visible to the data-quality audit (`NOT VALID`). |
 | `0007_research_experiment_request_hash.sql` | Separates duplicate-request identity from the result hash that includes cumulative multiple-testing trials. |
+| `0008_screener_research_toggle.sql` | Adds the persisted research-strategy screener toggle and marks research-only signals. |
+| `0009_calibrated_screener_strength.sql` | Makes screener signal strength nullable, preserves existing calibrated percentiles, and clears legacy heuristic values. |
 
 Detection logic lives in `migrate.ts` and checks the live schema before applying
 each migration. Future migrations should prefer an explicit version table (see

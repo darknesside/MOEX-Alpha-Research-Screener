@@ -214,7 +214,7 @@ app.get('/api/screener/signals', attachWorkspace, async (_req: WorkspaceRequest,
         .select()
         .from(screenerSignals)
         .where(eq(screenerSignals.isActive, true))
-        .orderBy(desc(screenerSignals.signalStrength)),
+        .orderBy(sql`${screenerSignals.signalStrength} DESC NULLS LAST`),
       db.select().from(instruments),
       db.select().from(strategies),
       loadMarketDataset(),
@@ -1579,7 +1579,7 @@ app.post('/api/alerts/send-test', attachWorkspace, async (_req: WorkspaceRequest
       .select()
       .from(screenerSignals)
       .where(and(eq(screenerSignals.isActive, true), eq(screenerSignals.researchOnly, false)))
-      .orderBy(desc(screenerSignals.signalStrength));
+      .orderBy(sql`${screenerSignals.signalStrength} DESC NULLS LAST`);
 
     const dataset = await loadMarketDataset();
     const latestKeyRatePct =

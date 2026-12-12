@@ -25,7 +25,7 @@ export interface ScreenerSignalRow {
   strategyCode: string;
   strategyName: string;
   direction: string;
-  signalStrength: number;
+  signalStrength: number | null;
   deviationMetricName: string;
   deviationValue: number;
   closePrice: number;
@@ -256,6 +256,7 @@ export function ScreenerView({
       const deltaBps = brokerCommBps - baseCommBps;
       return {
         ...s,
+        strengthPercentile: s.signalStrength,
         displayCostBps: Number(Math.max(0, s.expectedCostBps + deltaBps).toFixed(1)),
         displayNetReturnPct: Number((s.histMeanNetReturnPct - deltaBps / 100).toFixed(2)),
       };
@@ -283,7 +284,7 @@ export function ScreenerView({
       if (statusFilter !== 'ALL' && s.verificationStatus !== statusFilter) return false;
       if (researchFilter === 'OPERATIONAL' && s.researchOnly) return false;
       if (researchFilter === 'RESEARCH' && !s.researchOnly) return false;
-      if (s.signalStrength < minStrength) return false;
+      if (minStrength > 0 && (s.strengthPercentile === null || s.strengthPercentile < minStrength)) return false;
       if (s.avgDailyTurnoverRub < minTurnoverBln * 1e9) return false;
       if (s.holdingDays > maxHoldDays) return false;
       return true;
@@ -303,8 +304,11 @@ export function ScreenerView({
       if (aHasTickerEvidence !== bHasTickerEvidence) return aHasTickerEvidence ? -1 : 1;
       if (sortBy === 'netReturn') return b.displayNetReturnPct - a.displayNetReturnPct;
       if (sortBy === 'sampleSize') return b.sampleSize - a.sampleSize;
-      const diffStrength = b.signalStrength - a.signalStrength;
-      if (Math.abs(diffStrength) >= 5) return diffStrength;
+      const aStrength = a.strengthPercentile;
+      const bStrength = b.strengthPercentile;
+      if (aStrength === null && bStrength !== null) return 1;
+      if (aStrength !== null && bStrength === null) return -1;
+      if (aStrength !== null && bStrength !== null && aStrength !== bStrength) return bStrength - aStrength;
       return (rankStatus[b.verificationStatus] ?? 0) - (rankStatus[a.verificationStatus] ?? 0);
     });
   }, [
@@ -340,7 +344,7 @@ export function ScreenerView({
       'Пара',
       'Стратегия',
       'Направление',
-      'Сила',
+      'Перцентиль экстремальности',
       'Отклонение',
       'Цена закрытия',
       'Горизонт (д)',
@@ -364,7 +368,7 @@ export function ScreenerView({
         s.pairSecid ?? '',
         s.strategyCode,
         s.direction,
-        s.signalStrength.toFixed(0),
+        s.strengthPercentile === null ? '' : s.strengthPercentile.toFixed(0),
         s.deviationValue.toFixed(2),
         s.closePrice.toFixed(2),
         s.holdingDays,
@@ -834,14 +838,14 @@ export function ScreenerView({
           </label>
 
           <label className="block">
-            <span className="text-slate-500 block mb-1">Сила / Горизонт</span>
+            <span className="text-slate-500 block mb-1">Перцентиль / Горизонт</span>
             <div className="flex gap-1">
               <select
                 value={minStrength}
                 onChange={(e) => setMinStrength(Number(e.target.value))}
                 className="w-1/2 border border-slate-300 rounded px-1.5 py-1.5 bg-white text-slate-800 font-mono"
               >
-                <option value={0}>Сила ≥0</option>
+                <option value={0}>Любой</option>
                 <option value={55}>≥55</option>
                 <option value={65}>≥65</option>
                 <option value={75}>≥75</option>
@@ -874,7 +878,7 @@ export function ScreenerView({
               onChange={(e) => setSortBy(e.target.value as 'strength' | 'netReturn' | 'sampleSize')}
               className="border border-slate-300 rounded px-2 py-1 bg-white text-slate-800"
             >
-              <option value="strength">Сила и надёжность</option>
+              <option value="strength">Перцентиль экстремальности</option>
               <option value="netReturn">Ист. доходность (нетто)</option>
               <option value="sampleSize">Размер выборки</option>
             </select>
@@ -945,7 +949,7 @@ export function ScreenerView({
                   <th className="text-left py-2.5 px-3 font-medium">Инструмент</th>
                   <th className="text-left py-2.5 px-3 font-medium">Стратегия</th>
                   <th className="text-left py-2.5 px-3 font-medium">Напр.</th>
-                  <th className="text-right py-2.5 px-3 font-medium">Сила</th>
+                  <th className="text-right py-2.5 px-3 font-medium">Перцентиль</th>
                   <th className="text-right py-2.5 px-3 font-medium">Отклонение</th>
                   <th className="text-right py-2.5 px-3 font-medium">Закрытие</th>
                   <th className="text-center py-2.5 px-3 font-medium">Вход / Горизонт</th>
@@ -999,11 +1003,11 @@ export function ScreenerView({
                       </span>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
-                      {s.signalStrength.toFixed(0)}
+                      {s.strengthPercentile === null ? '—' : s.strengthPercentile.toFixed(0)}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       <span className="text-slate-900">{s.deviationValue.toFixed(2)}</span>
-                      <div className="text-[10px] text-slate-400">Z-score</div>
+                      <div className="text-[10px] text-slate-400">Исходная метрика</div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-800">
                       {s.closePrice.toFixed(2)} ₽
