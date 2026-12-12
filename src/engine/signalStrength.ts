@@ -1,0 +1,75 @@
+/**
+ * Point-in-time empirical signal-strength calibration.
+ *
+ * The percentile describes how extreme the current diagnostic value is relative
+ * to prior observations for the same strategy. It is not a probability of profit.
+ */
+
+export interface HistoricalDiagnosticObservation {
+  date: string;
+  value: number;
+}
+
+export interface EmpiricalPercentileResult {
+  percentile: number | null;
+  sampleSize: number;
+  minimumSampleSize: number;
+  method: 'midrank';
+}
+
+/**
+ * Computes a two-sided extremeness percentile using absolute diagnostic values.
+ * Only observations strictly earlier than signalDate are eligible, so the
+ * current observation and all future observations are excluded from the reference.
+ *
+ * Midrank handles ties deterministically:
+ * (count(values < current) + 0.5 * count(values === current)) / n.
+ */
+export function calculateHistoricalExtremenessPercentile(
+  currentValue: number,
+  observations: HistoricalDiagnosticObservation[],
+  signalDate: string,
+  minimumSampleSize = 100
+): EmpiricalPercentileResult {
+  const minSize = Number.isInteger(minimumSampleSize) && minimumSampleSize > 0
+    ? minimumSampleSize
+    : 100;
+
+  if (!Number.isFinite(currentValue) || !/^\d{4}-\d{2}-\d{2}$/.test(signalDate)) {
+    return { percentile: null, sampleSize: 0, minimumSampleSize: minSize, method: 'midrank' };
+  }
+
+  const eligible = observations
+    .filter((item) =>
+      item &&
+      typeof item.date === 'string' &&
+      item.date < signalDate &&
+      Number.isFinite(item.value)
+    )
+    .map((item) => Math.abs(item.value));
+
+  if (eligible.length < minSize) {
+    return {
+      percentile: null,
+      sampleSize: eligible.length,
+      minimumSampleSize: minSize,
+      method: 'midrank',
+    };
+  }
+
+  const current = Math.abs(currentValue);
+  let less = 0;
+  let equal = 0;
+  for (const value of eligible) {
+    if (value < current) less++;
+    else if (value === current) equal++;
+  }
+
+  const percentile = ((less + 0.5 * equal) / eligible.length) * 100;
+  return {
+    percentile: Number(percentile.toFixed(2)),
+    sampleSize: eligible.length,
+    minimumSampleSize: minSize,
+    method: 'midrank',
+  };
+}
