@@ -1,4 +1,4 @@
-import type { GridSearchAxisKey, GridSearchAxisSpec, StrategyParamSchema } from '../types/quant.ts';
+import type { GridSearchAxisSpec, StrategyParamSchema } from '../types/quant.ts';
 
 export interface AutoOptimizerPhase {
   id: 'signal' | 'risk';
