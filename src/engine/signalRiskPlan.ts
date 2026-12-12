@@ -224,9 +224,10 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     grossExposureRub = primaryNotionalRub;
   }
 
-  const maxLossRub = riskBaseRub * stopLossPct / 100;
+  const grossStopLossRub = riskBaseRub * stopLossPct / 100;
   const grossRewardRub = riskBaseRub * takeProfitPct / 100;
   const estimatedCostsRub = riskBaseRub * Math.max(0, input.expectedCostBps) / 10_000;
+  const maxLossRub = grossStopLossRub + estimatedCostsRub;
   const netRewardRub = grossRewardRub - estimatedCostsRub;
   const stopLossPrice = input.direction === 'Long'
     ? input.closePrice * (1 - stopLossPct / 100)
@@ -259,7 +260,7 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     grossRewardRub,
     estimatedCostsRub,
     netRewardRub,
-    riskReward: maxLossRub > 0 ? grossRewardRub / maxLossRub : null,
+    riskReward: maxLossRub > 0 ? netRewardRub / maxLossRub : null,
     holdingDays: input.holdingDays,
     exitRule: `Stop-Loss / Take-Profit либо выход через ${input.holdingDays} торговых сессий; для H1 дополнительно действует экспирация контракта.`,
     pricingNote: input.direction === 'Pair / Spread'
