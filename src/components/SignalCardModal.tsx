@@ -496,7 +496,7 @@ export function SignalCardModal({
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 border-t border-slate-100 pt-3">
                       <div>
-                        <div className="text-[11px] text-slate-500">Риск до стопа</div>
+                        <div className="text-[11px] text-slate-500">Риск до стопа с издержками</div>
                         <div className="font-mono font-semibold text-sm text-rose-700">
                           {data.riskPlan.maxLossRub?.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
                         </div>
@@ -508,7 +508,7 @@ export function SignalCardModal({
                         </div>
                       </div>
                       <div>
-                        <div className="text-[11px] text-slate-500">Оценка издержек</div>
+                        <div className="text-[11px] text-slate-500">Издержки по модели скринера</div>
                         <div className="font-mono font-semibold text-sm">
                           {data.riskPlan.estimatedCostsRub?.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
                         </div>
