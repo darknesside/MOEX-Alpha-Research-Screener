@@ -144,6 +144,33 @@ export function BacktestLabView({
   const [autoSweepStatuses, setAutoSweepStatuses] = useState<AutoSweepStrategyStatus[]>([]);
 
   useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('moex-alpha-h1-h7-optimizer-audit-v1');
+      if (!saved) return;
+      const parsed = JSON.parse(saved) as {
+        rows?: AutoSweepAuditRow[];
+        statuses?: AutoSweepStrategyStatus[];
+      };
+      if (Array.isArray(parsed.rows)) setAutoSweepRows(parsed.rows);
+      if (Array.isArray(parsed.statuses)) setAutoSweepStatuses(parsed.statuses);
+    } catch {
+      // Ignore stale or malformed local audit snapshots; a new run can replace them.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (autoSweepRows.length === 0 && autoSweepStatuses.length === 0) return;
+    try {
+      window.localStorage.setItem(
+        'moex-alpha-h1-h7-optimizer-audit-v1',
+        JSON.stringify({ rows: autoSweepRows, statuses: autoSweepStatuses })
+      );
+    } catch {
+      // The visible in-memory audit remains usable if browser storage is unavailable.
+    }
+  }, [autoSweepRows, autoSweepStatuses]);
+
+  useEffect(() => {
     if (!autoGridRunning) return;
     const startedAt = Date.now();
     const interval = window.setInterval(() => {
