@@ -39,6 +39,21 @@ interface AutoSweepStrategyStatus {
   bestParams?: StrategyParamSchema;
 }
 
+interface DurableOptimizerCandidate {
+  id: number; candidateKey: string; ordinal: number; phase: string; status: string;
+  paramsJson: StrategyParamSchema;
+  trainMetrics?: { netReturnPct?: number; sharpeRatio?: number; tradesCount?: number } | null;
+  walkForwardMetrics?: Array<{ testSharpe: number; testNetReturnPct: number; tradesCount: number }> | null;
+  testMetrics?: { netReturnPct?: number; sharpeRatio?: number; tradesCount?: number } | null;
+  diagnostics?: { score?: { compositeScore?: number }; finalTest?: { activationAllowed?: boolean } };
+  errorMessage?: string | null;
+}
+interface DurableOptimizerRun {
+  id: number; runCode: string; strategyCode: string; status: string; currentPhase: string;
+  totalCandidates: number; completedCandidates: number;
+  progress?: { completed: number; total: number; pending: number; percent: number; elapsedMs: number; candidatesPerSecond: number; etaMs: number | null };
+  candidates?: DurableOptimizerCandidate[];
+}
 interface StrategyStatusHistoryRow {
   id: number;
   previousStatus: string;
@@ -138,6 +153,15 @@ export function BacktestLabView({
   const [autoSweepApplyingCode, setAutoSweepApplyingCode] = useState<string | null>(null);
   const [autoSweepApplyMessage, setAutoSweepApplyMessage] = useState<string | null>(null);
 
+  // Durable multidimensional optimizer job state.
+  const [optimizerRunId, setOptimizerRunId] = useState<number | null>(null);
+  const [optimizerRun, setOptimizerRun] = useState<DurableOptimizerRun | null>(null);
+  const [optimizerStarting, setOptimizerStarting] = useState(false);
+  const [optimizerError, setOptimizerError] = useState<string | null>(null);
+  const [optimizerBroadCount, setOptimizerBroadCount] = useState(1000);
+  const [optimizerRefinementCount, setOptimizerRefinementCount] = useState(500);
+  const [optimizerFinalistCount, setOptimizerFinalistCount] = useState(25);
+
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem('moex-alpha-h1-h7-optimizer-audit-v2');
@@ -164,6 +188,70 @@ export function BacktestLabView({
       // The visible in-memory audit remains usable if browser storage is unavailable.
     }
   }, [autoSweepRows, autoSweepStatuses]);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<DurableOptimizerRun[]>('/api/optimizer/runs').then((rows) => {
+      if (cancelled) return;
+      const latest = rows.find((row) => row.strategyCode === selectedCode && ['QUEUED', 'RUNNING', 'PAUSED'].includes(row.status))
+        ?? rows.find((row) => row.strategyCode === selectedCode);
+      if (latest) setOptimizerRunId(latest.id);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [apiFetch, selectedCode]);
+
+  useEffect(() => {
+    if (optimizerRunId === null) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const run = await apiFetch<DurableOptimizerRun>(`/api/optimizer/runs/${optimizerRunId}`);
+        if (cancelled) return;
+        setOptimizerRun(run);
+        if (['COMPLETED', 'FAILED', 'CANCELLED', 'PAUSED'].includes(run.status) && timer !== undefined) window.clearInterval(timer);
+      } catch (err) { if (!cancelled) setOptimizerError(err instanceof Error ? err.message : 'Не удалось обновить состояние оптимизатора.'); }
+    };
+    void poll();
+    timer = window.setInterval(() => void poll(), 2500);
+    return () => { cancelled = true; if (timer !== undefined) window.clearInterval(timer); };
+  }, [apiFetch, optimizerRunId, optimizerRun?.status]);
+
+  const startMultidimensionalOptimizer = async () => {
+    if (!currentStrat || optimizerStarting) return;
+    setOptimizerStarting(true); setOptimizerError(null);
+    try {
+      const run = await apiFetch<DurableOptimizerRun>('/api/optimizer/runs', {
+        method: 'POST',
+        body: JSON.stringify({
+          broadCandidateCount: optimizerBroadCount,
+          refinementCandidateCount: optimizerRefinementCount,
+          finalistCount: optimizerFinalistCount,
+          baseRequest: {
+            strategyCode: selectedCode,
+            params: { ...params, allowUnverifiedPitResearch: selectedCode === 'H4' },
+            dateFrom, dateTo, trainEndDate,
+            commissionBuyBps: 3.45, commissionSellBps: 3.45, exchangeFeeBps: 0,
+            futuresContractFeeRub: 1.5, fundingMode: 'cbr_dynamic', brokerBorrowSpreadPct: 2.5,
+            slippageModel: 'fixed', slippageBps: 3, runWalkForward: true,
+            initialCapitalRub, marketImpactCoefficientBps,
+          },
+        }),
+      });
+      setOptimizerRunId(run.id); setOptimizerRun(run);
+    } catch (err) { setOptimizerError(err instanceof Error ? err.message : 'Не удалось запустить оптимизатор.'); }
+    finally { setOptimizerStarting(false); }
+  };
+
+  const controlMultidimensionalOptimizer = async (action: 'resume' | 'pause' | 'cancel') => {
+    if (!optimizerRunId) return;
+    setOptimizerError(null);
+    try {
+      await apiFetch(`/api/optimizer/runs/${optimizerRunId}/${action}`, { method: 'POST' });
+      const run = await apiFetch<DurableOptimizerRun>(`/api/optimizer/runs/${optimizerRunId}`);
+      setOptimizerRun(run);
+    } catch (err) { setOptimizerError(err instanceof Error ? err.message : 'Не удалось изменить состояние запуска.'); }
+  };
 
   const handleSelectTariff = (id: string) => {
     setBrokerTariffId(id);
@@ -741,6 +829,60 @@ export function BacktestLabView({
 
         </div>
       </details>
+
+      <div className="bg-white border border-blue-200 rounded-md p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Многомерный оптимизатор — {selectedCode}</h3>
+            <p className="text-xs text-slate-600 mt-1">Широкий поиск по параметрам стратегии → уточнение нескольких перспективных областей → независимый TEST только для финалистов. Все убыточные и ошибочные испытания сохраняются в PostgreSQL.</p>
+            <p className="text-[11px] text-slate-500 mt-1">Фиксированные издержки: комиссия 3,45 б.п. на сторону, проскальзывание 3 б.п. на сторону, спред фондирования 2,5% годовых, фьючерсная комиссия 1,5 ₽/контракт. H4 остаётся research-only.</p>
+          </div>
+          <button type="button" onClick={startMultidimensionalOptimizer} disabled={optimizerStarting || !currentStrat || ['QUEUED','RUNNING'].includes(optimizerRun?.status ?? '')} className="px-4 py-2 text-xs font-medium bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50">
+            {optimizerStarting ? 'Создаём задачу…' : `Запустить ${optimizerBroadCount + optimizerRefinementCount} испытаний`}
+          </button>
+        </div>
+        <div className="grid grid-cols-3 gap-3 max-w-xl">
+          <label className="text-[11px] text-slate-600">Широкий поиск<input type="number" min={10} max={5000} step={100} value={optimizerBroadCount} onChange={(e) => setOptimizerBroadCount(Math.max(10, Math.min(5000, Number(e.target.value))))} className="mt-1 w-full border border-slate-300 rounded px-2 py-1.5 font-mono" /></label>
+          <label className="text-[11px] text-slate-600">Уточнение<input type="number" min={0} max={5000} step={50} value={optimizerRefinementCount} onChange={(e) => setOptimizerRefinementCount(Math.max(0, Math.min(5000, Number(e.target.value))))} className="mt-1 w-full border border-slate-300 rounded px-2 py-1.5 font-mono" /></label>
+          <label className="text-[11px] text-slate-600">Финалисты TEST<input type="number" min={1} max={100} value={optimizerFinalistCount} onChange={(e) => setOptimizerFinalistCount(Math.max(1, Math.min(100, Number(e.target.value))))} className="mt-1 w-full border border-slate-300 rounded px-2 py-1.5 font-mono" /></label>
+        </div>
+        {optimizerError && <p className="text-xs text-rose-700" role="alert">{optimizerError}</p>}
+        {optimizerRun && optimizerRun.strategyCode === selectedCode && (
+          <div className="border border-slate-200 rounded-md p-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div><span className="font-semibold">{optimizerRun.runCode}</span><span className="ml-2 text-slate-500">{optimizerRun.currentPhase}</span><span className="ml-2">Статус: {optimizerRun.status}</span></div>
+              <div className="flex gap-2">
+                {optimizerRun.status === 'PAUSED' && <button type="button" onClick={() => void controlMultidimensionalOptimizer('resume')} className="px-2 py-1 border rounded hover:bg-slate-50">Продолжить</button>}
+                {['QUEUED','RUNNING'].includes(optimizerRun.status) && <button type="button" onClick={() => void controlMultidimensionalOptimizer('pause')} className="px-2 py-1 border rounded hover:bg-slate-50">Пауза</button>}
+                {['QUEUED','RUNNING','PAUSED'].includes(optimizerRun.status) && <button type="button" onClick={() => void controlMultidimensionalOptimizer('cancel')} className="px-2 py-1 border rounded text-rose-700 hover:bg-rose-50">Отменить</button>}
+              </div>
+            </div>
+            <div className="h-2 bg-slate-100 rounded overflow-hidden"><div className="h-full bg-blue-600 transition-all" style={{ width: `${optimizerRun.progress?.percent ?? 0}%` }} /></div>
+            <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-600 tabular-nums">
+              <span>Готово: {optimizerRun.progress?.completed ?? optimizerRun.completedCandidates}/{optimizerRun.progress?.total ?? optimizerRun.totalCandidates}</span>
+              <span>{optimizerRun.progress?.percent ?? 0}%</span>
+              <span>Скорость: {optimizerRun.progress?.candidatesPerSecond ?? 0} кандид./с</span>
+              <span>ETA: {optimizerRun.progress?.etaMs == null ? '—' : `${Math.ceil(optimizerRun.progress.etaMs / 60000)} мин`}</span>
+            </div>
+            <details open>
+              <summary className="cursor-pointer text-xs font-semibold text-slate-700">Журнал испытаний ({optimizerRun.candidates?.length ?? 0})</summary>
+              <div className="overflow-auto max-h-80 mt-2">
+                <table className="min-w-[900px] w-full text-[10px] tabular-nums">
+                  <thead className="sticky top-0 bg-slate-50"><tr className="text-slate-600"><th className="p-2 text-left">№</th><th className="p-2 text-left">Этап</th><th className="p-2 text-left">Статус</th><th className="p-2 text-right">TRAIN сделок</th><th className="p-2 text-right">TRAIN net</th><th className="p-2 text-right">TRAIN Sharpe</th><th className="p-2 text-right">WF folds</th><th className="p-2 text-right">TEST сделок</th><th className="p-2 text-right">TEST net</th><th className="p-2 text-right">TEST Sharpe</th><th className="p-2 text-left">Ошибка / причина</th></tr></thead>
+                  <tbody>{(optimizerRun.candidates ?? []).map((candidate) => (
+                    <tr key={candidate.id} className="border-t border-slate-100">
+                      <td className="p-2">{candidate.ordinal + 1}</td><td className="p-2">{candidate.phase}</td><td className="p-2">{candidate.status}</td>
+                      <td className="p-2 text-right">{candidate.trainMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.trainMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.trainMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
+                      <td className="p-2 text-right">{candidate.walkForwardMetrics?.length ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
+                      <td className="p-2 text-rose-700">{candidate.errorMessage ?? '—'}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </details>
+          </div>
+        )}
+      </div>
 
       {/* One-click strategy-aware automatic parameter optimizer */}
       <div className="bg-white border border-slate-200 rounded-md p-5 space-y-3">
