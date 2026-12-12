@@ -1814,8 +1814,12 @@ const AXIS_LABELS: Record<GridSearchAxisKey, string> = {
   zScoreThreshold: 'Порог Z-score',
   lookbackDays: 'Окно расчёта (дней)',
   holdingDays: 'Удержание (сессий)',
-  stopLossValue: 'Stop-Loss (значение)',
-  takeProfitValue: 'Take-Profit (значение)',
+  stopLossValue: 'Stop-Loss (ATR)',
+  takeProfitValue: 'Take-Profit (ATR)',
+  bbPeriod: 'Период Bollinger',
+  bbStdDev: 'Множитель Bollinger',
+  turnoverRatioThreshold: 'Порог аномального оборота',
+  consecutiveDays: 'Дней подряд с аномальным оборотом',
 };
 
 function applyAxisValue(params: StrategyParamSchema, key: GridSearchAxisKey, val: number): StrategyParamSchema {
@@ -1823,12 +1827,17 @@ function applyAxisValue(params: StrategyParamSchema, key: GridSearchAxisKey, val
   if (key === 'zScoreThreshold') next.zScoreThreshold = Number(val.toFixed(2));
   else if (key === 'lookbackDays') next.lookbackDays = Math.max(15, Math.round(val));
   else if (key === 'holdingDays') next.holdingDays = Math.max(1, Math.round(val));
+  else if (key === 'bbPeriod') next.bbPeriod = Math.max(5, Math.round(val));
+  else if (key === 'bbStdDev') next.bbStdDev = Number(val.toFixed(2));
+  else if (key === 'turnoverRatioThreshold') next.turnoverRatioThreshold = Number(val.toFixed(2));
+  else if (key === 'consecutiveDays') next.consecutiveDays = Math.max(1, Math.min(10, Math.round(val)));
   else if (key === 'stopLossValue') {
     next.stopLossValue = Number(val.toFixed(2));
-    if (!next.stopLossMode || next.stopLossMode === 'none') next.stopLossMode = 'atr';
+    // A numeric sweep must activate the exit rule; otherwise it would be an inert parameter.
+    next.stopLossMode = 'atr';
   } else if (key === 'takeProfitValue') {
     next.takeProfitValue = Number(val.toFixed(2));
-    if (!next.takeProfitMode || next.takeProfitMode === 'none') next.takeProfitMode = 'atr';
+    next.takeProfitMode = 'atr';
   }
   return next;
 }
