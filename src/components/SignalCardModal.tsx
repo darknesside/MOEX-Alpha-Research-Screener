@@ -11,6 +11,20 @@ import {
   getBrokerTariff,
 } from '../engine/brokerTariffs.ts';
 
+function getStrengthCalibrationSummary(paramsSnapshot: Record<string, unknown>): string {
+  const raw = paramsSnapshot.signalStrengthCalibration;
+  if (!raw || typeof raw !== 'object') return 'Калибровка недоступна';
+  const calibration = raw as Record<string, unknown>;
+  const sampleSize = typeof calibration.sampleSize === 'number' ? calibration.sampleSize : 0;
+  const minimum = typeof calibration.minimumSampleSize === 'number' ? calibration.minimumSampleSize : 100;
+  const metric = typeof calibration.metricName === 'string' ? calibration.metricName : 'диагностическая метрика';
+  const start = typeof calibration.referenceStartDate === 'string' ? calibration.referenceStartDate : '—';
+  const end = typeof calibration.referenceEndDate === 'string' ? calibration.referenceEndDate : '—';
+  return sampleSize < minimum
+    ? `Недостаточно прошлых наблюдений: ${sampleSize}/${minimum} · ${metric}`
+    : `Выборка: ${sampleSize} · ${metric} · ${start} — ${end}`;
+}
+
 function getCalibratedStrengthPercentile(paramsSnapshot: Record<string, unknown>): number | null {
   const raw = paramsSnapshot.signalStrengthCalibration;
   if (!raw || typeof raw !== 'object') return null;
@@ -349,6 +363,9 @@ export function SignalCardModal({
                   </div>
                   <div className="text-[11px] text-slate-500 mt-1">
                     Исторический перцентиль экстремальности, не вероятность прибыли
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-1">
+                    {getStrengthCalibrationSummary(data.signal.paramsSnapshot)}
                   </div>
                 </div>
 
