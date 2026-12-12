@@ -337,16 +337,21 @@ export async function createOptimizerRun(input: OptimizerRunRequest, userUid: st
 }
 
 export async function resumeOptimizerRun(runId: number, userUid: string) {
-  const [run] = await db.select().from(optimizerRuns)
-    .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.userUid, userUid))).limit(1);
-  if (!run) return null;
-  if (['COMPLETED', 'CANCELLED', 'RUNNING', 'QUEUED'].includes(run.status)) return run;
-  await db.update(optimizerCandidates).set({ status: 'PENDING', startedAt: null })
-    .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.status, 'RUNNING')));
-  await db.update(optimizerRuns).set({ status: 'QUEUED', errorMessage: null, finishedAt: null, updatedAt: new Date() })
-    .where(eq(optimizerRuns.id, runId));
-  void executeOptimizerRun(runId);
-  return run;
+  const resumed = await db.transaction(async (tx) => {
+    const [run] = await tx.update(optimizerRuns).set({
+      status: 'QUEUED', errorMessage: null, finishedAt: null, updatedAt: new Date(),
+    }).where(and(
+      eq(optimizerRuns.id, runId),
+      eq(optimizerRuns.userUid, userUid),
+      inArray(optimizerRuns.status, ['PAUSED', 'FAILED']),
+    )).returning();
+    if (!run) return null;
+    await tx.update(optimizerCandidates).set({ status: 'PENDING', startedAt: null })
+      .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.status, 'RUNNING')));
+    return run;
+  });
+  if (resumed) void executeOptimizerRun(runId);
+  return resumed;
 }
 
 export async function pauseOptimizerRun(runId: number, userUid: string) {
@@ -403,13 +408,22 @@ export async function getOptimizerRun(runId: number, userUid: string) {
 
 export async function recoverOptimizerRuns() {
   const staleBefore = new Date(Date.now() - STALE_HEARTBEAT_MS);
-  await db.update(optimizerCandidates).set({ status: 'PENDING', startedAt: null })
-    .where(and(eq(optimizerCandidates.status, 'RUNNING'), sql`run_id in (select id from optimizer_runs where status = 'RUNNING' and (heartbeat_at is null or heartbeat_at < ${staleBefore}))`));
   const stale = await db.select({ id: optimizerRuns.id }).from(optimizerRuns)
     .where(and(eq(optimizerRuns.status, 'RUNNING'), sql`heartbeat_at is null or heartbeat_at < ${staleBefore}`));
   for (const run of stale) {
-    await db.update(optimizerRuns).set({ status: 'QUEUED', updatedAt: new Date() }).where(eq(optimizerRuns.id, run.id));
-    void executeOptimizerRun(run.id);
+    const recovered = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(optimizerRuns).set({ status: 'QUEUED', updatedAt: new Date() })
+        .where(and(
+          eq(optimizerRuns.id, run.id),
+          eq(optimizerRuns.status, 'RUNNING'),
+          sql`heartbeat_at is null or heartbeat_at < ${staleBefore}`,
+        )).returning({ id: optimizerRuns.id });
+      if (!updated) return false;
+      await tx.update(optimizerCandidates).set({ status: 'PENDING', startedAt: null })
+        .where(and(eq(optimizerCandidates.runId, run.id), eq(optimizerCandidates.status, 'RUNNING')));
+      return true;
+    });
+    if (recovered) void executeOptimizerRun(run.id);
   }
   const queued = await db.select({ id: optimizerRuns.id }).from(optimizerRuns).where(eq(optimizerRuns.status, 'QUEUED'));
   for (const run of queued) void executeOptimizerRun(run.id);
