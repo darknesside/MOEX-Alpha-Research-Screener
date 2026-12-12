@@ -141,6 +141,20 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
       assert.notEqual(strategy.status, 'Archived', `${code} must not be archived`);
       assert.equal(strategy.isClosed, false, `${code} must remain open for evaluation`);
     }
+    const refresh = await apiJson<{ signalDate: string; signalsGenerated: number }>('/api/screener/refresh', { method: 'POST' });
+    assert.equal(refresh.status, 200);
+    const diagnostics = await apiJson<{ diagnostics: { strategies: Array<{ strategyCode: string }> } }>('/api/screener/diagnostics');
+    assert.equal(diagnostics.status, 200);
+    const evaluatedCodes = new Set(diagnostics.data.diagnostics.strategies.map((item) => item.strategyCode));
+    for (const code of ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']) {
+      assert.ok(evaluatedCodes.has(code), `Daily screener did not evaluate ${code}`);
+    }
+
+    const archiveAttempt = await apiJson('/api/strategies/H1/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'Archived', note: 'Архивация запрещена тестом' }),
+    });
+    assert.equal(archiveAttempt.status, 400);
     const legacySettings = await apiJson<{ includeArchivedStrategies: boolean; deprecated: boolean }>('/api/screener/settings');
     assert.equal(legacySettings.status, 200);
     assert.equal(legacySettings.data.includeArchivedStrategies, true);
