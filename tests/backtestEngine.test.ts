@@ -133,6 +133,56 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.equal(sparse[0].isBest, false);
   });
 
+  it('перебирает нативные параметры H5/H6 и действительно активирует ATR Stop-Loss / Take-Profit', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 85 });
+    const baseRequest: BacktestRequest = {
+      strategyCode: 'H5',
+      params: {
+        lookbackDays: 20,
+        zScoreThreshold: 1.8,
+        holdingDays: 5,
+        minTurnoverRub: 300_000_000,
+        bbPeriod: 20,
+        bbStdDev: 2,
+      },
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+      trainEndDate: ds.allDates[50],
+      commissionBuyBps: 3,
+      commissionSellBps: 3,
+      exchangeFeeBps: 0,
+      futuresContractFeeRub: 1.5,
+      slippageModel: 'liquidity',
+      slippageBps: 3,
+    };
+
+    const h5Grid = runGridSearchOptimization(ds, {
+      baseRequest,
+      xAxis: { key: 'bbPeriod', values: [14, 20] },
+      yAxis: { key: 'bbStdDev', values: [1.5, 2] },
+    });
+    assert.equal(h5Grid.cells.length, 4);
+    assert.deepEqual(new Set(h5Grid.cells.map((cell) => cell.params.bbPeriod)), new Set([14, 20]));
+    assert.deepEqual(new Set(h5Grid.cells.map((cell) => cell.params.bbStdDev)), new Set([1.5, 2]));
+
+    const h6Grid = runGridSearchOptimization(ds, {
+      baseRequest: { ...baseRequest, strategyCode: 'H6' },
+      xAxis: { key: 'turnoverRatioThreshold', values: [1.2, 1.5] },
+      yAxis: { key: 'consecutiveDays', values: [2, 3] },
+    });
+    assert.equal(h6Grid.cells.length, 4);
+    assert.deepEqual(new Set(h6Grid.cells.map((cell) => cell.params.consecutiveDays)), new Set([2, 3]));
+
+    const exitGrid = runGridSearchOptimization(ds, {
+      baseRequest,
+      xAxis: { key: 'stopLossValue', values: [1, 2] },
+      yAxis: { key: 'takeProfitValue', values: [2, 3] },
+    });
+    assert.equal(exitGrid.cells.length, 4);
+    assert.ok(exitGrid.cells.every((cell) => cell.params.stopLossMode === 'atr'));
+    assert.ok(exitGrid.cells.every((cell) => cell.params.takeProfitMode === 'atr'));
+  });
+
   it('рассчитывает проскальзывание, ставку фондирования (fixed vs cbr_dynamic) и детерминированный SHA-256 хэш', () => {
     assert.equal(computeSlippageBpsPerSide('fixed', 3.0, 5e8), 3.0);
     assert.equal(computeSlippageBpsPerSide('stress', 3.0, 5e8), 6.0);

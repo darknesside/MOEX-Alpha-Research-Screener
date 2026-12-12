@@ -747,12 +747,18 @@ export function evaluateSignalsWithStats(
       // --- H6: Abnormal 40d Turnover (Closed Hypothesis) ---
       if (strategyCode === 'H6') {
         const ratioThresh = params.turnoverRatioThreshold ?? 1.5;
-        if (barIdx < 41) continue;
-        const prevRatio = getTurnoverRatio40d(stockBars, barIdx - 1);
+        const consecutiveDays = Math.max(1, Math.min(10, Math.round(params.consecutiveDays ?? 2)));
+        if (barIdx < 40 + consecutiveDays - 1) continue;
+        const consecutiveRatios = Array.from({ length: consecutiveDays }, (_, offset) =>
+          getTurnoverRatio40d(stockBars, barIdx - offset)
+        );
         if (Number.isFinite(turnoverRatio40d) && turnoverRatio40d > 0) {
           diagnosticObservations.push({ strategyCode: 'H6', secid: inst.secid, pairSecid: null, date: dateStr, metricName: 'Отношение оборота к 40д среднему', value: turnoverRatio40d, transform: 'distance_from_one' });
         }
-        if (turnoverRatio40d >= ratioThresh && prevRatio >= ratioThresh) {
+        const hasConsecutiveTurnover = consecutiveRatios.every((ratio) =>
+          Number.isFinite(ratio) && ratio >= ratioThresh
+        );
+        if (hasConsecutiveTurnover) {
           const priceChg = stockBars[barIdx].close / stockBars[barIdx - 1].close - 1;
           const direction: SignalDirection = priceChg >= 0 ? 'Long' : allowShort ? 'Short' : 'Neutral';
           if (direction === 'Neutral') continue;
@@ -771,9 +777,9 @@ export function evaluateSignalsWithStats(
             turnoverRatio40d: Number(turnoverRatio40d.toFixed(2)),
             avgTurnoverRub: Math.round(avgTurn20),
             atrPct,
-            reasonSummary: `2 дня подряд оборот выше ${ratioThresh}x среднего 40д (${turnoverRatio40d.toFixed(2)}x). Закрытая гипотеза.`,
+            reasonSummary: `${consecutiveDays} дня подряд оборот выше ${ratioThresh}x среднего 40д (${turnoverRatio40d.toFixed(2)}x). Закрытая гипотеза.`,
             riskNotes: ['Используется только как описательный индикатор активности'],
-            paramsSnapshot: { ratioThresh, consecutiveDays: 2, holdingDays },
+            paramsSnapshot: { ratioThresh, consecutiveDays, holdingDays },
           });
         }
       }

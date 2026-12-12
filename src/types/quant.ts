@@ -478,7 +478,11 @@ export type GridSearchAxisKey =
   | 'lookbackDays'
   | 'holdingDays'
   | 'stopLossValue'
-  | 'takeProfitValue';
+  | 'takeProfitValue'
+  | 'bbPeriod'
+  | 'bbStdDev'
+  | 'turnoverRatioThreshold'
+  | 'consecutiveDays';
 
 export interface GridSearchAxisSpec {
   key: GridSearchAxisKey;

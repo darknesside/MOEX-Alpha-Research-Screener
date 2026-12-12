@@ -1,0 +1,73 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  getAutoOptimizerAllowedAxes,
+  getAutoOptimizerBlockReason,
+  getAutoOptimizerCandidateCount,
+  getAutoOptimizerPhases,
+} from '../src/engine/autoOptimizerProfiles.ts';
+
+describe('Strategy-aware automatic optimizer profiles', () => {
+  it('defines a deterministic signal grid and active ATR-exit grid for every H1-H7 hypothesis', () => {
+    for (const strategyCode of ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']) {
+      const phases = getAutoOptimizerPhases(strategyCode);
+      assert.equal(phases.length, 2, `${strategyCode} must have signal and risk phases`);
+      assert.equal(phases[0].id, 'signal');
+      assert.equal(phases[1].id, 'risk');
+      assert.equal(phases[0].xAxis.values.length, 3);
+      assert.equal(phases[0].yAxis.values.length, 3);
+      assert.equal(phases[1].xAxis.key, 'stopLossValue');
+      assert.equal(phases[1].yAxis.key, 'takeProfitValue');
+      assert.equal(phases[1].xAxis.values.length, 3);
+      assert.equal(phases[1].yAxis.values.length, 3);
+      assert.equal(getAutoOptimizerCandidateCount(strategyCode), 18);
+    }
+  });
+
+  it('uses strategy-native parameters rather than generic Z-score axes for H5 and H6', () => {
+    const h5 = getAutoOptimizerPhases('H5')[0];
+    assert.equal(h5.xAxis.key, 'bbPeriod');
+    assert.equal(h5.yAxis.key, 'bbStdDev');
+
+    const h6 = getAutoOptimizerPhases('H6')[0];
+    assert.equal(h6.xAxis.key, 'turnoverRatioThreshold');
+    assert.equal(h6.yAxis.key, 'consecutiveDays');
+  });
+
+  it('restricts manual grid axes to parameters consumed by the selected strategy', () => {
+    assert.equal(getAutoOptimizerAllowedAxes('H5').has('bbPeriod'), true);
+    assert.equal(getAutoOptimizerAllowedAxes('H5').has('zScoreThreshold'), false);
+    assert.equal(getAutoOptimizerAllowedAxes('H6').has('consecutiveDays'), true);
+    assert.equal(getAutoOptimizerAllowedAxes('H6').has('bbStdDev'), false);
+    assert.equal(getAutoOptimizerAllowedAxes('H2').has('lookbackDays'), true);
+    assert.equal(getAutoOptimizerAllowedAxes('H2').has('takeProfitValue'), true);
+  });
+
+  it('does not silently enable H4 research on unversioned PIT data', () => {
+    const reason = getAutoOptimizerBlockReason('H4', {
+      lookbackDays: 180,
+      zScoreThreshold: 1.7,
+      holdingDays: 5,
+      minTurnoverRub: 300_000_000,
+      allowUnverifiedPitResearch: false,
+    });
+    assert.ok(reason?.includes('H4'));
+    assert.equal(getAutoOptimizerBlockReason('H4', {
+      lookbackDays: 180,
+      zScoreThreshold: 1.7,
+      holdingDays: 5,
+      minTurnoverRub: 300_000_000,
+      allowUnverifiedPitResearch: true,
+    }), null);
+    assert.equal(getAutoOptimizerBlockReason('H2', {
+      lookbackDays: 40,
+      zScoreThreshold: 1.8,
+      holdingDays: 5,
+      minTurnoverRub: 300_000_000,
+    }), null);
+  });
+
+  it('rejects unknown strategy codes instead of inventing a generic profile', () => {
+    assert.throws(() => getAutoOptimizerPhases('H8'), /не поддерживает стратегию H8/);
+  });
+});

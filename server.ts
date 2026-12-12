@@ -60,6 +60,7 @@ import {
   runGridSearchOptimization,
 } from './src/engine/backtestEngine.ts';
 import { runPortfolioSimulation } from './src/engine/portfolioSimulator.ts';
+import { getAutoOptimizerAllowedAxes } from './src/engine/autoOptimizerProfiles.ts';
 import { hasCompleteOosEvidence } from './src/engine/oosEvidence.ts';
 import {
   buildTelegramDigestText,
@@ -697,6 +698,13 @@ app.post('/api/backtest/grid-search', attachWorkspace, async (req: WorkspaceRequ
       !body?.yAxis?.key
     ) {
       return res.status(400).json({ error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╤В╤А╨░╤В╨╡╨│╨╕╨╕ ╨╕ ╨┤╨▓╨╡ ╨╛╤Б╨╕ ╨╛╨┐╤В╨╕╨╝╨╕╨╖╨░╤Ж╨╕╨╕.' });
+    }
+    if (!['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7'].includes(base.strategyCode)) {
+      return res.status(404).json({ error: 'Выбранная стратегия не найдена.' });
+    }
+    const allowedGridAxes = getAutoOptimizerAllowedAxes(base.strategyCode);
+    if (!allowedGridAxes.has(body.xAxis.key) || !allowedGridAxes.has(body.yAxis.key)) {
+      return res.status(400).json({ error: `Параметр не поддерживается стратегией ${base.strategyCode}.` });
     }
     if (base.trainEndDate <= base.dateFrom || base.trainEndDate >= base.dateTo) {
       return res.status(400).json({ error: '╨У╤А╨░╨╜╨╕╤Ж╨░ TRAIN/TEST ╨┤╨╛╨╗╨╢╨╜╨░ ╨╜╨░╤Е╨╛╨┤╨╕╤В╤М╤Б╤П ╨▓╨╜╤Г╤В╤А╨╕ ╨┐╨╡╤А╨╕╨╛╨┤╨░ ╨╕╤Б╤Б╨╗╨╡╨┤╨╛╨▓╨░╨╜╨╕╤П.' });
