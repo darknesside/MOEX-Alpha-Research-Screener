@@ -216,7 +216,7 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
       return unavailable('Условного объёма недостаточно для минимального лота инструмента.', input, referenceNotionalRub);
     }
     primaryNotionalRub = primaryQuantity * input.closePrice;
-    primaryDirection = input.direction;
+    primaryDirection = input.direction === 'Long' ? 'Long' : 'Short';
     riskBaseRub = primaryNotionalRub;
     grossExposureRub = primaryNotionalRub;
   }
