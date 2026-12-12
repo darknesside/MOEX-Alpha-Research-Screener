@@ -698,6 +698,13 @@ app.post('/api/backtest/grid-search', attachWorkspace, async (req: WorkspaceRequ
     ) {
       return res.status(400).json({ error: '╨г╨║╨░╨╢╨╕╤В╨╡ ╨┐╨░╤А╨░╨╝╨╡╤В╤А╤Л ╤Б╤В╤А╨░╤В╨╡╨│╨╕╨╕ ╨╕ ╨┤╨▓╨╡ ╨╛╤Б╨╕ ╨╛╨┐╤В╨╕╨╝╨╕╨╖╨░╤Ж╨╕╨╕.' });
     }
+    const allowedGridAxes = new Set([
+      'zScoreThreshold', 'lookbackDays', 'holdingDays', 'stopLossValue', 'takeProfitValue',
+      'bbPeriod', 'bbStdDev', 'turnoverRatioThreshold', 'consecutiveDays',
+    ]);
+    if (!allowedGridAxes.has(body.xAxis.key) || !allowedGridAxes.has(body.yAxis.key)) {
+      return res.status(400).json({ error: 'Указан неподдерживаемый параметр оптимизации.' });
+    }
     if (base.trainEndDate <= base.dateFrom || base.trainEndDate >= base.dateTo) {
       return res.status(400).json({ error: '╨У╤А╨░╨╜╨╕╤Ж╨░ TRAIN/TEST ╨┤╨╛╨╗╨╢╨╜╨░ ╨╜╨░╤Е╨╛╨┤╨╕╤В╤М╤Б╤П ╨▓╨╜╤Г╤В╤А╨╕ ╨┐╨╡╤А╨╕╨╛╨┤╨░ ╨╕╤Б╤Б╨╗╨╡╨┤╨╛╨▓╨░╨╜╨╕╤П.' });
     }
