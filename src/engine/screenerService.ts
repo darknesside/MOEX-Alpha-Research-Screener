@@ -390,7 +390,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           strategyCode: sig.strategyCode,
           strategyVersion: strat.version,
           direction: sig.direction,
-          signalStrength: sig.signalStrength,
+          signalStrength: strengthCalibration.percentile,
           deviationMetricName: sig.deviationMetricName,
           deviationValue: sig.deviationValue,
           closePrice: sig.closePrice,
@@ -616,7 +616,7 @@ export function buildTelegramDigestText(
     pairSecid: string | null;
     strategyCode: string;
     direction: string;
-    signalStrength: number;
+    signalStrength: number | null;
     closePrice: number;
     expectedNetReturnPct: number;
     verificationStatus: string;
@@ -630,7 +630,7 @@ export function buildTelegramDigestText(
 ): string {
   const filtered = signals
     .filter((s) => !s.researchOnly)
-    .filter((s) => s.signalStrength >= minStrength)
+    .filter((s) => s.signalStrength === null ? minStrength <= 0 : s.signalStrength >= minStrength)
     .filter((s) => !onlyOosConfirmed || s.verificationStatus === 'OOS Confirmed');
 
   const top = filtered.slice(0, 10);
@@ -647,7 +647,7 @@ export function buildTelegramDigestText(
 
   const lines = top.map(
     (s, i) =>
-      `${i + 1}. ${s.secid}${s.pairSecid ? '/' + s.pairSecid : ''} [${s.strategyCode}] ${s.direction} · сила ${s.signalStrength.toFixed(0)} · закр. ${s.closePrice.toFixed(2)} ₽ · ож. нетто ${s.expectedNetReturnPct >= 0 ? '+' : ''}${s.expectedNetReturnPct.toFixed(2)}%`
+      `${i + 1}. ${s.secid}${s.pairSecid ? '/' + s.pairSecid : ''} [${s.strategyCode}] ${s.direction} · сила ${s.signalStrength === null ? 'Н/Д' : s.signalStrength.toFixed(0) + ' / 100'} · закр. ${s.closePrice.toFixed(2)} ₽ · ож. нетто ${s.expectedNetReturnPct >= 0 ? '+' : ''}${s.expectedNetReturnPct.toFixed(2)}%`
   );
 
   return [
