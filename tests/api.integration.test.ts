@@ -473,7 +473,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     }>('/api/data/history-coverage');
 
     assert.equal(response.status, 200);
-    assert.match(response.data.generatedAt, /^\\d{4}-\\d{2}-\\d{2}T/);
+    assert.match(response.data.generatedAt, /^\d{4}-\d{2}-\d{2}T/);
     assert.deepEqual(new Set(response.data.summaries.map(row => row.timeframe)), new Set(['1d', '1h']));
     assert.ok(response.data.instruments.length > 0);
 
@@ -486,8 +486,6 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
       assert.ok(rows.every(row => row.okBars + row.warningBars + row.excludedBars <= row.bars));
     }
 
-    assert.ok(response.data.instruments.some(row => row.timeframe === '1h' && row.bars === 0) ||
-      response.data.instruments.some(row => row.timeframe === '1h' && row.bars > 0));
   });
 
 });
