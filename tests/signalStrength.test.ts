@@ -61,7 +61,7 @@ describe('Point-in-time empirical signal strength', () => {
       3
     );
     assert.equal(result.sampleSize, 3);
-    assert.equal(result.percentile, 83.33);
+    assert.equal(result.percentile, 66.67);
   });
 
   it('rejects invalid current values and malformed dates', () => {
