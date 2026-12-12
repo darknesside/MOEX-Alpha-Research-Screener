@@ -2,7 +2,7 @@
  * @file Вкладка «Скринер сигналов»: таблица актуальных сигналов по закрытию последней сессии,
  * фильтры по стратегии/сектору/силе/обороту, пересчёт издержек под тариф брокера и экспорт в CSV.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Search, ArrowUpDown, AlertTriangle, Download } from 'lucide-react';
 import {
   BROKER_TARIFFS,
@@ -214,6 +214,24 @@ export function ScreenerView({
   onChangeBrokerTariff?: (id: string) => void;
 }) {
   const [search, setSearch] = useState('');
+  const [refreshElapsedSeconds, setRefreshElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!refreshing) {
+      setRefreshElapsedSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setRefreshElapsedSeconds(0);
+    const timer = window.setInterval(() => {
+      setRefreshElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [refreshing]);
+
+  const refreshElapsedLabel = `${Math.floor(refreshElapsedSeconds / 60)
+    .toString()
+    .padStart(2, '0')}:${(refreshElapsedSeconds % 60).toString().padStart(2, '0')}`;
   const [strategyFilter, setStrategyFilter] = useState('ALL');
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [directionFilter, setDirectionFilter] = useState('ALL');
@@ -626,6 +644,22 @@ export function ScreenerView({
           )}
         </div>
       </details>
+
+      {refreshing && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-3 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"
+        >
+          <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
+          <div className="min-w-0">
+            <div className="font-semibold">Выполняется полный пересчёт скринера H1–H7</div>
+            <div className="mt-0.5 text-xs text-blue-800">
+              Прошло {refreshElapsedLabel}. Рассчитываются исторические результаты и текущие сигналы; это может занять около двух минут. Не запускайте повторный пересчёт.
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="bg-white border border-slate-200 rounded-md grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
         <div className="p-4">
