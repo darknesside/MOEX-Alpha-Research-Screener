@@ -892,7 +892,13 @@ export function BacktestLabView({
                       <td className="p-2 text-right">{candidate.walkForwardMetrics?.length ?? '—'}</td>
                       <td className="p-2 text-right">{candidate.walkForwardMetrics?.length ? (candidate.walkForwardMetrics.reduce((sum, fold) => sum + fold.testNetReturnPct, 0) / candidate.walkForwardMetrics.length).toFixed(2) : '—'}</td>
                       <td className="p-2 text-right">{candidate.testMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
-                      <td className="p-2 whitespace-normal">{candidate.testMetrics ? (candidate.diagnostics?.finalTest?.recommendedStatus ?? 'TEST рассчитан') : candidate.diagnostics?.finalistSelected ? (candidate.diagnostics?.finalTestFailed ? 'Ошибка TEST' : 'Ожидает TEST') : 'Не проверялся (не финалист)'}{candidate.diagnostics?.finalTest?.activationAllowed === false ? ' · активация запрещена' : ''}</td>
+                      <td className="p-2 whitespace-normal">
+                        {candidate.testMetrics ? (candidate.diagnostics?.finalTest?.recommendedStatus ?? 'TEST рассчитан') : candidate.diagnostics?.finalistSelected ? (candidate.diagnostics?.finalTestFailed ? 'Ошибка TEST' : 'Ожидает TEST') : 'Не проверялся (не финалист)'}
+                        {candidate.diagnostics?.finalTest?.activationAllowed === false ? ' · активация запрещена' : ''}
+                        {candidate.diagnostics?.finalTest?.confirmationChecklist && Object.entries(candidate.diagnostics.finalTest.confirmationChecklist).some(([, passed]) => passed === false) && (
+                          <div className="text-[9px] text-amber-700">Не пройдены: {Object.entries(candidate.diagnostics.finalTest.confirmationChecklist).filter(([, passed]) => passed === false).map(([key]) => ({ noOverfittingGap: 'разрыв TRAIN/TEST', noSingleYearDependency: 'зависимость от одного года', survivesBestTradeRemoval: 'устойчивость без лучшей сделки' }[key] ?? key)).join(', ')}</div>
+                        )}
+                      </td>
                       <td className="p-2 text-rose-700">{candidate.errorMessage ?? candidate.exclusionReason ?? '—'}</td>
                     </tr>
                   ))}</tbody>
