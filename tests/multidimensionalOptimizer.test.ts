@@ -40,7 +40,12 @@ describe('Multidimensional optimizer candidate generation', () => {
     assert.deepEqual(first.map((item) => item.candidateKey), second.map((item) => item.candidateKey));
     assert.equal(new Set(first.map((item) => item.candidateKey)).size, first.length);
     assert.ok(first.every((item) => item.phase === 'BROAD'));
-    assert.ok(first.every((item) => ['sector_index', 'equal_weight_basket', 'turnover_weighted_basket', 'cap_weight_basket'].includes(item.params.benchmarkMode ?? '')));
+    assert.ok(first.every((item) => [
+      'sector_index',
+      'equal_weight_basket',
+      'turnover_weighted_basket',
+    ].includes(item.params.benchmarkMode ?? '')));
+    assert.ok(first.every((item) => item.params.benchmarkMode !== 'cap_weight_basket'));
   });
 
   it('does not inject irrelevant strategy parameters into the candidate', () => {
