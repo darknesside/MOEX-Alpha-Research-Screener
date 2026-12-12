@@ -141,8 +141,15 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
       assert.notEqual(strategy.status, 'Archived', `${code} must not be archived`);
       assert.equal(strategy.isClosed, false, `${code} must remain open for evaluation`);
     }
-    const removedSettings = await apiJson('/api/screener/settings');
-    assert.equal(removedSettings.status, 404);
+    const legacySettings = await apiJson<{ includeArchivedStrategies: boolean; deprecated: boolean }>('/api/screener/settings');
+    assert.equal(legacySettings.status, 200);
+    assert.equal(legacySettings.data.includeArchivedStrategies, true);
+    assert.equal(legacySettings.data.deprecated, true);
+    const disabledToggle = await apiJson('/api/screener/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ includeArchivedStrategies: false }),
+    });
+    assert.equal(disabledToggle.status, 410);
   });
 
 
