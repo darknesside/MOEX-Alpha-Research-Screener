@@ -11,6 +11,13 @@ import {
   getBrokerTariff,
 } from '../engine/brokerTariffs.ts';
 
+function getCalibratedStrengthPercentile(paramsSnapshot: Record<string, unknown>): number | null {
+  const raw = paramsSnapshot.signalStrengthCalibration;
+  if (!raw || typeof raw !== 'object') return null;
+  const percentile = (raw as Record<string, unknown>).percentile;
+  return typeof percentile === 'number' && Number.isFinite(percentile) ? percentile : null;
+}
+
 interface SignalDetailData {
   signal: {
     id: number;
@@ -337,11 +344,11 @@ export function SignalCardModal({
                       {data.signal.direction}
                     </span>
                     <span className="font-mono tabular-nums text-sm text-slate-700">
-                      {data.signal.signalStrength.toFixed(0)} / 100
+                      {getCalibratedStrengthPercentile(data.signal.paramsSnapshot) === null ? 'Н/Д' : `${getCalibratedStrengthPercentile(data.signal.paramsSnapshot)!.toFixed(0)} / 100`}
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 mt-1">
-                    Условный индекс силы (не вероятность)
+                    Исторический перцентиль экстремальности, не вероятность прибыли
                   </div>
                 </div>
 
