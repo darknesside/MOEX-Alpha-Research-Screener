@@ -193,18 +193,33 @@ export async function setOptimizerRunStatus(
   status: 'PAUSED' | 'CANCELLED',
 ) {
   const now = new Date();
-  const [run] = await db.update(optimizerRuns).set({
-    status,
-    currentPhase: status,
-    heartbeatAt: now,
-    updatedAt: now,
-    ...(status === 'CANCELLED' ? { finishedAt: now } : {}),
-  }).where(and(
-    eq(optimizerRuns.id, runId),
-    eq(optimizerRuns.userUid, userUid),
-    sql`${optimizerRuns.status} IN ('QUEUED', 'RUNNING', 'PAUSED')`,
-  )).returning();
-  return run ?? null;
+  return db.transaction(async (tx) => {
+    const [run] = await tx.update(optimizerRuns).set({
+      status,
+      currentPhase: status,
+      heartbeatAt: now,
+      updatedAt: now,
+      ...(status === 'CANCELLED' ? { finishedAt: now } : {}),
+    }).where(and(
+      eq(optimizerRuns.id, runId),
+      eq(optimizerRuns.userUid, userUid),
+      sql`${optimizerRuns.status} IN ('QUEUED', 'RUNNING', 'PAUSED')`,
+    )).returning();
+
+    if (!run) return null;
+    if (status === 'PAUSED') {
+      // A paused job must not strand an in-flight lease; it will be reclaimed on resume.
+      await tx.update(optimizerCandidates).set({
+        status: 'PENDING',
+        startedAt: null,
+        errorMessage: null,
+      }).where(and(
+        eq(optimizerCandidates.runId, runId),
+        eq(optimizerCandidates.status, 'RUNNING'),
+      ));
+    }
+    return run;
+  });
 }
 
 /** Recomputes terminal state from durable candidate rows after the final candidate. */
@@ -225,7 +240,7 @@ export async function finalizeOptimizerRun(runId: number) {
     ));
   const now = new Date();
   await db.update(optimizerRuns).set({
-    status: (failed?.count ?? 0) > 0 ? 'FAILED' : 'COMPLETED',
+    status: 'COMPLETED',
     currentPhase: 'DONE',
     heartbeatAt: now,
     updatedAt: now,
