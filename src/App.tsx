@@ -22,11 +22,12 @@ import { BacktestLabView, StrategyMeta } from './components/BacktestLabView.tsx'
 import { PortfolioView } from './components/PortfolioView.tsx';
 import { ExperimentRow, RegistryView } from './components/RegistryView.tsx';
 import { DataQualityView } from './components/DataQualityView.tsx';
+import { MarketHistoryCoverageView } from './components/MarketHistoryCoverageView.tsx';
 import { PaperTradingView } from './components/PaperTradingView.tsx';
 import { HelpGuideView } from './components/HelpGuideView.tsx';
 import { BuildVersion } from './components/BuildVersion.tsx';
 
-type NavTab = 'screener' | 'backtest' | 'portfolio' | 'registry' | 'paper' | 'data' | 'help';
+type NavTab = 'screener' | 'backtest' | 'portfolio' | 'registry' | 'paper' | 'data' | 'history' | 'help';
 
 type AutoSyncStatus = {
   state: 'CHECKING' | 'SYNCING' | 'CURRENT' | 'ERROR';
@@ -41,6 +42,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
   { id: 'registry', label: 'Реестр экспериментов', icon: FileSpreadsheet },
   { id: 'paper', label: 'Дневник сделок', icon: BookOpen },
   { id: 'data', label: 'Данные и качество', icon: Database },
+  { id: 'history', label: 'Глубина истории', icon: Database },
   { id: 'help', label: 'Справка и инструкция', icon: HelpCircle },
 ];
 
@@ -308,6 +310,8 @@ function WorkspaceShell() {
           {activeTab === 'paper' && <PaperTradingView brokerTariffId={brokerTariffId} />}
 
           {activeTab === 'data' && <DataQualityView onDataSynced={loadWorkspaceData} />}
+
+          {activeTab === 'history' && <MarketHistoryCoverageView />}
 
           {activeTab === 'help' && <HelpGuideView onNavigateTab={(tab) => setActiveTab(tab)} />}
         </main>
