@@ -29,6 +29,7 @@ import { validateH1DividendFairBasis } from './h1DividendFairValue.ts';
 import { validateH4EarningsSensitivity } from './h4EarningsSensitivity.ts';
 import { calcTradeExecutionCosts, computeTradeBorrowFraction } from './tradeAccounting.ts';
 import { buildSignalRiskPlan } from './signalRiskPlan.ts';
+import { buildInstrumentCoverageDiagnostics } from './instrumentCoverage.ts';
 
 
 /** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
@@ -168,6 +169,8 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       2.5
     );
     const generatedRows: Array<typeof screenerSignals.$inferInsert> = [];
+    const paramsByStrategy: Record<string, StrategyParamSchema> = {};
+    const signalCountsByStrategy: Record<string, number> = {};
     const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; temporalGapFilteredCount: number; staleFxObservationCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; strategyOosMeanNetReturnPct: number; oosTickerValidatedCount: number; positiveOosTickerCount: number; signalsWithPositiveOosEvidence: number; timingMs: { baselineBacktest: number; currentSignalEvaluation: number; historicalStrengthCalibration: number; other: number; total: number } }> = [];
 
     // Ensure ALL hypotheses H1..H7 (including archived H5/H6) have real baseline runs saved on real MOEX history
@@ -182,6 +185,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           ? strat.optimizedParams
           : strat.defaultParams
       ) as StrategyParamSchema;
+      paramsByStrategy[strat.code] = params;
       const backtestStartedAt = performance.now();
       const histBt: BacktestOutput = runBacktestOnDataset(dataset, {
         strategyCode: strat.code,
@@ -290,6 +294,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       const evaluation = evaluateSignalsWithStats(dataset, strat.code, params, latestDate);
       const currentSignalEvaluationMs = performance.now() - currentEvaluationStartedAt;
       const rawSignals = evaluation.signals;
+      signalCountsByStrategy[strat.code] = rawSignals.length;
 
       // Calibrate against valid pre-threshold diagnostics from prior sessions, not
       // merely prior emitted signals (which would create threshold-selection bias).
@@ -482,8 +487,10 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
     const h7ResearchValidation = validateH7ResearchUniverse(dataset, latestDate);
     const h1DividendFairBasis = validateH1DividendFairBasis(dataset, latestDate);
     const h4EarningsSensitivity = validateH4EarningsSensitivity(dataset, latestDate);
+    const instrumentCoverage = buildInstrumentCoverageDiagnostics(dataset, latestDate, paramsByStrategy, signalCountsByStrategy);
     const diagnostics = {
       signalDate: latestDate,
+      instrumentCoverage,
       h7ResearchValidation,
       h1DividendFairBasis,
       h4EarningsSensitivity,
