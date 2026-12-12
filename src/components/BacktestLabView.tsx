@@ -137,6 +137,8 @@ export function BacktestLabView({
   const [autoSweepStatuses, setAutoSweepStatuses] = useState<AutoSweepStrategyStatus[]>([]);
   const [autoSweepApplyingCode, setAutoSweepApplyingCode] = useState<string | null>(null);
   const [autoSweepApplyMessage, setAutoSweepApplyMessage] = useState<string | null>(null);
+  // Explicit H4-only research opt-in is independent of the currently selected strategy.
+  const [h4ResearchOptIn, setH4ResearchOptIn] = useState(false);
 
   useEffect(() => {
     try {
@@ -324,7 +326,7 @@ export function BacktestLabView({
       ...requestedParams,
       // Unversioned Smart-Lab PIT data is research-only; never carry this opt-in to other strategies.
       allowUnverifiedPitResearch:
-        strategyCode === 'H4' && requestedParams.allowUnverifiedPitResearch === true,
+        strategyCode === 'H4' && (h4ResearchOptIn || requestedParams.allowUnverifiedPitResearch === true),
     };
     const payload: BacktestRequest = {
       strategyCode,
@@ -407,7 +409,10 @@ export function BacktestLabView({
         body: JSON.stringify({
           baseRequest: {
             strategyCode: selectedCode,
-            params,
+            params: {
+              ...params,
+              allowUnverifiedPitResearch: selectedCode === 'H4' && h4ResearchOptIn,
+            },
             dateFrom,
             dateTo,
             trainEndDate,
@@ -461,9 +466,7 @@ export function BacktestLabView({
           minTurnoverRub: strategy.defaultParams.minTurnoverRub ?? 300000000,
           allowShort: strategy.defaultParams.allowShort !== false,
           // H4 can only run when the user explicitly enabled its research-only PIT opt-in.
-          allowUnverifiedPitResearch: code === 'H4' && selectedCode === 'H4'
-            ? params.allowUnverifiedPitResearch === true
-            : false,
+          allowUnverifiedPitResearch: code === 'H4' && h4ResearchOptIn,
         };
         const blockReason = getAutoOptimizerBlockReason(code, strategyParams);
         if (blockReason) {
@@ -776,6 +779,23 @@ export function BacktestLabView({
           </button>
         </div>
 
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 space-y-2">
+          <label className="inline-flex items-start gap-2 text-xs font-medium text-amber-950 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={h4ResearchOptIn}
+              onChange={(event) => setH4ResearchOptIn(event.target.checked)}
+              className="mt-0.5 rounded border-amber-400"
+            />
+            Разрешить исследовательский перебор H4 на непроверенной PIT-истории
+          </label>
+          <p className="text-[11px] text-amber-900">
+            {h4ResearchOptIn
+              ? 'H4 будет включена в общий перебор (ещё 18 комбинаций). Результат останется исследовательским: Smart-Lab не предоставляет версионированную историю раскрытий и пересмотров, поэтому строгий PIT не подтверждён.'
+              : 'H4 пока будет отмечена как «Заблокирована» и пропущена. Включите разрешение, чтобы добавить 18 исследовательских комбинаций. Это не снимает ограничение качества PIT и не делает результат торговым подтверждением.'}
+          </p>
+        </div>
+
         {autoSweepRunning && (
           <div className="border border-blue-200 bg-blue-50 rounded-md p-3 text-xs" role="status" aria-live="polite">
             <div className="font-semibold">{autoSweepProgress}</div>
@@ -898,23 +918,6 @@ export function BacktestLabView({
             {running ? 'Выполнение теста...' : 'Запустить бэктест TRAIN / TEST'}
           </button>
         </div>
-
-        {currentStrat?.code === 'H4' && (
-          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 space-y-2">
-            <label className="inline-flex items-start gap-2 text-sm font-medium text-amber-950 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={params.allowUnverifiedPitResearch === true}
-                onChange={(event) => setParams({ ...params, allowUnverifiedPitResearch: event.target.checked })}
-                className="mt-0.5 rounded border-amber-400"
-              />
-              Разрешить исследовательский запуск H4 на непроверенной PIT-истории
-            </label>
-            <p className="text-xs text-amber-900">
-              Smart-Lab не предоставляет версионированную историю пересмотров отчётности. Без этого подтверждения H4 не генерирует сигналы. При включении результаты остаются исследовательскими: их нельзя считать строго Point-in-Time или использовать как торговое подтверждение.
-            </p>
-          </div>
-        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 text-xs">
           <label>
@@ -2198,40 +2201,3 @@ export function BacktestLabView({
                             : tr.exitReason === 'GAP_STOP'
                             ? 'Gap SL'
                             : tr.exitReason === 'TAKE_PROFIT'
-                            ? 'TP'
-                            : tr.exitReason === 'GAP_TAKE'
-                            ? 'Gap TP'
-                            : tr.exitReason === 'CONTRACT_ROLL'
-                            ? 'Ролловер'
-                            : 'Срок'}
-                        </td>
-                        <td className="text-right">{tr.grossReturnPct.toFixed(2)}%</td>
-                        <td className="text-right text-slate-600">
-                          {tr.entryCommissionBps.toFixed(1)} / {tr.exitCommissionBps.toFixed(1)} б.п.
-                        </td>
-                        <td className="text-right text-slate-600">
-                          {tr.slippageBpsTotal.toFixed(1)} б.п.
-                        </td>
-                        <td className="text-right text-slate-600" title={tr.appliedFundingRatePct ? `Ставка ${tr.appliedFundingRatePct}% год.` : undefined}>
-                          {(tr.fundingCostBps ?? 0).toFixed(1)} б.п.
-                        </td>
-                        <td
-                          className={`text-right font-semibold ${
-                            tr.netReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                          }`}
-                        >
-                          {tr.netReturnPct >= 0 ? '+' : ''}
-                          {tr.netReturnPct.toFixed(2)}%
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
