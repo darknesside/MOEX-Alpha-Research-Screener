@@ -70,6 +70,25 @@ export function getAutoOptimizerPhases(strategyCode: string): AutoOptimizerPhase
   ];
 }
 
+export function getAutoOptimizerAllowedAxes(strategyCode: string): Set<GridSearchAxisSpec['key']> {
+  const profile = PROFILE_BY_STRATEGY[strategyCode];
+  if (!profile) throw new Error(`Автоматическая оптимизация не поддерживает стратегию ${strategyCode}.`);
+  const strategyAxes: Record<string, GridSearchAxisSpec['key'][]> = {
+    H1: ['zScoreThreshold', 'lookbackDays', 'holdingDays'],
+    H2: ['zScoreThreshold', 'lookbackDays', 'holdingDays'],
+    H3: ['zScoreThreshold', 'lookbackDays', 'holdingDays'],
+    H4: ['zScoreThreshold', 'lookbackDays', 'holdingDays'],
+    H5: ['bbPeriod', 'bbStdDev', 'holdingDays'],
+    H6: ['turnoverRatioThreshold', 'consecutiveDays', 'holdingDays'],
+    H7: ['zScoreThreshold', 'lookbackDays', 'holdingDays'],
+  };
+  return new Set([
+    ...strategyAxes[strategyCode],
+    'stopLossValue',
+    'takeProfitValue',
+  ]);
+}
+
 /** H4 uses non-revisioned historical fundamentals only behind an explicit research-only opt-in. */
 export function getAutoOptimizerBlockReason(
   strategyCode: string,
