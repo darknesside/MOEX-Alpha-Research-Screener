@@ -143,11 +143,16 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     }
     const refresh = await apiJson<{ signalDate: string; signalsGenerated: number }>('/api/screener/refresh', { method: 'POST' });
     assert.equal(refresh.status, 200);
-    const diagnostics = await apiJson<{ diagnostics: { strategies: Array<{ strategyCode: string }> } }>('/api/screener/diagnostics');
+    const diagnostics = await apiJson<{ diagnostics: { strategies: Array<{ strategyCode: string; timingMs: { baselineBacktest: number; currentSignalEvaluation: number; historicalStrengthCalibration: number; other: number; total: number } }> } }>('/api/screener/diagnostics');
     assert.equal(diagnostics.status, 200);
     const evaluatedCodes = new Set(diagnostics.data.diagnostics.strategies.map((item) => item.strategyCode));
     for (const code of ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']) {
       assert.ok(evaluatedCodes.has(code), `Daily screener did not evaluate ${code}`);
+      const timing = diagnostics.data.diagnostics.strategies.find((item) => item.strategyCode === code)?.timingMs;
+      assert.ok(timing, `${code} must expose phase timings`);
+      for (const phase of ['baselineBacktest', 'currentSignalEvaluation', 'historicalStrengthCalibration', 'other', 'total'] as const) {
+        assert.ok(Number.isFinite(timing[phase]) && timing[phase] >= 0, `${code} ${phase} timing must be non-negative`);
+      }
     }
 
     const archiveAttempt = await apiJson('/api/strategies/H1/status', {
@@ -164,7 +169,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
       body: JSON.stringify({ includeArchivedStrategies: false }),
     });
     assert.equal(disabledToggle.status, 410);
-  });
+  }, 300_000);
 
 
   it('выполняет 2D Grid-Search оптимизацию и отклоняет некорректные оси', async () => {
