@@ -13,7 +13,7 @@ export interface HistoricalDiagnosticObservation {
 export type DiagnosticExtremenessTransform = 'absolute' | 'distance_from_one' | 'identity';
 
 function isValidIsoDate(value: string): boolean {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const timestamp = Date.parse(`${value}T00:00:00.000Z`);
   return Number.isFinite(timestamp) &&
     new Date(timestamp).toISOString().slice(0, 10) === value;
@@ -60,7 +60,7 @@ export function calculateHistoricalExtremenessPercentile(
     ? minimumSampleSize
     : 100;
 
-  if (!Number.isFinite(currentValue) || !/^\d{4}-\d{2}-\d{2}$/.test(signalDate)) {
+  if (!Number.isFinite(currentValue) || !isValidIsoDate(signalDate)) {
     return { percentile: null, sampleSize: 0, minimumSampleSize: minSize, method: 'midrank' };
   }
 
