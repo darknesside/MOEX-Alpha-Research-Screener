@@ -227,9 +227,15 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
       await updateRunProgress(runId, 'REFINEMENT');
     }
     const refinementScores = await processPhase(runId, base, 'REFINEMENT', dataset);
+    const completedRefinementRows = await db.select().from(optimizerCandidates)
+      .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.phase, 'REFINEMENT'), eq(optimizerCandidates.status, 'COMPLETED')));
+    const persistedRefinementScores: OptimizerCandidateScore[] = completedRefinementRows.map((row) => {
+      const diagnostic = row.diagnostics as { score?: { trainScore?: number; walkForwardScore?: number } };
+      return { candidateKey: row.candidateKey, trainScore: Number(diagnostic.score?.trainScore ?? (row.trainMetrics as { sharpeRatio?: number } | null)?.sharpeRatio ?? -10), walkForwardScore: Number(diagnostic.score?.walkForwardScore ?? -10) };
+    });
     const [afterRefinement] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
     if (!afterRefinement || afterRefinement.status === 'PAUSED' || afterRefinement.status === 'CANCELLED') return;
-    const allScored = [...savedScores, ...refinementScores]
+    const allScored = [...savedScores, ...persistedRefinementScores]
       .sort((a, b) => (b.walkForwardScore * 0.6 + b.trainScore * 0.4) - (a.walkForwardScore * 0.6 + a.trainScore * 0.4));
     const finalists = allScored.slice(0, request.finalistCount ?? 25);
     await db.update(optimizerRuns).set({ currentPhase: 'FINAL_TEST', heartbeatAt: new Date(), updatedAt: new Date() }).where(eq(optimizerRuns.id, runId));
