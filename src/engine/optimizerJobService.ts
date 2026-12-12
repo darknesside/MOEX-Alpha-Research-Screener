@@ -111,7 +111,7 @@ async function updateRunProgress(runId: number, phase: string) {
     currentPhase: phase,
     heartbeatAt: new Date(),
     updatedAt: new Date(),
-  }).where(eq(optimizerRuns.id, runId));
+  }).where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.status, 'RUNNING')));
 }
 
 async function persistCandidates(runId: number, candidates: OptimizerCandidate[]) {
@@ -190,7 +190,7 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     await ensureMarketRepositorySeeded();
     const dataset = await loadMarketDataset();
     const [startedRun] = await db.update(optimizerRuns).set({ status: 'RUNNING', errorMessage: null, heartbeatAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(optimizerRuns.id, runId), inArray(optimizerRuns.status, ['QUEUED', 'RUNNING'])))
+      .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.status, 'QUEUED')))
       .returning({ id: optimizerRuns.id });
     if (!startedRun) return;
 
@@ -246,7 +246,9 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
       const [row] = await db.select().from(optimizerCandidates).where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.candidateKey, finalist.candidateKey))).limit(1);
       if (row) await db.update(optimizerCandidates).set({ diagnostics: { ...(row.diagnostics as Record<string, unknown>), finalistSelected: true } }).where(eq(optimizerCandidates.id, row.id));
     }
-    await db.update(optimizerRuns).set({ currentPhase: 'FINAL_TEST', heartbeatAt: new Date(), updatedAt: new Date() }).where(eq(optimizerRuns.id, runId));
+    const [finalTestPhase] = await db.update(optimizerRuns).set({ currentPhase: 'FINAL_TEST', heartbeatAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.status, 'RUNNING'))).returning({ id: optimizerRuns.id });
+    if (!finalTestPhase) return;
 
     const [trialCountRow] = await db.select({ value: sql<number>`count(*)::int` }).from(optimizerCandidates).where(eq(optimizerCandidates.runId, runId));
     const actualTrials = Math.max(1, trialCountRow?.value ?? 1);
@@ -304,14 +306,14 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
       heartbeatAt: new Date(),
       updatedAt: new Date(),
       finishedAt: new Date(),
-    }).where(eq(optimizerRuns.id, runId));
+    }).where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.status, 'RUNNING')));
   } catch (error) {
     await db.update(optimizerRuns).set({
       status: 'FAILED',
       errorMessage: error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000),
       heartbeatAt: new Date(),
       updatedAt: new Date(),
-    }).where(eq(optimizerRuns.id, runId));
+    }).where(and(eq(optimizerRuns.id, runId), inArray(optimizerRuns.status, ['QUEUED', 'RUNNING'])));
   } finally {
     running.delete(runId);
     const [latest] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
