@@ -167,8 +167,14 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     }
     const refresh = await apiJson<{ signalDate: string; signalsGenerated: number }>('/api/screener/refresh', { method: 'POST' });
     assert.equal(refresh.status, 200);
-    const diagnostics = await apiJson<{ diagnostics: { strategies: Array<{ strategyCode: string; timingMs: { baselineBacktest: number; currentSignalEvaluation: number; historicalStrengthCalibration: number; other: number; total: number } }> } }>('/api/screener/diagnostics');
+    const diagnostics = await apiJson<{ diagnostics: { strategies: Array<{ strategyCode: string; timingMs: { baselineBacktest: number; currentSignalEvaluation: number; historicalStrengthCalibration: number; other: number; total: number } }>; instrumentCoverage: Array<{ strategyCode: string; universeCount: number; evaluatedCount: number; excludedCount: number; signalCount: number; exclusions: Array<{ reasonCode: string; reason: string }> }> } }>('/api/screener/diagnostics');
     assert.equal(diagnostics.status, 200);
+    assert.equal(diagnostics.data.diagnostics.instrumentCoverage.length, 7);
+    for (const coverage of diagnostics.data.diagnostics.instrumentCoverage) {
+      assert.equal(coverage.universeCount, coverage.evaluatedCount + coverage.excludedCount);
+      assert.equal(coverage.exclusions.length, coverage.excludedCount);
+      assert.ok(coverage.exclusions.every(item => Boolean(item.reasonCode) && Boolean(item.reason)));
+    }
     const evaluatedCodes = new Set(diagnostics.data.diagnostics.strategies.map((item) => item.strategyCode));
     for (const code of ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']) {
       assert.ok(evaluatedCodes.has(code), `Daily screener did not evaluate ${code}`);
