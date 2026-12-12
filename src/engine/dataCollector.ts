@@ -2401,7 +2401,7 @@ export async function syncFullHistoricalDataFromMoex(options?: {
 
   await db.insert(ingestionLogs).values({
     sourceCode: 'MOEX_ISS_TQBR',
-    runType: options?.purgeExisting ? 'FULL_HISTORICAL_SYNC' : 'INCREMENTAL_SYNC',
+    runType: 'FULL_HISTORICAL_SYNC',
     startedAt,
     finishedAt: new Date(),
     recordsFetched: fetched,
