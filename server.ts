@@ -1053,10 +1053,37 @@ app.get('/api/data/history-coverage', attachWorkspace, async (_req: WorkspaceReq
       `),
     ]);
 
+    const asNumber = (value: unknown) => Number(value ?? 0);
     res.json({
       generatedAt: new Date().toISOString(),
-      summaries: summaryResult.rows,
-      instruments: instrumentResult.rows,
+      summaries: summaryResult.rows.map((row) => ({
+        timeframe: row.timeframe,
+        bars: asNumber(row.bars),
+        instruments: asNumber(row.instruments),
+        instrumentsWithValidBars: asNumber(row.instruments_with_valid_bars),
+        okBars: asNumber(row.ok_bars),
+        warningBars: asNumber(row.warning_bars),
+        excludedBars: asNumber(row.excluded_bars),
+        invalidBars: asNumber(row.invalid_bars),
+        firstBar: row.first_bar ? String(row.first_bar) : null,
+        lastBar: row.last_bar ? String(row.last_bar) : null,
+      })),
+      instruments: instrumentResult.rows.map((row) => ({
+        secid: String(row.secid),
+        shortName: String(row.short_name),
+        assetType: String(row.asset_type),
+        isActive: Boolean(row.is_active),
+        listingStartDate: String(row.listing_start_date),
+        delistingDate: row.delisting_date ? String(row.delisting_date) : null,
+        timeframe: row.timeframe,
+        bars: asNumber(row.bars),
+        okBars: asNumber(row.ok_bars),
+        warningBars: asNumber(row.warning_bars),
+        excludedBars: asNumber(row.excluded_bars),
+        invalidBars: asNumber(row.invalid_bars),
+        firstBar: row.first_bar ? String(row.first_bar) : null,
+        lastBar: row.last_bar ? String(row.last_bar) : null,
+      })),
     });
   } catch (error) {
     console.error('Market history coverage error:', error);
