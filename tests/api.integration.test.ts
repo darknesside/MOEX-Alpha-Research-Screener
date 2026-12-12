@@ -195,6 +195,28 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     });
     assert.equal(badGrid.status, 400);
 
+    const unsupportedAxis = await apiJson<{ error: string }>('/api/backtest/grid-search', {
+      method: 'POST',
+      body: JSON.stringify({
+        baseRequest: {
+          strategyCode: 'H5',
+          params: { lookbackDays: 20, zScoreThreshold: 2, holdingDays: 5, minTurnoverRub: 300_000_000 },
+          dateFrom: '2024-01-03',
+          dateTo: '2025-12-30',
+          trainEndDate: '2024-12-31',
+          commissionBuyBps: 3,
+          commissionSellBps: 3,
+          exchangeFeeBps: 0,
+          futuresContractFeeRub: 1.5,
+          slippageModel: 'liquidity',
+          slippageBps: 3,
+        },
+        xAxis: { key: 'unknownParameter', values: [1, 2] },
+        yAxis: { key: 'holdingDays', values: [3, 5] },
+      }),
+    });
+    assert.equal(unsupportedAxis.status, 400);
+
     const grid = await apiJson<{ strategyCode: string; cells: unknown[]; elapsedMs: number }>('/api/backtest/grid-search', {
       method: 'POST',
       body: JSON.stringify({
