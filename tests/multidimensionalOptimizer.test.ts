@@ -73,6 +73,13 @@ describe('Multidimensional optimizer candidate generation', () => {
     assert.ok(h5.every((item) => item.params.zScoreThreshold === baseParams.zScoreThreshold));
   });
 
+  it('does not refine candidates without valid Walk-Forward evidence', () => {
+    const broad = generateBroadOptimizerCandidates('H1', baseParams, 50, 23);
+    const noWalkForward = broad.map((candidate) => ({ candidateKey: candidate.candidateKey, trainScore: 5, walkForwardScore: -10 }));
+    const refined = generateRefinementCandidates('H1', baseParams, noWalkForward, broad, 20, 31);
+    assert.equal(refined.length, 0);
+  });
+
   it('keeps H4 explicitly in research-only mode in every generated candidate', () => {
     const h4 = generateBroadOptimizerCandidates('H4', baseParams, 20, 1);
     assert.ok(h4.every((item) => item.params.allowUnverifiedPitResearch === true));
