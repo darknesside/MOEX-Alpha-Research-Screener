@@ -42,7 +42,7 @@ interface SignalDetailData {
     strategyCode: string;
     strategyVersion: string;
     direction: string;
-    signalStrength: number;
+    signalStrength: number | null;
     deviationMetricName: string;
     deviationValue: number;
     closePrice: number;
@@ -358,7 +358,7 @@ export function SignalCardModal({
                       {data.signal.direction}
                     </span>
                     <span className="font-mono tabular-nums text-sm text-slate-700">
-                      {getCalibratedStrengthPercentile(data.signal.paramsSnapshot) === null ? 'Н/Д' : `${getCalibratedStrengthPercentile(data.signal.paramsSnapshot)!.toFixed(0)} / 100`}
+                      {data.signal.signalStrength === null ? 'Н/Д' : `${data.signal.signalStrength.toFixed(0)} / 100` }
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 mt-1">
