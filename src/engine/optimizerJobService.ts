@@ -207,7 +207,7 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     }
     const broadScores = await processPhase(runId, base, 'BROAD', dataset);
     const [afterBroad] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
-    if (!afterBroad || afterBroad.status === 'PAUSED' || afterBroad.status === 'CANCELLED') return;
+    if (!afterBroad || afterBroad.status !== 'RUNNING') return;
 
     const broadRows = await db.select().from(optimizerCandidates)
       .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.phase, 'BROAD'), eq(optimizerCandidates.status, 'COMPLETED')))
@@ -244,7 +244,7 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
       return { candidateKey: row.candidateKey, trainScore: Number(diagnostic.score?.trainScore ?? (row.trainMetrics as { sharpeRatio?: number } | null)?.sharpeRatio ?? -10), walkForwardScore: Number(diagnostic.score?.walkForwardScore ?? -10) };
     });
     const [afterRefinement] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
-    if (!afterRefinement || afterRefinement.status === 'PAUSED' || afterRefinement.status === 'CANCELLED') return;
+    if (!afterRefinement || afterRefinement.status !== 'RUNNING') return;
     const allScored = [...savedScores, ...persistedRefinementScores]
       .sort((a, b) => (b.walkForwardScore * 0.6 + b.trainScore * 0.4) - (a.walkForwardScore * 0.6 + a.trainScore * 0.4));
     const finalists = allScored.slice(0, request.finalistCount ?? 25);
@@ -255,7 +255,7 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     let finalOrdinal = 0;
     for (const finalist of finalists) {
       const [currentRun] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
-      if (!currentRun || currentRun.status === 'PAUSED' || currentRun.status === 'CANCELLED') return;
+      if (!currentRun || currentRun.status !== 'RUNNING') return;
       const [existing] = await db.select().from(optimizerCandidates).where(and(
         eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.candidateKey, finalist.candidateKey),
       )).limit(1);
@@ -297,7 +297,7 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     }
 
     const [beforeFinish] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
-    if (!beforeFinish || beforeFinish.status === 'PAUSED' || beforeFinish.status === 'CANCELLED') return;
+    if (!beforeFinish || beforeFinish.status !== 'RUNNING') return;
     await db.update(optimizerRuns).set({
       status: 'COMPLETED',
       currentPhase: 'COMPLETED',
@@ -314,6 +314,8 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     }).where(eq(optimizerRuns.id, runId));
   } finally {
     running.delete(runId);
+    const [latest] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
+    if (latest?.status === 'QUEUED') void executeOptimizerRun(runId);
   }
 }
 
@@ -336,7 +338,7 @@ export async function resumeOptimizerRun(runId: number, userUid: string) {
   const [run] = await db.select().from(optimizerRuns)
     .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.userUid, userUid))).limit(1);
   if (!run) return null;
-  if (['COMPLETED', 'CANCELLED', 'RUNNING'].includes(run.status)) return run;
+  if (['COMPLETED', 'CANCELLED', 'RUNNING', 'QUEUED'].includes(run.status)) return run;
   await db.update(optimizerCandidates).set({ status: 'PENDING', startedAt: null })
     .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.status, 'RUNNING')));
   await db.update(optimizerRuns).set({ status: 'QUEUED', errorMessage: null, finishedAt: null, updatedAt: new Date() })
