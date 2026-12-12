@@ -1207,12 +1207,13 @@ async function fetchSmartLabDividendsAndPit(
 
 async function fetchHourlyIntradayCandles(
   secids: string[],
-  errorDetails: string[] = []
+  errorDetails: string[] = [],
+  fromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10)
 ): Promise<Array<typeof marketBars.$inferInsert>> {
-  const fromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
   const out: Array<typeof marketBars.$inferInsert> = [];
   const pageSize = 500;
-  const maxPages = 20;
+  // Five years of hourly MOEX candles can exceed the old 20-page cap.
+  const maxPages = 40;
 
   await runPool(secids, 6, async (secid) => {
     try {
@@ -1333,10 +1334,12 @@ function selectDominantContractFromPriorDayTurnover(
  */
 async function fetchHourlySingleStockFuturesCandles(
   futSpecs: InstrumentUniverseSpec[],
-  errorDetails: string[] = []
+  errorDetails: string[] = [],
+  requestedFromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10)
 ): Promise<Array<typeof marketBars.$inferInsert>> {
-  const requestedFromDate = new Date(Date.now() - 40 * 86400_000).toISOString().slice(0, 10);
-  const fromDate = new Date(Date.now() - 45 * 86400_000).toISOString().slice(0, 10);
+  // Keep a five-day pre-window so the first requested session can select its
+  // dominant contract using only the previous completed trading day's turnover.
+  const fromDate = new Date(Date.parse(`${requestedFromDate}T00:00:00Z`) - 5 * 86400_000).toISOString().slice(0, 10);
   const tillDate = new Date().toISOString().slice(0, 10);
   const quarterCodes = [
     { month: 3, code: 'H' },
@@ -1905,7 +1908,7 @@ async function seedStaticMetadata() {
       name: 'MOEX ISS — Основной рынок акций (TQBR)',
       category: 'Биржевые котировки',
       dataComposition: 'Дневные (1d), часовые (1h) и ограниченный набор минутных (1m) свечей OHLCV, оборот в рублях, статус бумаги, лотность',
-      historicalDepth: '2022-01-03 — текущая дата (100% реальная история iss.moex.com)',
+      historicalDepth: 'Дневная история с 2022-01-03; часовая история с 2022-01-03 для доступных торговых сессий и настроенных инструментов (MOEX ISS)',
       updateFrequency: 'Ежедневная история, часовые свечи и минутный набор H1 с обновлением каждые 15 минут',
       qualityRating: 'Эталонное (официальный биржевой фид MOEX ISS)',
       termsOfUse: 'Публичный API iss.moex.com (TLS Russian Trusted Root CA)',
@@ -2348,12 +2351,12 @@ export async function syncFullHistoricalDataFromMoex(options?: {
     }
   });
 
-  // 5. Hourly 1h Intraday Candles (last 40 days for active liquid stocks)
+  // 5. Hourly 1h intraday history for active configured stocks and single-stock futures.
   const activeStockSecids = UNIVERSE_SPECS.filter(
     (s) => (s.assetType === 'stock' || s.assetType === 'pref') && s.isActive
   ).map((s) => s.secid);
-  const hourlyEquityBars = await fetchHourlyIntradayCandles(activeStockSecids);
-  const hourlyFutureBars = await fetchHourlySingleStockFuturesCandles(futSpecs);
+  const hourlyEquityBars = await fetchHourlyIntradayCandles(activeStockSecids, errorDetails, HISTORY_START_DATE);
+  const hourlyFutureBars = await fetchHourlySingleStockFuturesCandles(futSpecs, errorDetails, HISTORY_START_DATE);
   const hourlyBars = [...hourlyEquityBars, ...hourlyFutureBars];
   fetched += hourlyBars.length;
 
