@@ -76,6 +76,8 @@ interface SignalDetailData {
     grossExposureRub: number | null;
     primaryQuantity: number | null;
     pairQuantity: number | null;
+    primaryDirection: 'Long' | 'Short' | null;
+    pairDirection: 'Long' | 'Short' | null;
     primaryNotionalRub: number | null;
     pairNotionalRub: number | null;
     stopLossPct: number | null;
@@ -468,12 +470,12 @@ export function SignalCardModal({
                   <>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                       <div>
-                        <div className="text-[11px] text-slate-500">Количество {data.signal.secid}</div>
+                        <div className="text-[11px] text-slate-500">Количество {data.signal.secid} · {data.riskPlan.primaryDirection}</div>
                         <div className="font-mono font-semibold text-sm">{data.riskPlan.primaryQuantity?.toLocaleString('ru-RU')} шт.</div>
                       </div>
                       {data.signal.pairSecid && (
                         <div>
-                          <div className="text-[11px] text-slate-500">Количество {data.signal.pairSecid}</div>
+                          <div className="text-[11px] text-slate-500">Количество {data.signal.pairSecid} · {data.riskPlan.pairDirection}</div>
                           <div className="font-mono font-semibold text-sm">{data.riskPlan.pairQuantity?.toLocaleString('ru-RU')} {data.signal.strategyCode === 'H1' ? 'контр.' : 'шт.'}</div>
                         </div>
                       )}
