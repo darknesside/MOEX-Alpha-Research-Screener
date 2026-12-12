@@ -49,6 +49,7 @@ import {
   getMarketCacheStatus,
   loadMarketDataset,
   updateCachedStrategyLifecycle,
+  invalidateMarketCache,
 } from './src/engine/marketCache.ts';
 import { evaluateHourlyH1Diagnostics } from './src/engine/hourlyH1Diagnostics.ts';
 import { evaluateMinuteH1Diagnostics } from './src/engine/minuteH1Diagnostics.ts';
@@ -407,6 +408,108 @@ app.get('/api/strategies', attachWorkspace, async (_req: WorkspaceRequest, res) 
   } catch (error) {
     console.error('Failed to fetch strategies:', error);
     res.status(500).json({ error: '╨Ю╤И╨╕╨▒╨║╨░ ╨╖╨░╨│╤А╤Г╨╖╨║╨╕ ╤Б╨┐╨╕╤Б╨║╨░ ╨│╨╕╨┐╨╛╤В╨╡╨╖.' });
+  }
+});
+
+app.post('/api/strategies/:code/optimized-params', attachWorkspace, async (req: WorkspaceRequest, res) => {
+  try {
+    const code = String(req.params.code).toUpperCase();
+    const experimentCode = String(req.body?.experimentCode ?? '').trim();
+    const candidateCount = Number(req.body?.candidateCount);
+    if (!/^H[1-7]$/.test(code) || !experimentCode || !Number.isInteger(candidateCount) || candidateCount < 1 || candidateCount > 1000) {
+      return res.status(400).json({ error: 'Укажите стратегию, сохранённый эксперимент и корректное число проверенных вариантов.' });
+    }
+
+    const [experiment] = await db
+      .select()
+      .from(researchExperiments)
+      .where(and(
+        eq(researchExperiments.strategyCode, code),
+        eq(researchExperiments.experimentCode, experimentCode),
+        or(
+          eq(researchExperiments.userUid, req.user!.uid),
+          eq(researchExperiments.userUid, 'default-workspace'),
+          eq(researchExperiments.userUid, 'system-seed')
+        )
+      ))
+      .limit(1);
+    if (!experiment) {
+      return res.status(404).json({ error: 'Сохранённый эксперимент этой стратегии не найден в доступном рабочем пространстве.' });
+    }
+
+    if (code === 'H4') {
+      await db.update(strategies).set({
+        optimizerStatus: 'BLOCKED_H4_PIT',
+        optimizerMessage: 'H4 остаётся только исследовательской: источник PIT-отчётности не подтверждает историю редакций.',
+        updatedAt: new Date(),
+      }).where(eq(strategies.code, code));
+      invalidateMarketCache();
+      return res.json({
+        active: false,
+        optimizerStatus: 'BLOCKED_H4_PIT',
+        message: 'H4 не активирована: защита Point-in-Time запрещает автоматическое применение неподтверждённых данных.',
+      });
+    }
+
+    const [currentStrategy] = await db
+      .select({ optimizedParams: strategies.optimizedParams })
+      .from(strategies)
+      .where(eq(strategies.code, code))
+      .limit(1);
+    if (!currentStrategy) {
+      return res.status(404).json({ error: 'Стратегия не найдена.' });
+    }
+
+    const checklist = (experiment.confirmationChecklist ?? {}) as Record<string, unknown>;
+    const requiredChecks = [
+      'positiveNetExpectancy',
+      'sufficientTrades',
+      'positiveOosResult',
+      'survivesCostStress',
+      'noOverfittingGap',
+    ];
+    const failedChecks = requiredChecks.filter((key) => checklist[key] !== true);
+    if (
+      failedChecks.length > 0 ||
+      experiment.isNegativeResult ||
+      !experiment.paramsJson ||
+      typeof experiment.paramsJson !== 'object' ||
+      Array.isArray(experiment.paramsJson)
+    ) {
+      const message = failedChecks.length > 0
+        ? `Не пройдены проверки: ${failedChecks.join(', ')}. Предыдущие активные параметры сохранены.`
+        : 'Результат не прошёл проверку или не содержит корректный набор параметров. Предыдущие активные параметры сохранены.';
+      await db.update(strategies).set({
+        // A failed new run must not disable a previously validated parameter set.
+        optimizerStatus: currentStrategy.optimizedParams ? 'ACTIVE' : 'REJECTED',
+        optimizerMessage: message,
+        updatedAt: new Date(),
+      }).where(eq(strategies.code, code));
+      invalidateMarketCache();
+      return res.json({ active: false, optimizerStatus: 'REJECTED', message });
+    }
+
+    const [updated] = await db.update(strategies).set({
+      optimizedParams: experiment.paramsJson,
+      optimizedExperimentCode: experiment.experimentCode,
+      optimizedAt: new Date(),
+      optimizerStatus: 'ACTIVE',
+      optimizerMessage: `Применён эксперимент ${experiment.experimentCode}; проверено вариантов: ${candidateCount}. TRAIN использовался для выбора, TEST/OOS — только для независимой проверки.`,
+      updatedAt: new Date(),
+    }).where(eq(strategies.code, code)).returning();
+
+    invalidateMarketCache();
+    res.json({
+      active: true,
+      optimizerStatus: updated.optimizerStatus,
+      experimentCode: updated.optimizedExperimentCode,
+      optimizedAt: updated.optimizedAt,
+      candidateCount,
+      message: updated.optimizerMessage,
+    });
+  } catch (error) {
+    console.error('Failed to persist optimized strategy parameters:', error);
+    res.status(500).json({ error: 'Не удалось сохранить результат автоматического подбора параметров.' });
   }
 });
 

@@ -172,7 +172,15 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
     // Ensure ALL hypotheses H1..H7 (including archived H5/H6) have real baseline runs saved on real MOEX history
     for (const strat of dataset.strategiesList) {
       const strategyStartedAt = performance.now();
-      const params = strat.defaultParams as StrategyParamSchema;
+      // Only a separately validated optimizer result can override defaults. H4 always
+      // remains on defaults because its current PIT source is not revision-verified.
+      const params = (
+        strat.code !== 'H4' &&
+        strat.optimizerStatus === 'ACTIVE' &&
+        strat.optimizedParams
+          ? strat.optimizedParams
+          : strat.defaultParams
+      ) as StrategyParamSchema;
       const backtestStartedAt = performance.now();
       const histBt: BacktestOutput = runBacktestOnDataset(dataset, {
         strategyCode: strat.code,
@@ -528,13 +536,16 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
   const bars = (dataset.barsBySecid.get(signal.secid) ?? []).slice(-90);
   const firstDate = dataset.allDates[0] ?? '2022-01-03';
 
-  const params = (strat?.defaultParams as StrategyParamSchema) ?? {
-    lookbackDays: 40,
-    zScoreThreshold: 1.7,
-    holdingDays: signal.holdingDays,
-    minTurnoverRub: 400000000,
-    allowShort: true,
-  };
+  const params = (signal.paramsSnapshot as StrategyParamSchema) ??
+    ((strat?.code !== 'H4' && strat?.optimizerStatus === 'ACTIVE' && strat.optimizedParams
+      ? strat.optimizedParams
+      : strat?.defaultParams) as StrategyParamSchema) ?? {
+      lookbackDays: 40,
+      zScoreThreshold: 1.7,
+      holdingDays: signal.holdingDays,
+      minTurnoverRub: 400000000,
+      allowShort: true,
+    };
 
   const btReq = {
     strategyCode: signal.strategyCode,

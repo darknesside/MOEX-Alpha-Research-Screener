@@ -187,6 +187,12 @@ export const strategies = pgTable('strategies', {
   isClosed: boolean('is_closed').notNull().default(false),
   closedReason: text('closed_reason'),
   defaultParams: jsonb('default_params').notNull(),
+  /** Last independently validated optimizer parameters; never overwrite manual defaults. */
+  optimizedParams: jsonb('optimized_params'),
+  optimizedExperimentCode: text('optimized_experiment_code'),
+  optimizedAt: timestamp('optimized_at'),
+  optimizerStatus: text('optimizer_status').notNull().default('NEVER_RUN'),
+  optimizerMessage: text('optimizer_message'),
   allowedDirections: jsonb('allowed_directions').notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

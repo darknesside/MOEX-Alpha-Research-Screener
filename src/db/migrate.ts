@@ -312,6 +312,25 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0010_enable_all_hypotheses.sql');
     }
 
+    const optimizerColumns = await client.query<{ column_count: number }>(
+      `SELECT COUNT(*)::int AS column_count
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'strategies'
+         AND column_name = ANY($1::text[])`,
+      [['optimized_params', 'optimized_experiment_code', 'optimized_at', 'optimizer_status', 'optimizer_message']],
+    );
+    if ((optimizerColumns.rows[0]?.column_count ?? 0) !== 5) {
+      const optimizerSql = await readFile(
+        new URL('./migrations/0011_persist_validated_optimizer_params.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(optimizerSql);
+      console.info('Applied database migration: 0011_persist_validated_optimizer_params.sql');
+    } else {
+      console.info('Database migration already applied: 0011_persist_validated_optimizer_params.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
