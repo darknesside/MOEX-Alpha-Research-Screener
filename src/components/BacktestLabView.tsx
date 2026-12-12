@@ -45,7 +45,21 @@ interface DurableOptimizerCandidate {
   trainMetrics?: { netReturnPct?: number; sharpeRatio?: number; tradesCount?: number } | null;
   walkForwardMetrics?: Array<{ testSharpe: number; testNetReturnPct: number; tradesCount: number }> | null;
   testMetrics?: { netReturnPct?: number; sharpeRatio?: number; tradesCount?: number } | null;
-  diagnostics?: { score?: { compositeScore?: number }; finalTest?: { activationAllowed?: boolean } };
+  diagnostics?: {
+    score?: { compositeScore?: number };
+    recommendedStatus?: string;
+    finalistSelected?: boolean;
+    finalTestFailed?: boolean;
+    finalTest?: {
+      activationAllowed?: boolean;
+      recommendedStatus?: string;
+      confirmationChecklist?: {
+        noOverfittingGap?: boolean;
+        noSingleYearDependency?: boolean;
+        survivesBestTradeRemoval?: boolean;
+      };
+    };
+  };
   errorMessage?: string | null; exclusionReason?: string | null;
 }
 interface DurableOptimizerRun {
@@ -866,14 +880,19 @@ export function BacktestLabView({
             </div>
             <details open>
               <summary className="cursor-pointer text-xs font-semibold text-slate-700">Журнал испытаний ({optimizerRun.candidates?.length ?? 0})</summary>
+              <p className="text-[11px] text-slate-500 mt-1">Фактически сохранено: широкий поиск {(optimizerRun.candidates ?? []).filter((c) => c.phase === 'BROAD').length}, уточнение {(optimizerRun.candidates ?? []).filter((c) => c.phase === 'REFINEMENT').length}, финалистов TEST {(optimizerRun.candidates ?? []).filter((c) => c.diagnostics?.finalistSelected).length}. «Оценка TRAIN» — предварительный статус только по обучающей выборке; отсутствие TEST у нефиналиста не является провалом.</p>
               <div className="overflow-auto max-h-80 mt-2">
                 <table className="min-w-[900px] w-full text-[10px] tabular-nums">
-                  <thead className="sticky top-0 bg-slate-50"><tr className="text-slate-600"><th className="p-2 text-left">№</th><th className="p-2 text-left">Этап</th><th className="p-2 text-left">Параметры</th><th className="p-2 text-left">Статус</th><th className="p-2 text-right">TRAIN сделок</th><th className="p-2 text-right">TRAIN net</th><th className="p-2 text-right">TRAIN Sharpe</th><th className="p-2 text-right">WF folds</th><th className="p-2 text-right">TEST сделок</th><th className="p-2 text-right">TEST net</th><th className="p-2 text-right">TEST Sharpe</th><th className="p-2 text-left">Ошибка / причина</th></tr></thead>
+                  <thead className="sticky top-0 bg-slate-50"><tr className="text-slate-600"><th className="p-2 text-left">№</th><th className="p-2 text-left">Этап</th><th className="p-2 text-left">Параметры</th><th className="p-2 text-left">Статус</th><th className="p-2 text-right">TRAIN сделок</th><th className="p-2 text-right">TRAIN net</th><th className="p-2 text-right">TRAIN Sharpe</th><th className="p-2 text-left">Оценка TRAIN</th><th className="p-2 text-right">WF folds</th><th className="p-2 text-right">WF net avg</th><th className="p-2 text-right">TEST сделок</th><th className="p-2 text-right">TEST net</th><th className="p-2 text-right">TEST Sharpe</th><th className="p-2 text-left">Итог TEST</th><th className="p-2 text-left">Ошибка / причина</th></tr></thead>
                   <tbody>{(optimizerRun.candidates ?? []).map((candidate) => (
                     <tr key={candidate.id} className="border-t border-slate-100">
                       <td className="p-2">{candidate.ordinal + 1}</td><td className="p-2">{candidate.phase}</td><td className="p-2 whitespace-normal min-w-[260px]">{Object.entries(candidate.paramsJson).filter(([, value]) => value !== undefined).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</td><td className="p-2">{candidate.status}</td>
                       <td className="p-2 text-right">{candidate.trainMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.trainMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.trainMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
-                      <td className="p-2 text-right">{candidate.walkForwardMetrics?.length ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
+                      <td className="p-2">{candidate.diagnostics?.recommendedStatus ?? '—'}</td>
+                      <td className="p-2 text-right">{candidate.walkForwardMetrics?.length ?? '—'}</td>
+                      <td className="p-2 text-right">{candidate.walkForwardMetrics?.length ? (candidate.walkForwardMetrics.reduce((sum, fold) => sum + fold.testNetReturnPct, 0) / candidate.walkForwardMetrics.length).toFixed(2) : '—'}</td>
+                      <td className="p-2 text-right">{candidate.testMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
+                      <td className="p-2 whitespace-normal">{candidate.testMetrics ? (candidate.diagnostics?.finalTest?.recommendedStatus ?? 'TEST рассчитан') : candidate.diagnostics?.finalistSelected ? (candidate.diagnostics?.finalTestFailed ? 'Ошибка TEST' : 'Ожидает TEST') : 'Не проверялся (не финалист)'}{candidate.diagnostics?.finalTest?.activationAllowed === false ? ' · активация запрещена' : ''}</td>
                       <td className="p-2 text-rose-700">{candidate.errorMessage ?? candidate.exclusionReason ?? '—'}</td>
                     </tr>
                   ))}</tbody>
