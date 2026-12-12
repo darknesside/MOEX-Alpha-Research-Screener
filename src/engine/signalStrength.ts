@@ -42,9 +42,9 @@ export interface EmpiricalPercentileResult {
 }
 
 /**
- * Computes a two-sided extremeness percentile using absolute diagnostic values.
- * Only observations strictly earlier than signalDate are eligible, so the
- * current observation and all future observations are excluded from the reference.
+ * Computes a midrank percentile after applying the strategy-specific extremeness
+ * transform. Only observations strictly earlier than signalDate are eligible,
+ * so the current observation and all future observations are excluded.
  *
  * Midrank handles ties deterministically:
  * (count(values < current) + 0.5 * count(values === current)) / n.
