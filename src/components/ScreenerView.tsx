@@ -187,6 +187,13 @@ export interface ScreenerDiagnostics {
   };
 }
 
+function getCalibratedStrengthPercentile(paramsSnapshot?: Record<string, unknown>): number | null {
+  const raw = paramsSnapshot?.signalStrengthCalibration;
+  if (!raw || typeof raw !== 'object') return null;
+  const percentile = (raw as Record<string, unknown>).percentile;
+  return typeof percentile === 'number' && Number.isFinite(percentile) ? percentile : null;
+}
+
 /** Представление ежедневного скринера с пересчётом чистой доходности под выбранный брокерский тариф. */
 export function ScreenerView({
   signals,
@@ -256,6 +263,7 @@ export function ScreenerView({
       const deltaBps = brokerCommBps - baseCommBps;
       return {
         ...s,
+        strengthPercentile: getCalibratedStrengthPercentile(s.paramsSnapshot),
         displayCostBps: Number(Math.max(0, s.expectedCostBps + deltaBps).toFixed(1)),
         displayNetReturnPct: Number((s.histMeanNetReturnPct - deltaBps / 100).toFixed(2)),
       };
@@ -283,7 +291,7 @@ export function ScreenerView({
       if (statusFilter !== 'ALL' && s.verificationStatus !== statusFilter) return false;
       if (researchFilter === 'OPERATIONAL' && s.researchOnly) return false;
       if (researchFilter === 'RESEARCH' && !s.researchOnly) return false;
-      if (s.signalStrength < minStrength) return false;
+      if (minStrength > 0 && (s.strengthPercentile === null || s.strengthPercentile < minStrength)) return false;
       if (s.avgDailyTurnoverRub < minTurnoverBln * 1e9) return false;
       if (s.holdingDays > maxHoldDays) return false;
       return true;
@@ -303,8 +311,11 @@ export function ScreenerView({
       if (aHasTickerEvidence !== bHasTickerEvidence) return aHasTickerEvidence ? -1 : 1;
       if (sortBy === 'netReturn') return b.displayNetReturnPct - a.displayNetReturnPct;
       if (sortBy === 'sampleSize') return b.sampleSize - a.sampleSize;
-      const diffStrength = b.signalStrength - a.signalStrength;
-      if (Math.abs(diffStrength) >= 5) return diffStrength;
+      const aStrength = a.strengthPercentile;
+      const bStrength = b.strengthPercentile;
+      if (aStrength === null && bStrength !== null) return 1;
+      if (aStrength !== null && bStrength === null) return -1;
+      if (aStrength !== null && bStrength !== null && aStrength !== bStrength) return bStrength - aStrength;
       return (rankStatus[b.verificationStatus] ?? 0) - (rankStatus[a.verificationStatus] ?? 0);
     });
   }, [
@@ -364,7 +375,7 @@ export function ScreenerView({
         s.pairSecid ?? '',
         s.strategyCode,
         s.direction,
-        s.signalStrength.toFixed(0),
+        s.strengthPercentile === null ? '' : s.strengthPercentile.toFixed(0),
         s.deviationValue.toFixed(2),
         s.closePrice.toFixed(2),
         s.holdingDays,
@@ -999,11 +1010,11 @@ export function ScreenerView({
                       </span>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
-                      {s.signalStrength.toFixed(0)}
+                      {s.strengthPercentile === null ? '—' : s.strengthPercentile.toFixed(0)}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       <span className="text-slate-900">{s.deviationValue.toFixed(2)}</span>
-                      <div className="text-[10px] text-slate-400">Z-score</div>
+                      <div className="text-[10px] text-slate-400">Исходная метрика</div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-800">
                       {s.closePrice.toFixed(2)} ₽
