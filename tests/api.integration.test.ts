@@ -453,22 +453,22 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
         timeframe: '1d' | '1h';
         bars: number;
         instruments: number;
-        instruments_with_valid_bars: number;
-        ok_bars: number;
-        warning_bars: number;
-        excluded_bars: number;
-        invalid_bars: number;
-        first_bar: string | null;
-        last_bar: string | null;
+        instrumentsWithValidBars: number;
+        okBars: number;
+        warningBars: number;
+        excludedBars: number;
+        invalidBars: number;
+        firstBar: string | null;
+        lastBar: string | null;
       }>;
       instruments: Array<{
         secid: string;
         timeframe: '1d' | '1h';
         bars: number;
-        ok_bars: number;
-        warning_bars: number;
-        excluded_bars: number;
-        invalid_bars: number;
+        okBars: number;
+        warningBars: number;
+        excludedBars: number;
+        invalidBars: number;
       }>;
     }>('/api/data/history-coverage');
 
@@ -481,10 +481,9 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
       const summary = response.data.summaries.find(row => row.timeframe === timeframe);
       assert.ok(summary, `Missing ${timeframe} summary`);
       const rows = response.data.instruments.filter(row => row.timeframe === timeframe);
-      assert.equal(rows.length * 1, response.data.instruments.filter(row => row.timeframe === timeframe).length);
       assert.equal(rows.reduce((total, row) => total + row.bars, 0), summary.bars);
       assert.ok(rows.every(row => row.bars >= 0));
-      assert.ok(rows.every(row => row.ok_bars + row.warning_bars + row.excluded_bars <= row.bars));
+      assert.ok(rows.every(row => row.okBars + row.warningBars + row.excludedBars <= row.bars));
     }
 
     assert.ok(response.data.instruments.some(row => row.timeframe === '1h' && row.bars === 0) ||
