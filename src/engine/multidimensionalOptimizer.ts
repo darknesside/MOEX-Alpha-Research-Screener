@@ -101,7 +101,14 @@ function sampleDimension(dimension: OptimizerDimension, unit: number): unknown {
   return Number(Math.max(min, Math.min(max, rounded)).toPrecision(10));
 }
 
-function normalizeInactiveRiskParameters(params: StrategyParamSchema, base: StrategyParamSchema): StrategyParamSchema {\n  const normalized = { ...params };\n  if (normalized.stopLossMode === 'none') normalized.stopLossValue = base.stopLossValue ?? 2;\n  if (normalized.takeProfitMode === 'none') normalized.takeProfitValue = base.takeProfitValue ?? 3;\n  return normalized;\n}\n\nfunction candidateKey(params: StrategyParamSchema): string {
+function normalizeInactiveRiskParameters(params: StrategyParamSchema, base: StrategyParamSchema): StrategyParamSchema {
+  const normalized = { ...params };
+  if (normalized.stopLossMode === 'none') normalized.stopLossValue = base.stopLossValue ?? 2;
+  if (normalized.takeProfitMode === 'none') normalized.takeProfitValue = base.takeProfitValue ?? 3;
+  return normalized;
+}
+
+function candidateKey(params: StrategyParamSchema): string {
   const sorted = Object.entries(params).sort(([a], [b]) => a.localeCompare(b));
   return sorted.map(([key, value]) => `${key}=${stableValue(value)}`).join('|');
 }
@@ -130,7 +137,8 @@ export function generateBroadOptimizerCandidates(
       (params as unknown as Record<string, unknown>)[dimension.key] = value;
     });
     if (strategyCode === 'H4') params.allowUnverifiedPitResearch = true;
-    const key = candidateKey(params);
+    const effectiveParams = normalizeInactiveRiskParameters(params, baseParams);
+    const key = candidateKey(effectiveParams);
     if (!seen.has(key)) {
       seen.add(key);
       candidates.push({ candidateKey: key, ordinal: ordinal++, phase: 'BROAD', params: effectiveParams });
@@ -165,9 +173,10 @@ export function generateRefinementCandidates(
   const centers: StrategyParamSchema[] = [];
   for (const item of ranked) {
     const candidate = item.candidate.params;
-    const distinct = centers.every((center) => dimensions.some((dimension) =>
-      stableValue((center as unknown as Record<string, unknown>)[dimension.key]) !== stableValue((candidate as Record<string, unknown>)[dimension.key])
-    ));
+    const requiredDifferences = Math.max(1, Math.ceil(dimensions.length * 0.25));
+    const distinct = centers.every((center) => dimensions.filter((dimension) =>
+      stableValue((center as unknown as Record<string, unknown>)[dimension.key]) !== stableValue((candidate as unknown as Record<string, unknown>)[dimension.key])
+    ).length >= requiredDifferences);
     if (distinct) centers.push(candidate);
     if (centers.length >= Math.min(12, Math.max(3, Math.ceil(Math.sqrt(count))))) break;
   }
@@ -182,7 +191,7 @@ export function generateRefinementCandidates(
     const index = Math.max(1, seed + attempts + 1);
     dimensions.forEach((dimension, dimensionIndex) => {
       if (dimension.kind !== 'number') return;
-      const centerValue = Number((center as Record<string, unknown>)[dimension.key]);
+      const centerValue = Number((center as unknown as Record<string, unknown>)[dimension.key]);
       const radius = (dimension.max - dimension.min) * 0.2;
       const low = Math.max(dimension.min, centerValue - radius);
       const high = Math.min(dimension.max, centerValue + radius);
@@ -195,7 +204,8 @@ export function generateRefinementCandidates(
       (params as unknown as Record<string, unknown>)[dimension.key] = Number(Math.max(low, Math.min(high, value)).toPrecision(10));
     });
     if (strategyCode === 'H4') params.allowUnverifiedPitResearch = true;
-    const key = candidateKey(params);
+    const effectiveParams = normalizeInactiveRiskParameters(params, baseParams);
+    const key = candidateKey(effectiveParams);
     if (!seen.has(key)) {
       seen.add(key);
       results.push({ candidateKey: key, ordinal: results.length, phase: 'REFINEMENT', params: effectiveParams });
