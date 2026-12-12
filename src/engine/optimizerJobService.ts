@@ -198,14 +198,12 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
       .returning({ id: optimizerRuns.id });
     if (!startedRun) return;
 
-    const broadExisting = await db.select().from(optimizerCandidates)
-      .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.phase, 'BROAD')));
-    if (broadExisting.length === 0) {
-      const broad = generateBroadOptimizerCandidates(base.strategyCode, base.params, request.broadCandidateCount ?? 1000);
-      await persistCandidates(runId, broad);
-      await updateRunProgress(runId, 'BROAD');
-    }
-    const broadScores = await processPhase(runId, base, 'BROAD', dataset);
+    // Regenerate the deterministic broad set on every resume. Upsert-by-key fills
+    // any batch that may have been interrupted without touching completed outcomes.
+    const broad = generateBroadOptimizerCandidates(base.strategyCode, base.params, request.broadCandidateCount ?? 1000);
+    await persistCandidates(runId, broad);
+    await updateRunProgress(runId, 'BROAD');
+    await processPhase(runId, base, 'BROAD', dataset);
     const [afterBroad] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
     if (!afterBroad || afterBroad.status !== 'RUNNING') return;
 
@@ -226,11 +224,11 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
         walkForwardScore: Number(diagnostic.score?.walkForwardScore ?? -10),
       };
     });
-    const refinementExisting = await db.select().from(optimizerCandidates)
-      .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.phase, 'REFINEMENT')));
-    if ((request.refinementCandidateCount ?? 0) > 0 && refinementExisting.length === 0) {
+    if ((request.refinementCandidateCount ?? 0) > 0) {
+      // Refinement is deterministic from the complete persisted broad score set;
+      // repeating this after interruption only inserts missing candidate keys.
       const refinement = generateRefinementCandidates(
-        base.strategyCode, base.params, broadScores.length ? broadScores : savedScores,
+        base.strategyCode, base.params, savedScores,
         broadCandidates, request.refinementCandidateCount ?? 500,
       );
       await persistCandidates(runId, refinement);
