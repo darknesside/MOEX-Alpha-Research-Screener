@@ -896,7 +896,7 @@ export function BacktestLabView({
                         {candidate.testMetrics ? (candidate.diagnostics?.finalTest?.recommendedStatus ?? 'TEST рассчитан') : candidate.diagnostics?.finalistSelected ? (candidate.diagnostics?.finalTestFailed ? 'Ошибка TEST' : 'Ожидает TEST') : 'Не проверялся (не финалист)'}
                         {candidate.diagnostics?.finalTest?.activationAllowed === false ? ' · активация запрещена' : ''}
                         {candidate.diagnostics?.finalTest?.confirmationChecklist && Object.entries(candidate.diagnostics.finalTest.confirmationChecklist).some(([, passed]) => passed === false) && (
-                          <div className="text-[9px] text-amber-700">Не пройдены: {Object.entries(candidate.diagnostics.finalTest.confirmationChecklist).filter(([, passed]) => passed === false).map(([key]) => ({ noOverfittingGap: 'разрыв TRAIN/TEST', noSingleYearDependency: 'зависимость от одного года', survivesBestTradeRemoval: 'устойчивость без лучшей сделки' }[key] ?? key)).join(', ')}</div>
+                          <div className="text-[9px] text-amber-700">Не пройдены: {Object.entries(candidate.diagnostics.finalTest.confirmationChecklist).filter(([, passed]) => passed === false).map(([key]) => (({ noOverfittingGap: 'разрыв TRAIN/TEST', noSingleYearDependency: 'зависимость от одного года', survivesBestTradeRemoval: 'устойчивость без лучшей сделки' } as Record<string, string>)[key] ?? key)).join(', ')}</div>
                         )}
                       </td>
                       <td className="p-2 text-rose-700">{candidate.errorMessage ?? candidate.exclusionReason ?? '—'}</td>
