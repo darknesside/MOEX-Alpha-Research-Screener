@@ -127,10 +127,13 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     ? input.referenceNotionalRub
     : 500_000;
   const params = input.paramsSnapshot;
-  const atrBars = input.strategyCode === 'H7' && input.pairBars.length >= 15
-    ? input.pairBars
-    : input.primaryBars;
-  const atrPct = calculateRiskPlanAtrPct(atrBars);
+  const primaryAtrPct = calculateRiskPlanAtrPct(input.primaryBars);
+  const pairAtrPct = input.strategyCode === 'H7'
+    ? calculateRiskPlanAtrPct(input.pairBars)
+    : null;
+  const atrPct = primaryAtrPct !== null && pairAtrPct !== null
+    ? (primaryAtrPct + pairAtrPct) / 2
+    : primaryAtrPct ?? pairAtrPct;
   const stopLossPct = resolveRiskPct(params.stopLossMode, params.stopLossValue, atrPct);
   const takeProfitPct = resolveRiskPct(params.takeProfitMode, params.takeProfitValue, atrPct);
 
