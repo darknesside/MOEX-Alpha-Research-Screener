@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   applyAutoOptimizerPhaseParams,
   getAutoOptimizerAllowedAxes,
-  getAutoOptimizerBlockReason,
   getAutoOptimizerCandidateCount,
   getAutoOptimizerDeploymentBlockReason,
   getAutoOptimizerPhases,
@@ -68,28 +67,19 @@ describe('Strategy-aware automatic optimizer profiles', () => {
     assert.equal(getAutoOptimizerAllowedAxes('H2').has('takeProfitValue'), true);
   });
 
-  it('does not silently enable H4 research on unversioned PIT data', () => {
-    const reason = getAutoOptimizerBlockReason('H4', {
-      lookbackDays: 180,
-      zScoreThreshold: 1.7,
-      holdingDays: 5,
-      minTurnoverRub: 300_000_000,
-      allowUnverifiedPitResearch: false,
-    });
-    assert.ok(reason?.includes('H4'));
-    assert.equal(getAutoOptimizerBlockReason('H4', {
-      lookbackDays: 180,
-      zScoreThreshold: 1.7,
-      holdingDays: 5,
-      minTurnoverRub: 300_000_000,
-      allowUnverifiedPitResearch: true,
-    }), null);
-    assert.equal(getAutoOptimizerBlockReason('H2', {
-      lookbackDays: 40,
-      zScoreThreshold: 1.8,
-      holdingDays: 5,
-      minTurnoverRub: 300_000_000,
-    }), null);
+  it('includes H4 automatically in research sweeps while permanently blocking deployment', () => {
+    assert.equal(getAutoOptimizerCandidateCount('H4'), 18);
+    assert.match(
+      getAutoOptimizerDeploymentBlockReason('H4', {
+        trainTradesCount: 20,
+        trainNetReturnPct: 4,
+        testTradesCount: 12,
+        testNetReturnPct: 2,
+        testSharpe: 0.8,
+        isOverfit: false,
+      }) ?? '',
+      /PIT/
+    );
   });
 
   it('blocks activation when TRAIN or independent TEST evidence is weak and always keeps H4 research-only', () => {
