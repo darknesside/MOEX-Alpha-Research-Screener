@@ -628,7 +628,7 @@ export function evaluateSignalsWithStats(
         const peZ = (impliedPeToday - meanPe) / sdPe;
 
         zScoreEvaluatedCount++;
-        diagnosticObservations.push({ strategyCode: 'H4', secid: inst.secid, pairSecid: `PIT(${latestPit.reportPeriod})`, date: dateStr, metricName: 'Z-score P/E (Point-in-Time)', value: peZ, transform: 'absolute' });
+        diagnosticObservations.push({ strategyCode: 'H4', secid: inst.secid, pairSecid: `PIT(${latestPit.reportPeriod})`, date: dateStr, metricName: 'Z-score P/E (Point-in-Time)', value: peZ, transform: 'lower_tail' });
         if (peZ <= -zThresh && latestPit.fcfYield > 5 && latestPit.debtEbitda < 2.8) {
           thresholdPassedCount++;
           const strength = Math.min(95, Math.round(48 + (Math.abs(peZ) - zThresh) * 22));
