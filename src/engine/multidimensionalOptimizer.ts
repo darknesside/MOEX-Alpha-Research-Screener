@@ -113,6 +113,7 @@ function normalizeInactiveRiskParameters(params: StrategyParamSchema, base: Stra
   const normalized = { ...params };
   if (normalized.stopLossMode === 'none') normalized.stopLossValue = base.stopLossValue ?? 2;
   if (normalized.takeProfitMode === 'none') normalized.takeProfitValue = base.takeProfitValue ?? 3;
+  if (!normalized.useRegimeFilter) normalized.maxRviThreshold = base.maxRviThreshold ?? 40;
   return normalized;
 }
 
