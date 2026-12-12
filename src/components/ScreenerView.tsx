@@ -845,14 +845,14 @@ export function ScreenerView({
           </label>
 
           <label className="block">
-            <span className="text-slate-500 block mb-1">Сила / Горизонт</span>
+            <span className="text-slate-500 block mb-1">Перцентиль / Горизонт</span>
             <div className="flex gap-1">
               <select
                 value={minStrength}
                 onChange={(e) => setMinStrength(Number(e.target.value))}
                 className="w-1/2 border border-slate-300 rounded px-1.5 py-1.5 bg-white text-slate-800 font-mono"
               >
-                <option value={0}>Сила ≥0</option>
+                <option value={0}>Любой</option>
                 <option value={55}>≥55</option>
                 <option value={65}>≥65</option>
                 <option value={75}>≥75</option>
@@ -956,7 +956,7 @@ export function ScreenerView({
                   <th className="text-left py-2.5 px-3 font-medium">Инструмент</th>
                   <th className="text-left py-2.5 px-3 font-medium">Стратегия</th>
                   <th className="text-left py-2.5 px-3 font-medium">Напр.</th>
-                  <th className="text-right py-2.5 px-3 font-medium">Сила</th>
+                  <th className="text-right py-2.5 px-3 font-medium">Перцентиль</th>
                   <th className="text-right py-2.5 px-3 font-medium">Отклонение</th>
                   <th className="text-right py-2.5 px-3 font-medium">Закрытие</th>
                   <th className="text-center py-2.5 px-3 font-medium">Вход / Горизонт</th>
