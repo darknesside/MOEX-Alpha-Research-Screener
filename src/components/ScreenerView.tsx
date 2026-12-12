@@ -152,6 +152,16 @@ export interface H1DividendContractDiagnostic {
   status: string;
 }
 
+export interface InstrumentCoverageItem {
+  key: string; secid: string; pairSecid: string | null; name: string; evaluated: boolean;
+  reasonCode: string | null; reason: string | null;
+}
+export interface StrategyCoverage {
+  strategyCode: string; universeCount: number; evaluatedCount: number; excludedCount: number;
+  signalCount: number; exclusionReasonCounts: Record<string, number>;
+  exclusions: InstrumentCoverageItem[]; countRule: string;
+}
+
 export interface ScreenerDiagnostics {
   signalDate: string;
   generatedAt: string;
@@ -163,6 +173,7 @@ export interface ScreenerDiagnostics {
     brokerBorrowSpreadPct: number;
   };
   strategies: ScreenerFunnelRow[];
+  instrumentCoverage?: StrategyCoverage[];
   h4EarningsSensitivity?: {
     methodology: string;
     asOfDate: string;
@@ -482,6 +493,47 @@ export function ScreenerView({
               <p className="text-[11px] text-slate-500">
                 Счётчики показывают причины отсева на текущей дате, а не независимые доли: один кандидат прекращает проверку на первом непройденном фильтре. Для закрытых гипотез диагностика не строится.
               </p>
+              {diagnostics.instrumentCoverage && (
+                <details className="mt-4 border-t border-slate-200 pt-4">
+                  <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+                    Покрытие инструментов H1–H7 · полный список исключений
+                  </summary>
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    Для каждой гипотезы: вселенная = оценено + исключено. Каждый объект получает ровно одну первичную причину исключения; остальные фильтры остаются в воронке выше. «Оценено» означает, что объект дошёл до расчёта модели, а не что по нему обязательно появился сигнал.
+                  </p>
+                  <div className="mt-3 space-y-4">
+                    {diagnostics.instrumentCoverage.map((row) => (
+                      <div key={row.strategyCode}>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                          <span className="font-semibold text-slate-800">{row.strategyCode}</span>
+                          <span>Вселенная: <b>{row.universeCount}</b></span>
+                          <span>Оценено: <b className="text-emerald-700">{row.evaluatedCount}</b></span>
+                          <span>Исключено: <b>{row.excludedCount}</b></span>
+                          <span>Сигналы: <b>{row.signalCount}</b></span>
+                        </div>
+                        {row.exclusions.length > 0 ? (
+                          <div className="mt-2 overflow-x-auto">
+                            <table className="w-full min-w-[560px] text-xs text-left">
+                              <thead className="text-slate-500 border-b border-slate-200">
+                                <tr><th className="py-1.5 pr-3">Инструмент / пара</th><th className="py-1.5 pr-3">Код причины</th><th className="py-1.5">Почему исключён</th></tr>
+                              </thead>
+                              <tbody>
+                                {row.exclusions.map((item) => (
+                                  <tr key={item.key} className="border-b border-slate-100 last:border-0">
+                                    <td className="py-1.5 pr-3 font-mono">{item.name}</td>
+                                    <td className="py-1.5 pr-3 text-slate-600">{item.reasonCode}</td>
+                                    <td className="py-1.5 text-slate-600">{item.reason}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : <p className="mt-1 text-xs text-slate-500">Исключений нет.</p>}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
               {diagnostics.h4EarningsSensitivity && (
                 <div className="mt-5 border-t border-slate-200 pt-4 space-y-3">
                   <div>
