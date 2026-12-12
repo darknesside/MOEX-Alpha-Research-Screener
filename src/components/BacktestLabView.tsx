@@ -449,6 +449,7 @@ export function BacktestLabView({
         `Проверено ${completedCandidates} комбинаций. Выбранные параметры отобраны только по TRAIN; TEST/OOS использован исключительно для последующей независимой оценки.`
       );
       // Persist a full backtest with the selected configuration and account for every tried candidate in DSR.
+      setAutoGridPhase(3);
       await executeBacktest(true, candidateParams, totalCandidates);
     } catch (err) {
       setAutoGridError(err instanceof Error ? err.message : 'Ошибка автоматического перебора параметров');
@@ -1274,6 +1275,10 @@ export function BacktestLabView({
                 <option value="lookbackDays">Окно (д)</option>
                 <option value="stopLossValue">Stop-Loss</option>
                 <option value="takeProfitValue">Take-Profit</option>
+                <option value="bbPeriod">Период Bollinger</option>
+                <option value="bbStdDev">Множитель Bollinger</option>
+                <option value="turnoverRatioThreshold">Порог оборота</option>
+                <option value="consecutiveDays">Дней подряд</option>
               </select>
               <label>
                 <span className="text-slate-500 block mb-0.5">От</span>
