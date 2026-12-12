@@ -51,7 +51,7 @@ describe('signal risk plan', () => {
 
   it('reverses price levels for Short positions', () => {
     const plan = buildSignalRiskPlan({ ...base, direction: 'Short' });
-    expect(plan.status).toBe('READY');
+    assert.equal(plan.status, 'READY');
     assert.ok(plan.stopLossPrice! > 100);
     assert.ok(plan.takeProfitPrice! < 100);
   });
@@ -69,8 +69,8 @@ describe('signal risk plan', () => {
         futLotSize: 100,
       },
     });
-    expect(plan.status).toBe('READY');
-    expect(plan.primaryQuantity).toBe(5000);
+    assert.equal(plan.status, 'READY');
+    assert.equal(plan.primaryQuantity, 5000);
     assert.equal(plan.pairQuantity, 50);
     assert.equal(plan.primaryDirection, 'Long');
     assert.equal(plan.pairDirection, 'Short');
@@ -89,14 +89,14 @@ describe('signal risk plan', () => {
       paramsSnapshot: { ...base.paramsSnapshot, hedgeRatio: 2, legBPrice: 50 },
       pairBars: bars(50),
     });
-    expect(plan.status).toBe('READY');
+    assert.equal(plan.status, 'READY');
     assert.equal(plan.primaryQuantity! % 10, 0);
     assert.equal(plan.pairQuantity! % 10, 0);
     assert.ok(plan.primaryNotionalRub! > 0);
     assert.ok(plan.pairNotionalRub! > plan.primaryNotionalRub!);
     assert.equal(plan.primaryDirection, 'Short');
     assert.equal(plan.pairDirection, 'Long');
-    expect(plan.stopLossPrice).toBeNull();
+    assert.equal(plan.stopLossPrice, null);
   });
 
   it('does not fabricate a plan when ATR or stop/target parameters are missing', () => {
