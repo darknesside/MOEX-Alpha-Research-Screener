@@ -14,7 +14,6 @@ export type OptimizerDimension =
 
 const COMMON_DIMENSIONS: readonly OptimizerDimension[] = [
   { key: 'lookbackDays', kind: 'number', min: 15, max: 120, step: 5 },
-  { key: 'zScoreThreshold', kind: 'number', min: 0.8, max: 3.5, step: 0.05 },
   { key: 'holdingDays', kind: 'number', min: 1, max: 20, step: 1 },
   { key: 'minTurnoverRub', kind: 'number', min: 50_000_000, max: 2_000_000_000, scale: 'log' },
   { key: 'allowShort', kind: 'boolean' },
@@ -31,10 +30,16 @@ const COMMON_DIMENSIONS: readonly OptimizerDimension[] = [
 ];
 
 const STRATEGY_DIMENSIONS: Record<string, readonly OptimizerDimension[]> = {
-  H1: [],
-  H2: [{ key: 'benchmarkMode', kind: 'category', values: ['sector_index', 'equal_weight_basket', 'turnover_weighted_basket', 'cap_weight_basket'] }],
-  H3: [{ key: 'factorCode', kind: 'category', values: ['AUTO_EXPORT', 'BRENT', 'NATGAS', 'GOLD', 'PALLADIUM', 'ALUMINUM', 'COPPER'] }],
-  H4: [],
+  H1: [{ key: 'zScoreThreshold', kind: 'number', min: 0.8, max: 3.5, step: 0.05 }],
+  H2: [
+    { key: 'zScoreThreshold', kind: 'number', min: 0.8, max: 3.5, step: 0.05 },
+    { key: 'benchmarkMode', kind: 'category', values: ['sector_index', 'equal_weight_basket', 'turnover_weighted_basket'] },
+  ],
+  H3: [
+    { key: 'zScoreThreshold', kind: 'number', min: 0.8, max: 3.5, step: 0.05 },
+    { key: 'factorCode', kind: 'category', values: ['AUTO_EXPORT', 'BRENT', 'NATGAS', 'GOLD', 'PALLADIUM', 'ALUMINUM', 'COPPER'] },
+  ],
+  H4: [{ key: 'zScoreThreshold', kind: 'number', min: 0.8, max: 3.5, step: 0.05 }],
   H5: [
     { key: 'bbPeriod', kind: 'number', min: 8, max: 60, step: 2 },
     { key: 'bbStdDev', kind: 'number', min: 1, max: 3.5, step: 0.1 },
@@ -43,7 +48,10 @@ const STRATEGY_DIMENSIONS: Record<string, readonly OptimizerDimension[]> = {
     { key: 'turnoverRatioThreshold', kind: 'number', min: 1.05, max: 4, step: 0.05 },
     { key: 'consecutiveDays', kind: 'number', min: 1, max: 10, step: 1 },
   ],
-  H7: [{ key: 'pairUniverse', kind: 'category', values: ['ord_pref', 'sector_peers', 'all'] }],
+  H7: [
+    { key: 'zScoreThreshold', kind: 'number', min: 0.8, max: 3.5, step: 0.05 },
+    { key: 'pairUniverse', kind: 'category', values: ['ord_pref', 'sector_peers', 'all'] },
+  ],
 };
 
 const HALTON_PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79];
