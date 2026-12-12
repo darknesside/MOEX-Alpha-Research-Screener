@@ -193,8 +193,10 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     const base = request.baseRequest;
     await ensureMarketRepositorySeeded();
     const dataset = await loadMarketDataset();
-    await db.update(optimizerRuns).set({ status: 'RUNNING', errorMessage: null, heartbeatAt: new Date(), updatedAt: new Date() })
-      .where(eq(optimizerRuns.id, runId));
+    const [startedRun] = await db.update(optimizerRuns).set({ status: 'RUNNING', errorMessage: null, heartbeatAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(optimizerRuns.id, runId), inArray(optimizerRuns.status, ['QUEUED', 'RUNNING'])))
+      .returning({ id: optimizerRuns.id });
+    if (!startedRun) return;
 
     const broadExisting = await db.select().from(optimizerCandidates)
       .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.phase, 'BROAD')));
