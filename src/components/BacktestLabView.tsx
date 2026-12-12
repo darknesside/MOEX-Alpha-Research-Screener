@@ -319,7 +319,7 @@ export function BacktestLabView({
     const requestedParams = overrideParams ?? params;
     const effectiveParams: StrategyParamSchema = {
       ...requestedParams,
-      // Unversioned Smart-Lab PIT data is research-only; never carry this opt-in to other strategies.
+      // Allow unversioned Smart-Lab PIT only for H4 research; never pass the flag to other strategies.
       allowUnverifiedPitResearch:
         strategyCode === 'H4',
     };
