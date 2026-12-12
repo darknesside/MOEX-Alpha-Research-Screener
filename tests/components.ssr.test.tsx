@@ -69,8 +69,6 @@ describe('SSR-рендеринг UI-компонентов на русском �
         onRefresh={() => {}}
         onSelectSignal={() => {}}
         onNavigateToBacktest={() => {}}
-        includeArchivedStrategies={false}
-        onChangeIncludeArchivedStrategies={() => {}}
       />
     );
     assert.ok(emptyScreenerHtml.includes('строгих сигналов'));
@@ -115,11 +113,10 @@ describe('SSR-рендеринг UI-компонентов на русском �
         refreshing={false}
         onRefresh={() => {}}
         onSelectSignal={() => {}}
-        includeArchivedStrategies={true}
-        onChangeIncludeArchivedStrategies={() => {}}
       />
     );
     assert.ok(screenerHtml.includes('SBER'));
+    assert.ok(screenerHtml.includes('Все гипотезы H1–H7 оцениваются ежедневно'));
     assert.ok(screenerHtml.includes('Сбербанк'));
     assert.ok(screenerHtml.includes('Исследовательские стратегии'));
     assert.ok(screenerHtml.includes('Исследовательский сигнал'));
