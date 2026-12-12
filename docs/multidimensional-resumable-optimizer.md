@@ -9,7 +9,7 @@ Replace the current sequential pair of 3x3 grids with a durable, strategy-aware,
 1. Search every material parameter actually consumed by the selected strategy. Never include inert or irrelevant dimensions.
 2. Start with broad deterministic coverage, then refine promising TRAIN regions. The candidate generator and all phase boundaries must be deterministic and versioned.
 3. Rank candidates using TRAIN and purged/embargoed Walk-Forward folds only. TEST is a sealed holdout: it is evaluated only after the search and refinement plan are frozen, and its values must never influence candidate generation, ranking, pruning, or resume decisions.
-4. Use the same realistic execution assumptions for every candidate: broker commissions, exchange/FORTS fees, liquidity-aware slippage/market impact, funding/borrow, and liquidity/ADV participation limits. Persist the complete assumptions with the run.
+4. Use the same execution assumptions for every candidate: 3.45 bp broker commission per side, 3 bp fixed slippage per side, RUB 1.5 FORTS fee per futures contract, CBR historical funding plus 2.5% annual borrow spread, and a 10 bp square-root impact coefficient for capacity diagnostics. Turnover filters and capacity/impact diagnostics remain explicit; do not describe them as a hard per-order ADV participation cap unless the engine enforces one.
 5. Persist every candidate, including failures, exclusions, zero-trade and losing outcomes, plus error/diagnostic details.
 6. Persist run state and candidate checkpoints server-side. A restarted process must be able to resume a run without recomputing completed candidates. Progress must expose phase, completed/total, throughput, elapsed time and ETA.
 7. Parameter selection never implies deployment. H4 is always research-only while PIT history is not revision-versioned. No candidate is auto-activated; existing explicit deployment validation remains a separate action.
@@ -27,7 +27,7 @@ Introduce optimizer-run and optimizer-candidate persistence separate from ordina
 - candidate identity and deterministic parameter hash, phase, params, status, TRAIN/WF metrics and diagnostics, optional TEST metrics populated only in the final holdout phase, error/exclusion reason, duration;
 - unique constraints on (run_id, candidate_key) make retries idempotent.
 
-Run states: QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED. Candidate states: PENDING, RUNNING, COMPLETED, EXCLUDED, FAILED. A lease/heartbeat prevents two workers from evaluating the same run concurrently. On restart, expired RUNNING candidates return to PENDING; completed candidates are never repeated.
+Run states: QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED. Candidate states: PENDING, RUNNING, COMPLETED, EXCLUDED, FAILED. Heartbeat recovery returns interrupted RUNNING candidates to PENDING. Candidate claims are guarded by a database transaction; the current worker lifecycle is designed for the local single-process deployment and still needs multi-instance/final-TEST concurrency validation.
 
 ## Statistical selection
 
@@ -54,13 +54,13 @@ Candidate execution must preserve the existing backtest accounting. Do not fabri
 
 ## Acceptance tests
 
-1. Every H1-H7 parameter-space definition references only parameters consumed by that strategy; categorical and boolean dimensions are type-safe.
+1. Every H1-H7 parameter-space definition references only parameters consumed and correctly executed by that strategy; H7 pair SL/TP dimensions remain excluded until joint OHLC execution is validated.
 2. Candidate generation is deterministic for the same run seed/version and produces no duplicate parameter hashes.
 3. Broad search and refinement never read TEST metrics; tests should use a TEST poison fixture that throws if accessed during selection.
 4. Walk-Forward folds are inside TRAIN and obey purge/embargo boundaries.
 5. All candidates, including losses, zero-trade, excluded and failed attempts, are persisted exactly once.
 6. Resume after interruption skips completed candidates and requeues only expired/incomplete work.
-7. Concurrent workers cannot claim the same candidate.
+7. Concurrent workers cannot claim the same candidate, and finalist TEST execution is idempotent across restarts.
 8. Progress counters and ETA are monotonic and consistent with persisted candidate states.
 9. Costs and liquidity constraints are identical across candidates and included in the run fingerprint.
 10. H4 cannot be activated by the optimizer under any outcome; no strategy parameters are activated automatically.
