@@ -28,7 +28,6 @@ import { validateH7ResearchUniverse } from './h7ResearchValidation.ts';
 import { validateH1DividendFairBasis } from './h1DividendFairValue.ts';
 import { validateH4EarningsSensitivity } from './h4EarningsSensitivity.ts';
 import { calcTradeExecutionCosts, computeTradeBorrowFraction } from './tradeAccounting.ts';
-import { getScreenerSettings } from './screenerSettings.ts';
 
 
 /** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
@@ -110,7 +109,10 @@ export function shouldEvaluateScreenerStrategy(
   strategy: { isClosed: boolean; status: string },
   includeArchivedStrategies: boolean
 ): boolean {
-  return includeArchivedStrategies || !isResearchOnlyStrategy(strategy);
+  // H1–H7 are a permanent research universe: lifecycle labels must never suppress evaluation.
+  void strategy;
+  void includeArchivedStrategies;
+  return true;
 }
 
 export function resolveScreenerVerificationStatus(
@@ -162,7 +164,6 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       18.0,
       2.5
     );
-    const { includeArchivedStrategies } = await getScreenerSettings();
     const generatedRows: Array<typeof screenerSignals.$inferInsert> = [];
     const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; temporalGapFilteredCount: number; staleFxObservationCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; strategyOosMeanNetReturnPct: number; oosTickerValidatedCount: number; positiveOosTickerCount: number; signalsWithPositiveOosEvidence: number }> = [];
 
@@ -267,7 +268,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         }
       }
 
-      if (!shouldEvaluateScreenerStrategy(strat, includeArchivedStrategies)) continue;
+      if (!shouldEvaluateScreenerStrategy(strat, true)) continue;
 
       // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening.
       // Keep the full filter funnel so "zero signals" can be explained rather than guessed.
