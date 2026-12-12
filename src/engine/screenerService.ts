@@ -284,6 +284,13 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         evaluateSignalsWithStats(dataset, strat.code, params, date).diagnosticObservations
       );
       const currentDiagnostics = evaluation.diagnosticObservations;
+      const historicalDiagnosticValues = historicalDiagnostics.map(({ date, value }) => ({ date, value }));
+      const currentDiagnosticByKey = new Map(
+        currentDiagnostics.map((item) => [
+          `${item.strategyCode}\u0000${item.secid}\u0000${item.pairSecid ?? ''}`,
+          item,
+        ])
+      );
       const validatedOosTickers = (histBt.testTickerBreakdown ?? []).filter((stat) => stat.tradesCount >= 5);
       const positiveOosTickers = validatedOosTickers.filter((stat) => stat.meanTradeReturnPct > 0);
       const signalsWithPositiveOosEvidence = rawSignals.filter((signal) => {
@@ -318,17 +325,13 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       });
 
       for (const sig of rawSignals) {
-        const currentDiagnostic = currentDiagnostics.find((item) =>
-          item.secid === sig.secid &&
-          item.pairSecid === sig.pairSecid &&
-          item.strategyCode === sig.strategyCode
+        const currentDiagnostic = currentDiagnosticByKey.get(
+          `${sig.strategyCode}\u0000${sig.secid}\u0000${sig.pairSecid ?? ''}`
         );
         const strengthCalibration = currentDiagnostic
           ? calculateHistoricalExtremenessPercentile(
               currentDiagnostic.value,
-              historicalDiagnostics
-                .filter((item) => item.strategyCode === sig.strategyCode)
-                .map((item) => ({ date: item.date, value: item.value })),
+              historicalDiagnosticValues,
               latestDate,
               100,
               currentDiagnostic.transform
