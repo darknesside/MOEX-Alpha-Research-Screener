@@ -167,11 +167,13 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       2.5
     );
     const generatedRows: Array<typeof screenerSignals.$inferInsert> = [];
-    const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; temporalGapFilteredCount: number; staleFxObservationCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; strategyOosMeanNetReturnPct: number; oosTickerValidatedCount: number; positiveOosTickerCount: number; signalsWithPositiveOosEvidence: number }> = [];
+    const funnelRows: Array<{ strategyCode: string; strategyName: string; candidateCount: number; validDataCount: number; insufficientHistoryCount: number; dividendFilteredCount: number; atrFilteredCount: number; liquidityFilteredCount: number; modelDataFilteredCount: number; temporalGapFilteredCount: number; staleFxObservationCount: number; correlationFilteredCount: number; regimeFilteredCount: number; zScoreEvaluatedCount: number; thresholdPassedCount: number; signalsGenerated: number; oosTrades: number; strategyOosMeanNetReturnPct: number; oosTickerValidatedCount: number; positiveOosTickerCount: number; signalsWithPositiveOosEvidence: number; timingMs: { baselineBacktest: number; currentSignalEvaluation: number; historicalStrengthCalibration: number; other: number; total: number } }> = [];
 
     // Ensure ALL hypotheses H1..H7 (including archived H5/H6) have real baseline runs saved on real MOEX history
     for (const strat of dataset.strategiesList) {
+      const strategyStartedAt = performance.now();
       const params = strat.defaultParams as StrategyParamSchema;
+      const backtestStartedAt = performance.now();
       const histBt: BacktestOutput = runBacktestOnDataset(dataset, {
         strategyCode: strat.code,
         params,
@@ -188,6 +190,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         slippageModel: 'liquidity',
         slippageBps: 3.0,
       });
+      const baselineBacktestMs = performance.now() - backtestStartedAt;
 
       const researchOnly = isResearchOnlyStrategy(strat);
       const recommendedStatus = researchOnly ? strat.recommendedStatus : histBt.recommendedStatus;
@@ -274,7 +277,9 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
 
       // Strictly emit signals meeting strategy zScoreThreshold — no artificial threshold softening.
       // Keep the full filter funnel so "zero signals" can be explained rather than guessed.
+      const currentEvaluationStartedAt = performance.now();
       const evaluation = evaluateSignalsWithStats(dataset, strat.code, params, latestDate);
+      const currentSignalEvaluationMs = performance.now() - currentEvaluationStartedAt;
       const rawSignals = evaluation.signals;
 
       // Calibrate against valid pre-threshold diagnostics from prior sessions, not
@@ -283,9 +288,11 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
       const strengthReferenceDates = dataset.allDates
         .filter((date) => date < latestDate)
         .slice(-252);
+      const strengthCalibrationStartedAt = performance.now();
       const historicalDiagnostics = strengthReferenceDates.flatMap((date) =>
         evaluateSignalsWithStats(dataset, strat.code, params, date).diagnosticObservations
       );
+      const historicalStrengthCalibrationMs = performance.now() - strengthCalibrationStartedAt;
       const currentDiagnostics = evaluation.diagnosticObservations;
       const historicalDiagnosticValues = historicalDiagnostics.map(({ date, value }) => ({ date, value }));
       const currentDiagnosticByKey = new Map(
@@ -303,8 +310,17 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         const stat = validatedOosTickers.find((item) => item.secid === key);
         return stat !== undefined && stat.meanTradeReturnPct > 0;
       }).length;
+      const strategyTotalMs = performance.now() - strategyStartedAt;
+      const measuredPhaseMs = baselineBacktestMs + currentSignalEvaluationMs + historicalStrengthCalibrationMs;
       funnelRows.push({
         strategyCode: strat.code,
+        timingMs: {
+          baselineBacktest: Number(baselineBacktestMs.toFixed(1)),
+          currentSignalEvaluation: Number(currentSignalEvaluationMs.toFixed(1)),
+          historicalStrengthCalibration: Number(historicalStrengthCalibrationMs.toFixed(1)),
+          other: Number(Math.max(0, strategyTotalMs - measuredPhaseMs).toFixed(1)),
+          total: Number(strategyTotalMs.toFixed(1)),
+        },
         strategyName: strat.name,
         candidateCount: evaluation.candidateCount,
         validDataCount: evaluation.validDataCount,
