@@ -51,7 +51,7 @@ interface DurableOptimizerCandidate {
 interface DurableOptimizerRun {
   id: number; runCode: string; strategyCode: string; status: string; currentPhase: string;
   totalCandidates: number; completedCandidates: number;
-  progress?: { completed: number; total: number; pending: number; percent: number; elapsedMs: number; candidatesPerSecond: number; etaMs: number | null };
+  progress?: { completed: number; total: number; pending: number; finalTestCompleted: number; finalTestTotal: number; percent: number; elapsedMs: number; candidatesPerSecond: number; etaMs: number | null };
   candidates?: DurableOptimizerCandidate[];
 }
 interface StrategyStatusHistoryRow {
