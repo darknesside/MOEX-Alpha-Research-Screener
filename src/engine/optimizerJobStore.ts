@@ -67,6 +67,12 @@ export async function createOptimizerRun(input: CreateOptimizerRunInput) {
 /** Claims one pending candidate with SKIP LOCKED, safe across multiple workers. */
 export async function claimNextOptimizerCandidate(runId: number) {
   return db.transaction(async (tx) => {
+    const [run] = await tx.select({ status: optimizerRuns.status })
+      .from(optimizerRuns)
+      .where(eq(optimizerRuns.id, runId))
+      .for('update');
+    if (!run || !['QUEUED', 'RUNNING'].includes(run.status)) return null;
+
     const [candidate] = await tx.select()
       .from(optimizerCandidates)
       .where(and(
