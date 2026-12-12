@@ -682,7 +682,7 @@ export function BacktestLabView({
                 .filter(([key, value]) => ['zScoreThreshold', 'lookbackDays', 'holdingDays', 'bbPeriod', 'bbStdDev', 'turnoverRatioThreshold', 'consecutiveDays', 'stopLossMode', 'stopLossValue', 'takeProfitMode', 'takeProfitValue'].includes(key) && value !== undefined)
                 .map(([key, value]) => (
                   <div key={key} className="rounded border border-emerald-100 bg-white/70 p-2">
-                    <div className="text-[10px] text-slate-500">{key}</div>
+                    <div className="text-[10px] text-slate-500">{({ zScoreThreshold: 'Порог сигнала', lookbackDays: 'Период анализа, дней', holdingDays: 'Срок удержания, сессий', bbPeriod: 'Период Bollinger', bbStdDev: 'Чувствительность Bollinger', turnoverRatioThreshold: 'Порог оборота', consecutiveDays: 'Дней подтверждения', stopLossMode: 'Тип стопа', stopLossValue: 'Стоп-лосс × ATR', takeProfitMode: 'Тип цели', takeProfitValue: 'Тейк-профит × ATR' } as Record<string, string>)[key] ?? key}</div>
                     <div className="font-semibold text-slate-900">{String(value)}</div>
                   </div>
                 ))}
@@ -1210,10 +1210,9 @@ export function BacktestLabView({
             {error}
           </div>
         )}
+      </div>
         </div>
       </details>
-
-      </div>
 
       <details className="bg-white border border-slate-200 rounded-md p-4">
         <summary className="cursor-pointer text-sm font-semibold text-slate-800">Ручной подбор параметров и тепловая карта — для продвинутого анализа</summary>
