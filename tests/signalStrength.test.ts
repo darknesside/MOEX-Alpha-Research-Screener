@@ -94,6 +94,23 @@ describe('Point-in-time empirical signal strength', () => {
     assert.equal(result.sampleSize, 4);
   });
 
+  it('calibrates H4-style lower-tail signals in the direction of greater undervaluation', () => {
+    const result = calculateHistoricalExtremenessPercentile(
+      -3,
+      [
+        { date: '2025-01-01', value: -1 },
+        { date: '2025-01-02', value: -2 },
+        { date: '2025-01-03', value: 1 },
+        { date: '2025-01-04', value: 2 },
+      ],
+      '2025-01-05',
+      4,
+      'lower_tail'
+    );
+    assert.equal(result.percentile, 87.5);
+    assert.equal(result.sampleSize, 4);
+  });
+
   it('rejects impossible calendar dates instead of comparing malformed ISO strings', () => {
     const result = calculateHistoricalExtremenessPercentile(
       2,
