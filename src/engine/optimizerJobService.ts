@@ -368,6 +368,12 @@ export async function getOptimizerRun(runId: number, userUid: string) {
   const elapsedMs = Math.max(0, now - run.createdAt.getTime());
   const completed = candidates.filter((candidate) => ['COMPLETED', 'EXCLUDED', 'FAILED'].includes(candidate.status)).length;
   const pending = candidates.filter((candidate) => candidate.status === 'PENDING').length;
+  const request = run.requestJson as OptimizerRunRequest;
+  const finalTestTotal = Math.min(request.finalistCount ?? 25, candidates.filter((candidate) => candidate.status === 'COMPLETED').length);
+  const finalTestCompleted = candidates.filter((candidate) => {
+    const diagnostics = candidate.diagnostics as { finalTest?: unknown; finalTestFailed?: boolean };
+    return Boolean(diagnostics.finalTest) || diagnostics.finalTestFailed === true;
+  }).length;
   const recent = candidates.filter((candidate) => candidate.completedAt).slice(-30);
   const durations = recent.map((candidate) => candidate.elapsedMs ?? 0).filter((value) => value > 0);
   const throughput = durations.length ? 1000 / (durations.reduce((sum, value) => sum + value, 0) / durations.length) : 0;
@@ -378,6 +384,8 @@ export async function getOptimizerRun(runId: number, userUid: string) {
       completed,
       total: candidates.length,
       pending,
+      finalTestCompleted,
+      finalTestTotal,
       percent: candidates.length ? Number((completed / candidates.length * 100).toFixed(1)) : 0,
       elapsedMs,
       candidatesPerSecond: Number(throughput.toFixed(3)),
