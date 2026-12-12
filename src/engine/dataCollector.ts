@@ -2450,17 +2450,25 @@ export async function ensureMarketRepositorySeeded(): Promise<void> {
   if (seedPromise) return seedPromise;
   seedPromise = (async () => {
     const [{ value: existingBars }] = await db.select({ value: count() }).from(marketBars);
-    const [{ value: existingStrategies }] = await db.select({ value: count() }).from(strategies);
+    const existingStrategyRows = await db
+      .select({ code: strategies.code })
+      .from(strategies)
+      .where(inArray(strategies.code, ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']));
+    const seededStrategyCodes = new Set(existingStrategyRows.map((row) => row.code));
+    const missingStrategyCodes = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']
+      .filter((code) => !seededStrategyCodes.has(code));
     const [{ value: keyRateBars }] = await db
       .select({ value: count() })
       .from(marketBars)
       .where(eq(marketBars.secid, 'KEYRATE'));
 
-    if (existingBars > 1000 && existingStrategies >= 7 && keyRateBars > 100) {
+    // Count-based checks are unsafe: seven unrelated/stale rows can hide a missing H1–H7 entry.
+    if (existingBars > 1000 && missingStrategyCodes.length === 0 && keyRateBars > 100) {
       return;
     }
 
     if (existingBars > 1000) {
+      // Idempotently upsert the canonical strategy definitions, including any missing H1–H7 rows.
       await seedStaticMetadata();
       if (keyRateBars < 100) {
         try {

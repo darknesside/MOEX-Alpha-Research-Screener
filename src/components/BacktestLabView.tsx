@@ -22,6 +22,22 @@ import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
 import { getAutoOptimizerAllowedAxes, getAutoOptimizerBlockReason, getAutoOptimizerCandidateCount, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
 
 /** Метаданные исследовательской стратегии из базы данных. */
+interface AutoSweepAuditRow {
+  strategyCode: string;
+  phase: string;
+  xAxisLabel: string;
+  yAxisLabel: string;
+  cell: GridSearchCell;
+  selectionNote: string;
+}
+
+interface AutoSweepStrategyStatus {
+  strategyCode: string;
+  status: 'COMPLETED' | 'NO_ELIGIBLE' | 'BLOCKED' | 'ERROR' | 'MISSING';
+  tested: number;
+  message: string;
+}
+
 interface StrategyStatusHistoryRow {
   id: number;
   previousStatus: string;
@@ -121,6 +137,38 @@ export function BacktestLabView({
   const [autoGridBestParams, setAutoGridBestParams] = useState<StrategyParamSchema | null>(null);
   const [autoGridError, setAutoGridError] = useState<string | null>(null);
   const [autoGridSummary, setAutoGridSummary] = useState<string | null>(null);
+  // Cross-strategy audit: every H1-H7 grid cell is retained and rendered, not just the winner.
+  const [autoSweepRunning, setAutoSweepRunning] = useState(false);
+  const [autoSweepProgress, setAutoSweepProgress] = useState('');
+  const [autoSweepRows, setAutoSweepRows] = useState<AutoSweepAuditRow[]>([]);
+  const [autoSweepStatuses, setAutoSweepStatuses] = useState<AutoSweepStrategyStatus[]>([]);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('moex-alpha-h1-h7-optimizer-audit-v1');
+      if (!saved) return;
+      const parsed = JSON.parse(saved) as {
+        rows?: AutoSweepAuditRow[];
+        statuses?: AutoSweepStrategyStatus[];
+      };
+      if (Array.isArray(parsed.rows)) setAutoSweepRows(parsed.rows);
+      if (Array.isArray(parsed.statuses)) setAutoSweepStatuses(parsed.statuses);
+    } catch {
+      // Ignore stale or malformed local audit snapshots; a new run can replace them.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (autoSweepRows.length === 0 && autoSweepStatuses.length === 0) return;
+    try {
+      window.localStorage.setItem(
+        'moex-alpha-h1-h7-optimizer-audit-v1',
+        JSON.stringify({ rows: autoSweepRows, statuses: autoSweepStatuses })
+      );
+    } catch {
+      // The visible in-memory audit remains usable if browser storage is unavailable.
+    }
+  }, [autoSweepRows, autoSweepStatuses]);
 
   useEffect(() => {
     if (!autoGridRunning) return;
@@ -498,6 +546,120 @@ export function BacktestLabView({
     }
   };
 
+  const runAllHypothesesSweep = async () => {
+    if (autoSweepRunning || strategies.length === 0) return;
+    setAutoSweepRunning(true);
+    setAutoSweepRows([]);
+    setAutoSweepStatuses([]);
+    setAutoSweepProgress('Подготовка H1–H7');
+    const codes = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7'];
+    const rows: AutoSweepAuditRow[] = [];
+    const statuses: AutoSweepStrategyStatus[] = [];
+    try {
+      for (const code of codes) {
+        const strategy = strategies.find((item) => item.code === code);
+        if (!strategy) {
+          statuses.push({ strategyCode: code, status: 'MISSING', tested: 0, message: 'Запись стратегии отсутствует в API. Проверьте заполнение реестра.' });
+          setAutoSweepStatuses([...statuses]);
+          continue;
+        }
+
+        const strategyParams: StrategyParamSchema = {
+          ...strategy.defaultParams,
+          lookbackDays: strategy.defaultParams.lookbackDays ?? 40,
+          zScoreThreshold: strategy.defaultParams.zScoreThreshold ?? 1.8,
+          holdingDays: strategy.defaultParams.holdingDays ?? 5,
+          minTurnoverRub: strategy.defaultParams.minTurnoverRub ?? 300000000,
+          allowShort: strategy.defaultParams.allowShort !== false,
+          // H4 can only run when the user explicitly enabled its research-only PIT opt-in.
+          allowUnverifiedPitResearch: code === 'H4' && selectedCode === 'H4'
+            ? params.allowUnverifiedPitResearch === true
+            : false,
+        };
+        const blockReason = getAutoOptimizerBlockReason(code, strategyParams);
+        if (blockReason) {
+          statuses.push({ strategyCode: code, status: 'BLOCKED', tested: 0, message: blockReason });
+          setAutoSweepStatuses([...statuses]);
+          continue;
+        }
+
+        setAutoSweepProgress(`Расчёт ${code}: параметры сигнала и ATR SL/TP`);
+        let candidateParams = strategyParams;
+        let bestCell: GridSearchCell | null = null;
+        let tested = 0;
+        try {
+          for (const phase of getAutoOptimizerPhases(code)) {
+            const response = await apiFetch<GridSearchOutput>('/api/backtest/grid-search', {
+              method: 'POST',
+              body: JSON.stringify({
+                baseRequest: {
+                  strategyCode: code,
+                  params: candidateParams,
+                  dateFrom,
+                  dateTo,
+                  trainEndDate,
+                  brokerTariffId,
+                  commissionBuyBps,
+                  commissionSellBps,
+                  exchangeFeeBps,
+                  futuresContractFeeRub,
+                  fundingMode,
+                  fundingRateAnnualPct,
+                  brokerBorrowSpreadPct,
+                  slippageModel,
+                  slippageBps,
+                  runWalkForward: false,
+                },
+                xAxis: phase.xAxis,
+                yAxis: phase.yAxis,
+              }),
+            });
+            tested += response.cells.length;
+            const phaseBest = response.bestCell;
+            rows.push(...response.cells.map((cell) => ({
+              strategyCode: code,
+              phase: phase.label,
+              xAxisLabel: response.xAxis.label,
+              yAxisLabel: response.yAxis.label,
+              cell,
+              selectionNote: cell.isBest
+                ? cell.trainTradesCount >= 12 && cell.trainNetReturnPct > 0
+                  ? 'Выбрана по основному TRAIN-критерию'
+                  : 'Выбрана по резервному TRAIN-критерию'
+                : cell.trainTradesCount < 5
+                  ? 'Недостаточно сделок TRAIN (<5)'
+                  : 'Не выбрана по TRAIN score',
+            })));
+            setAutoSweepRows([...rows]);
+            if (phaseBest) {
+              bestCell = phaseBest;
+              candidateParams = phaseBest.params;
+            }
+          }
+          statuses.push({
+            strategyCode: code,
+            status: bestCell ? 'COMPLETED' : 'NO_ELIGIBLE',
+            tested,
+            message: bestCell
+              ? 'Сетки рассчитаны. Победитель выбран только по TRAIN; TEST показан отдельно и не участвовал в выборе. Параметры автоматически не активированы.'
+              : 'Все комбинации рассчитаны, но ни одна не прошла минимальный порог 5 сделок TRAIN. Параметры не активированы.',
+          });
+        } catch (error) {
+          statuses.push({
+            strategyCode: code,
+            status: 'ERROR',
+            tested,
+            message: error instanceof Error ? error.message : 'Ошибка расчёта стратегии.',
+          });
+        }
+        setAutoSweepStatuses([...statuses]);
+      }
+    } finally {
+      setAutoSweepProgress('Перебор H1–H7 завершён');
+      setAutoSweepRunning(false);
+    }
+  };
+
   const applyGridCellAndRun = async (cell: GridSearchCell) => {
     setParams(cell.params);
     // The API adds previously saved experiments to this actual grid size.
@@ -521,7 +683,7 @@ export function BacktestLabView({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {strategies.map((s) => {
+          {strategies.slice().sort((a, b) => a.code.localeCompare(b.code)).map((s) => {
             const active = s.code === selectedCode;
             return (
               <button
@@ -683,6 +845,14 @@ export function BacktestLabView({
           </div>
           <button
             type="button"
+            onClick={runAllHypothesesSweep}
+            disabled={autoSweepRunning || autoGridRunning || gridRunning || running}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border border-blue-700 text-blue-800 rounded-md hover:bg-blue-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+          >
+            {autoSweepRunning ? 'Проверяем H1–H7...' : 'Проверить все H1–H7'}
+          </button>
+          <button
+            type="button"
             onClick={executeAutoOptimization}
             disabled={autoGridRunning || gridRunning || running}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap"
@@ -722,6 +892,87 @@ export function BacktestLabView({
                 ))}
             </div>
           </div>
+        )}
+        {autoSweepRunning && (
+          <div className="border border-blue-200 bg-blue-50 rounded-md p-3 text-xs" role="status" aria-live="polite">
+            <div className="font-semibold">{autoSweepProgress}</div>
+            <div className="mt-1">Завершено гипотез: {autoSweepStatuses.length}/7 · проверено комбинаций: {autoSweepRows.length}. Расчёт выполняется последовательно.</div>
+          </div>
+        )}
+        {autoSweepStatuses.length > 0 && (
+          <details open className="border border-slate-200 rounded-md p-3 space-y-2">
+            <summary className="cursor-pointer text-xs font-semibold text-slate-800">
+              Итоги общего перебора H1–H7 ({autoSweepRows.length} комбинаций)
+            </summary>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-[11px] border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-600">
+                    <th className="p-2 text-left">Гипотеза</th>
+                    <th className="p-2 text-left">Статус</th>
+                    <th className="p-2 text-right">Комбинаций</th>
+                    <th className="p-2 text-left">Результат / причина</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {autoSweepStatuses.map((item) => (
+                    <tr key={item.strategyCode} className="border-t border-slate-100 align-top">
+                      <td className="p-2 font-semibold">{item.strategyCode}</td>
+                      <td className="p-2">{({ COMPLETED: 'Рассчитана', NO_ELIGIBLE: 'Нет допустимой', BLOCKED: 'Заблокирована', ERROR: 'Ошибка', MISSING: 'Нет в реестре' } as Record<string, string>)[item.status]}</td>
+                      <td className="p-2 text-right tabular-nums">{item.tested}</td>
+                      <td className="p-2 whitespace-normal min-w-[260px]">{item.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="overflow-x-auto max-h-[560px] overflow-y-auto border border-slate-100 rounded">
+              <table className="min-w-[1180px] w-full text-[10px] border-collapse tabular-nums">
+                <thead className="sticky top-0 bg-slate-50">
+                  <tr className="text-slate-600">
+                    <th className="p-2 text-left">Гипотеза</th>
+                    <th className="p-2 text-left">Этап</th>
+                    <th className="p-2 text-left">Комбинация параметров</th>
+                    <th className="p-2 text-right">TRAIN сделок</th>
+                    <th className="p-2 text-right">TRAIN net %</th>
+                    <th className="p-2 text-right">TRAIN Sharpe</th>
+                    <th className="p-2 text-right">TEST сделок</th>
+                    <th className="p-2 text-right">TEST net %</th>
+                    <th className="p-2 text-right">TEST Sharpe</th>
+                    <th className="p-2 text-right">TEST MaxDD %</th>
+                    <th className="p-2 text-left">Оценка</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {autoSweepRows.map((row, index) => {
+                    const p = row.cell.params;
+                    const parameterText = Object.entries(p)
+                      .filter(([key, value]) => ['zScoreThreshold', 'lookbackDays', 'holdingDays', 'bbPeriod', 'bbStdDev', 'turnoverRatioThreshold', 'consecutiveDays', 'stopLossMode', 'stopLossValue', 'takeProfitMode', 'takeProfitValue'].includes(key) && value !== undefined)
+                      .map(([key, value]) => `${key}=${String(value)}`)
+                      .join(' · ');
+                    return (
+                      <tr key={`${row.strategyCode}-${row.phase}-${index}`} className={row.cell.isBest ? 'border-t border-slate-200 bg-blue-50/60' : 'border-t border-slate-100'}>
+                        <td className="p-2 font-semibold">{row.strategyCode}</td>
+                        <td className="p-2">{row.phase}</td>
+                        <td className="p-2 whitespace-normal min-w-[250px]">{parameterText}</td>
+                        <td className="p-2 text-right">{row.cell.trainTradesCount}</td>
+                        <td className="p-2 text-right">{row.cell.trainNetReturnPct.toFixed(2)}</td>
+                        <td className="p-2 text-right">{row.cell.trainSharpe.toFixed(2)}</td>
+                        <td className="p-2 text-right">{row.cell.testTradesCount}</td>
+                        <td className="p-2 text-right">{row.cell.testNetReturnPct.toFixed(2)}</td>
+                        <td className="p-2 text-right">{row.cell.testSharpe.toFixed(2)}</td>
+                        <td className="p-2 text-right">{row.cell.testMaxDrawdownPct.toFixed(2)}</td>
+                        <td className="p-2 whitespace-normal min-w-[190px]">{row.selectionNote}{row.cell.isOverfit ? ' · признаки переобучения' : ''}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[10px] text-slate-500">
+              Все 9 комбинаций этапа сигнала и 9 комбинаций этапа SL/TP показаны отдельно. Выбор делается только по TRAIN. TEST — независимая оценка. Этот общий прогон — исследовательский журнал; он не активирует параметры в ежедневном скринере.
+            </p>
+          </details>
         )}
       </div>
 
