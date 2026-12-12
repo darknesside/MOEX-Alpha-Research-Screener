@@ -6,6 +6,7 @@ import { loadMarketDataset } from './marketCache.ts';
 import { ensureMarketRepositorySeeded } from './dataCollector.ts';
 import { runBacktestOnDataset } from './backtestEngine.ts';
 import {
+  buildOptimizerTrainRequest,
   generateBroadOptimizerCandidates,
   generateRefinementCandidates,
   type OptimizerCandidate,
@@ -150,13 +151,7 @@ async function processPhase(runId: number, request: BacktestRequest, phase: 'BRO
     try {
       // The search request ends at trainEndDate. The external TEST interval is not
       // present in this execution, so it cannot affect ranking or refinement.
-      const trainOnly: BacktestRequest = {
-        ...request,
-        params: row.paramsJson as BacktestRequest['params'],
-        dateTo: request.trainEndDate,
-        trainEndDate: request.trainEndDate,
-        runWalkForward: true,
-      };
+      const trainOnly = buildOptimizerTrainRequest(request, row.paramsJson as BacktestRequest['params']);
       const output = runBacktestOnDataset(dataset, trainOnly);
       const metrics = candidateMetrics(output);
       const score = metrics.score;
