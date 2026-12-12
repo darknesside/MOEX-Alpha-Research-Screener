@@ -132,7 +132,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
   });
 
 
-  it('возвращает все H1–H7 как открытые гипотезы без архивного opt-in', async () => {
+  it('возвращает все H1–H7 как открытые гипотезы без архивного opt-in', { timeout: 300_000 }, async () => {
     const response = await apiJson<Array<{ code: string; status: string; isClosed: boolean }>>('/api/strategies');
     assert.equal(response.status, 200);
     for (const code of ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7']) {
@@ -169,7 +169,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
       body: JSON.stringify({ includeArchivedStrategies: false }),
     });
     assert.equal(disabledToggle.status, 410);
-  }, 300_000);
+  });
 
 
   it('выполняет 2D Grid-Search оптимизацию и отклоняет некорректные оси', async () => {
