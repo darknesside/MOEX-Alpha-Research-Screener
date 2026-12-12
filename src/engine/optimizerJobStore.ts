@@ -50,10 +50,10 @@ export async function createOptimizerRun(input: CreateOptimizerRunInput) {
     // Batches keep SQL statements below PostgreSQL's parameter limit.
     for (let offset = 0; offset < input.candidates.length; offset += 250) {
       const batch = input.candidates.slice(offset, offset + 250);
-      await tx.insert(optimizerCandidates).values(batch.map((candidate) => ({
+      await tx.insert(optimizerCandidates).values(batch.map((candidate, index) => ({
         runId: run.id,
         candidateKey: candidate.candidateKey,
-        ordinal: candidate.ordinal + offset,
+        ordinal: offset + index,
         phase: candidate.phase,
         status: 'PENDING',
         paramsJson: candidate.params,
