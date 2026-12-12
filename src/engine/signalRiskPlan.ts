@@ -189,7 +189,9 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     if (!input.pair || !finitePositive(params.hedgeRatio) || !finitePositive(params.legBPrice ?? params.legAPrice)) {
       return unavailable('Для H7 не хватает второй ноги или коэффициента хеджирования.', input, referenceNotionalRub);
     }
-    const pairClose = input.pairBars[input.pairBars.length - 1]?.adjClose;
+    const pairClose = finitePositive(params.legBPrice)
+      ? params.legBPrice
+      : input.pairBars[input.pairBars.length - 1]?.adjClose;
     if (!finitePositive(pairClose)) {
       return unavailable('Нет актуальной цены второй ноги H7.', input, referenceNotionalRub);
     }
