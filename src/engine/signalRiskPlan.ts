@@ -166,7 +166,7 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     }
     const contractNotional = params.futContractNotionalRub;
     const underlyingUnits = params.futLotSize;
-    if (!finitePositive(contractNotional) || !Number.isInteger(underlyingUnits) || underlyingUnits <= 0) {
+    if (!finitePositive(contractNotional) || !finitePositive(underlyingUnits) || !Number.isInteger(underlyingUnits)) {
       return unavailable('В снимке H1 нет фактического номинала контракта или количества базовых единиц.', input, referenceNotionalRub);
     }
     const unit = resolveH1UnitExecution(input.closePrice, contractNotional, input.primary.lotSize, underlyingUnits);
@@ -186,7 +186,8 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     riskBaseRub = primaryNotionalRub;
     grossExposureRub = primaryNotionalRub + pairNotionalRub;
   } else if (input.strategyCode === 'H7' && input.direction === 'Pair / Spread') {
-    if (!input.pair || !finitePositive(params.hedgeRatio) || !finitePositive(params.legBPrice ?? params.legAPrice)) {
+    const hedgeRatioValue = params.hedgeRatio;
+    if (!input.pair || !finitePositive(hedgeRatioValue) || !finitePositive(params.legBPrice ?? params.legAPrice)) {
       return unavailable('Для H7 не хватает второй ноги или коэффициента хеджирования.', input, referenceNotionalRub);
     }
     const pairClose = finitePositive(params.legBPrice)
@@ -195,7 +196,7 @@ export function buildSignalRiskPlan(input: SignalRiskPlanInput): SignalRiskPlan 
     if (!finitePositive(pairClose)) {
       return unavailable('Нет актуальной цены второй ноги H7.', input, referenceNotionalRub);
     }
-    const hedgeRatio = params.hedgeRatio;
+    const hedgeRatio = hedgeRatioValue;
     const primaryWeight = 1 / (1 + hedgeRatio);
     const pairWeight = hedgeRatio / (1 + hedgeRatio);
     primaryQuantity = Math.floor((referenceNotionalRub * primaryWeight / input.closePrice) / input.primary.lotSize) * input.primary.lotSize;
