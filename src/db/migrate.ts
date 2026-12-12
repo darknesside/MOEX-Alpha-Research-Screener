@@ -295,6 +295,23 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0009_calibrated_screener_strength.sql');
     }
 
+    const archivedHypotheses = await client.query<{ archived_count: number }>(
+      `SELECT COUNT(*)::int AS archived_count
+       FROM strategies
+       WHERE code IN ('H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7')
+         AND (is_closed = true OR status = 'Archived')`,
+    );
+    if ((archivedHypotheses.rows[0]?.archived_count ?? 0) > 0) {
+      const enableAllHypothesesSql = await readFile(
+        new URL('./migrations/0010_enable_all_hypotheses.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(enableAllHypothesesSql);
+      console.info('Applied database migration: 0010_enable_all_hypotheses.sql');
+    } else {
+      console.info('Database migration already applied: 0010_enable_all_hypotheses.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
