@@ -296,9 +296,6 @@ export function BacktestLabView({
       setError(null);
       setGridResult(null);
       setGridError(null);
-      setAutoGridBestParams(null);
-      setAutoGridError(null);
-      setAutoGridSummary(null);
       const signalPhase = getAutoOptimizerPhases(currentStrat.code)[0];
       setXAxisKey(signalPhase.xAxis.key);
       setXMin(signalPhase.xAxis.values[0]);
