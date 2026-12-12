@@ -28,6 +28,7 @@ import { validateH7ResearchUniverse } from './h7ResearchValidation.ts';
 import { validateH1DividendFairBasis } from './h1DividendFairValue.ts';
 import { validateH4EarningsSensitivity } from './h4EarningsSensitivity.ts';
 import { calcTradeExecutionCosts, computeTradeBorrowFraction } from './tradeAccounting.ts';
+import { buildSignalRiskPlan } from './signalRiskPlan.ts';
 
 
 /** Вычисляет следующую торговую сессию Московской биржи (с учётом праздников РФ) для планового входа Open t+1. */
@@ -438,6 +439,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           reasonSummary: sig.reasonSummary,
           paramsSnapshot: {
             ...sig.paramsSnapshot,
+            strategyParams: params,
             signalStrengthCalibration: {
               percentile: strengthCalibration.percentile,
               sampleSize: strengthCalibration.sampleSize,
@@ -532,11 +534,18 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
   if (!signal) return null;
 
   const inst = dataset.instrumentsBySecid.get(signal.secid);
+  const pairInst = signal.pairSecid ? dataset.instrumentsBySecid.get(signal.pairSecid) ?? null : null;
   const strat = dataset.strategiesList.find((s) => s.code === signal.strategyCode);
-  const bars = (dataset.barsBySecid.get(signal.secid) ?? []).slice(-90);
+  const allPrimaryBars = (dataset.barsBySecid.get(signal.secid) ?? []).filter((bar) => bar.tradeDate <= signal.signalDate);
+  const allPairBars = signal.pairSecid
+    ? (dataset.barsBySecid.get(signal.pairSecid) ?? []).filter((bar) => bar.tradeDate <= signal.signalDate)
+    : [];
+  const bars = allPrimaryBars.slice(-90);
+  const pairBars = allPairBars.slice(-90);
   const firstDate = dataset.allDates[0] ?? '2022-01-03';
 
-  const params = (signal.paramsSnapshot as StrategyParamSchema) ??
+  const signalSnapshot = (signal.paramsSnapshot ?? {}) as Record<string, unknown>;
+  const params = (signalSnapshot.strategyParams as StrategyParamSchema) ??
     ((strat?.code !== 'H4' && strat?.optimizerStatus === 'ACTIVE' && strat.optimizedParams
       ? strat.optimizedParams
       : strat?.defaultParams) as StrategyParamSchema) ?? {
@@ -610,10 +619,26 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
       ? Number((hourlyRangesPct.reduce((a, b) => a + b, 0) / hourlyRangesPct.length).toFixed(2))
       : 0;
 
+  const riskPlan = buildSignalRiskPlan({
+    strategyCode: signal.strategyCode,
+    direction: signal.direction,
+    deviationValue: signal.deviationValue,
+    closePrice: signal.closePrice,
+    expectedCostBps: signal.expectedCostBps,
+    holdingDays: signal.holdingDays,
+    paramsSnapshot: { ...params, ...signalSnapshot },
+    primary: inst ?? null,
+    pair: pairInst,
+    primaryBars: bars,
+    pairBars,
+    referenceNotionalRub: 500_000,
+  });
+
   return {
     signal,
     instrument: inst ?? null,
     strategy: strat ?? null,
+    riskPlan,
     priceHistory: bars,
     analogousTrades: canonicalTickerTrades.slice(-15).reverse(),
     yearlyBreakdown: bt.yearlyBreakdown,
