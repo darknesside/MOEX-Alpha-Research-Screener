@@ -19,7 +19,7 @@ import {
 } from '../types/quant.ts';
 import { DualEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
-import { getAutoOptimizerAllowedAxes, getAutoOptimizerBlockReason, getAutoOptimizerCandidateCount, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
+import { getAutoOptimizerAllowedAxes, getAutoOptimizerBlockReason, getAutoOptimizerCandidateCount, getAutoOptimizerDeploymentBlockReason, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
 
 /** Метаданные исследовательской стратегии из базы данных. */
 interface AutoSweepAuditRow {
@@ -33,7 +33,7 @@ interface AutoSweepAuditRow {
 
 interface AutoSweepStrategyStatus {
   strategyCode: string;
-  status: 'COMPLETED' | 'NO_ELIGIBLE' | 'BLOCKED' | 'ERROR' | 'MISSING';
+  status: 'COMPLETED' | 'RESEARCH_ONLY' | 'NO_ELIGIBLE' | 'BLOCKED' | 'ERROR' | 'MISSING';
   tested: number;
   message: string;
   bestParams?: StrategyParamSchema;
@@ -142,7 +142,7 @@ export function BacktestLabView({
 
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem('moex-alpha-h1-h7-optimizer-audit-v1');
+      const saved = window.localStorage.getItem('moex-alpha-h1-h7-optimizer-audit-v2');
       if (!saved) return;
       const parsed = JSON.parse(saved) as {
         rows?: AutoSweepAuditRow[];
@@ -525,13 +525,16 @@ export function BacktestLabView({
               candidateParams = phaseBest.params;
             }
           }
+          const deploymentBlockReason = getAutoOptimizerDeploymentBlockReason(code, bestCell);
           statuses.push({
             strategyCode: code,
-            status: bestCell ? 'COMPLETED' : 'NO_ELIGIBLE',
+            status: bestCell ? (deploymentBlockReason ? 'RESEARCH_ONLY' : 'COMPLETED') : 'NO_ELIGIBLE',
             tested,
             bestParams: bestCell?.params,
             message: bestCell
-              ? 'Сетки рассчитаны. Победитель выбран только по TRAIN; TEST показан отдельно и не участвовал в выборе. Параметры автоматически не активированы.'
+              ? deploymentBlockReason
+                ? `Комбинации рассчитаны; лучший кандидат выбран только по TRAIN, но не допущен к активации. ${deploymentBlockReason}`
+                : 'TRAIN-критерии и независимая проверка TEST пройдены. Параметры можно отдельно проверить перед активацией.'
               : 'Все комбинации рассчитаны, но ни одна не прошла минимальный порог 5 сделок TRAIN. Параметры не активированы.',
           });
         } catch (error) {
@@ -551,7 +554,7 @@ export function BacktestLabView({
   };
 
   const applyAutoSweepParams = async (item: AutoSweepStrategyStatus) => {
-    if (item.status !== 'COMPLETED' || !item.bestParams || autoSweepApplyingCode) return;
+    if (item.status !== 'COMPLETED' || item.strategyCode === 'H4' || !item.bestParams || autoSweepApplyingCode) return;
     setAutoSweepApplyingCode(item.strategyCode);
     setAutoSweepApplyMessage(null);
     try {
@@ -819,7 +822,7 @@ export function BacktestLabView({
                   {autoSweepStatuses.map((item) => (
                     <tr key={item.strategyCode} className="border-t border-slate-100 align-top">
                       <td className="p-2 font-semibold">{item.strategyCode}</td>
-                      <td className="p-2">{({ COMPLETED: 'Рассчитана', NO_ELIGIBLE: 'Нет допустимой', BLOCKED: 'Заблокирована', ERROR: 'Ошибка', MISSING: 'Нет в реестре' } as Record<string, string>)[item.status]}</td>
+                      <td className="p-2">{({ COMPLETED: 'Допущена к проверке', RESEARCH_ONLY: 'Только исследование', NO_ELIGIBLE: 'Нет допустимой', BLOCKED: 'Заблокирована', ERROR: 'Ошибка', MISSING: 'Нет в реестре' } as Record<string, string>)[item.status]}</td>
                       <td className="p-2 text-right tabular-nums">{item.tested}</td>
                       <td className="p-2 whitespace-normal min-w-[260px]">{item.message}</td>
                       <td className="p-2">{item.status === 'COMPLETED' && item.bestParams ? (
