@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildOptimizerTrainRequest,
   generateBroadOptimizerCandidates,
   generateRefinementCandidates,
   getOptimizerDimensions,
@@ -34,6 +35,18 @@ describe('Multidimensional optimizer candidate generation', () => {
     assert.ok(h7.includes('pairUniverse'));
     assert.ok(!h7.includes('stopLossMode'));
     assert.ok(!h7.includes('takeProfitMode'));
+  });
+
+  it('removes the external TEST interval from every search evaluation request', () => {
+    const baseRequest = {
+      strategyCode: 'H1', params: baseParams, dateFrom: '2022-01-03', dateTo: '2026-12-11', trainEndDate: '2024-12-31',
+      commissionBuyBps: 3.45, commissionSellBps: 3.45, exchangeFeeBps: 0, futuresContractFeeRub: 1.5,
+      slippageModel: 'fixed' as const, slippageBps: 3,
+    };
+    const trainOnly = buildOptimizerTrainRequest(baseRequest, baseParams);
+    assert.equal(trainOnly.dateTo, baseRequest.trainEndDate);
+    assert.equal(trainOnly.trainEndDate, baseRequest.trainEndDate);
+    assert.equal(trainOnly.runWalkForward, true);
   });
 
   it('generates deterministic, unique broad candidates within the requested budget', () => {
