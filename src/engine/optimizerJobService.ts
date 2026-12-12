@@ -156,7 +156,8 @@ async function processPhase(runId: number, request: BacktestRequest, phase: 'BRO
       const metrics = candidateMetrics(output);
       const score = metrics.score;
       await db.update(optimizerCandidates).set({
-        status: 'COMPLETED',
+        status: score.validFolds > 0 ? 'COMPLETED' : 'EXCLUDED',
+        exclusionReason: score.validFolds > 0 ? null : 'NO_VALID_WALK_FORWARD_FOLDS',
         trainMetrics: metrics.train,
         walkForwardMetrics: metrics.walkForward,
         diagnostics: { ...metrics.diagnostics, score },
