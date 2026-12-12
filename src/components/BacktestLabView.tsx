@@ -19,7 +19,7 @@ import {
 } from '../types/quant.ts';
 import { DualEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
-import { applyAutoOptimizerPhaseParams, getAutoOptimizerAllowedAxes, getAutoOptimizerBlockReason, getAutoOptimizerCandidateCount, getAutoOptimizerDeploymentBlockReason, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
+import { applyAutoOptimizerPhaseParams, getAutoOptimizerAllowedAxes, getAutoOptimizerCandidateCount, getAutoOptimizerDeploymentBlockReason, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
 
 /** Метаданные исследовательской стратегии из базы данных. */
 interface AutoSweepAuditRow {
@@ -137,8 +137,6 @@ export function BacktestLabView({
   const [autoSweepStatuses, setAutoSweepStatuses] = useState<AutoSweepStrategyStatus[]>([]);
   const [autoSweepApplyingCode, setAutoSweepApplyingCode] = useState<string | null>(null);
   const [autoSweepApplyMessage, setAutoSweepApplyMessage] = useState<string | null>(null);
-  // Explicit H4-only research opt-in is independent of the currently selected strategy.
-  const [h4ResearchOptIn, setH4ResearchOptIn] = useState(false);
 
   useEffect(() => {
     try {
@@ -321,9 +319,9 @@ export function BacktestLabView({
     const requestedParams = overrideParams ?? params;
     const effectiveParams: StrategyParamSchema = {
       ...requestedParams,
-      // Unversioned Smart-Lab PIT data is research-only; never carry this opt-in to other strategies.
+      // Allow unversioned Smart-Lab PIT only for H4 research; never pass the flag to other strategies.
       allowUnverifiedPitResearch:
-        strategyCode === 'H4' && (h4ResearchOptIn || requestedParams.allowUnverifiedPitResearch === true),
+        strategyCode === 'H4',
     };
     const payload: BacktestRequest = {
       strategyCode,
@@ -408,7 +406,7 @@ export function BacktestLabView({
             strategyCode: selectedCode,
             params: {
               ...params,
-              allowUnverifiedPitResearch: selectedCode === 'H4' && h4ResearchOptIn,
+              allowUnverifiedPitResearch: selectedCode === 'H4',
             },
             dateFrom,
             dateTo,
@@ -462,16 +460,9 @@ export function BacktestLabView({
           holdingDays: strategy.defaultParams.holdingDays ?? 5,
           minTurnoverRub: strategy.defaultParams.minTurnoverRub ?? 300000000,
           allowShort: strategy.defaultParams.allowShort !== false,
-          // H4 can only run when the user explicitly enabled its research-only PIT opt-in.
-          allowUnverifiedPitResearch: code === 'H4' && h4ResearchOptIn,
+          // H4 is included automatically in research sweeps; unversioned PIT still blocks deployment.
+          allowUnverifiedPitResearch: code === 'H4',
         };
-        const blockReason = getAutoOptimizerBlockReason(code, strategyParams);
-        if (blockReason) {
-          statuses.push({ strategyCode: code, status: 'BLOCKED', tested: 0, message: blockReason });
-          setAutoSweepStatuses([...statuses]);
-          continue;
-        }
-
         setAutoSweepProgress(`Расчёт ${code}: параметры сигнала и ATR SL/TP`);
         let candidateParams = strategyParams;
         let bestCell: GridSearchCell | null = null;
@@ -780,22 +771,7 @@ export function BacktestLabView({
           </button>
         </div>
 
-        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 space-y-2">
-          <label className="inline-flex items-start gap-2 text-xs font-medium text-amber-950 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={h4ResearchOptIn}
-              onChange={(event) => setH4ResearchOptIn(event.target.checked)}
-              className="mt-0.5 rounded border-amber-400"
-            />
-            Разрешить исследовательский перебор H4 на непроверенной PIT-истории
-          </label>
-          <p className="text-[11px] text-amber-900">
-            {h4ResearchOptIn
-              ? 'H4 будет включена в общий перебор (ещё 18 комбинаций). Результат останется исследовательским: Smart-Lab не предоставляет версионированную историю раскрытий и пересмотров, поэтому строгий PIT не подтверждён.'
-              : 'H4 пока будет отмечена как «Заблокирована» и пропущена. Включите разрешение, чтобы добавить 18 исследовательских комбинаций. Это не снимает ограничение качества PIT и не делает результат торговым подтверждением.'}
-          </p>
-        </div>
+        <p className="text-[11px] text-amber-800">H4 автоматически входит в исследовательский перебор (18 комбинаций). Из-за неверсионированной истории Smart-Lab результат остаётся исследовательским и не может быть активирован в ежедневном скринере.</p>
 
         {autoSweepRunning && (
           <div className="border border-blue-200 bg-blue-50 rounded-md p-3 text-xs" role="status" aria-live="polite">
