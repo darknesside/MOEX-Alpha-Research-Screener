@@ -181,6 +181,12 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.equal(exitGrid.cells.length, 4);
     assert.ok(exitGrid.cells.every((cell) => cell.params.stopLossMode === 'atr'));
     assert.ok(exitGrid.cells.every((cell) => cell.params.takeProfitMode === 'atr'));
+    assert.ok(exitGrid.cells.every((cell) =>
+      Number.isInteger(cell.trainStopLossExits) && Number.isInteger(cell.trainTakeProfitExits) &&
+      Number.isInteger(cell.testStopLossExits) && Number.isInteger(cell.testTakeProfitExits) &&
+      cell.trainStopLossExits + cell.trainTakeProfitExits <= cell.trainTradesCount &&
+      cell.testStopLossExits + cell.testTakeProfitExits <= cell.testTradesCount
+    ));
   });
 
   it('рассчитывает проскальзывание, ставку фондирования (fixed vs cbr_dynamic) и детерминированный SHA-256 хэш', () => {
