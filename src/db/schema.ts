@@ -249,6 +249,51 @@ export const researchExperiments = pgTable('research_experiments', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+/** Durable optimizer jobs; run inputs and progress survive browser/server restarts. */
+export const optimizerRuns = pgTable('optimizer_runs', {
+  id: serial('id').primaryKey(),
+  runCode: text('run_code').notNull().unique(),
+  strategyCode: text('strategy_code').notNull(),
+  status: text('status').notNull().default('QUEUED'),
+  algorithmVersion: text('algorithm_version').notNull(),
+  requestJson: jsonb('request_json').notNull(),
+  totalCandidates: integer('total_candidates').notNull().default(0),
+  completedCandidates: integer('completed_candidates').notNull().default(0),
+  currentPhase: text('current_phase').notNull().default('QUEUED'),
+  heartbeatAt: timestamp('heartbeat_at'),
+  errorMessage: text('error_message'),
+  userUid: text('user_uid').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  finishedAt: timestamp('finished_at'),
+}, (table) => [
+  index('optimizer_runs_user_created_idx').on(table.userUid, table.createdAt),
+  index('optimizer_runs_status_heartbeat_idx').on(table.status, table.heartbeatAt),
+]);
+
+/** Immutable per-candidate journal, including losses, exclusions and failed attempts. */
+export const optimizerCandidates = pgTable('optimizer_candidates', {
+  id: serial('id').primaryKey(),
+  runId: integer('run_id').notNull().references(() => optimizerRuns.id, { onDelete: 'cascade' }),
+  candidateKey: text('candidate_key').notNull(),
+  ordinal: integer('ordinal').notNull(),
+  phase: text('phase').notNull(),
+  status: text('status').notNull().default('PENDING'),
+  paramsJson: jsonb('params_json').notNull(),
+  trainMetrics: jsonb('train_metrics'),
+  walkForwardMetrics: jsonb('walk_forward_metrics'),
+  testMetrics: jsonb('test_metrics'),
+  diagnostics: jsonb('diagnostics').notNull().default({}),
+  exclusionReason: text('exclusion_reason'),
+  errorMessage: text('error_message'),
+  elapsedMs: integer('elapsed_ms'),
+  startedAt: timestamp('started_at'),
+  completedAt: timestamp('completed_at'),
+}, (table) => [
+  uniqueIndex('optimizer_candidates_run_key_uidx').on(table.runId, table.candidateKey),
+  index('optimizer_candidates_run_phase_status_idx').on(table.runId, table.phase, table.status),
+]);
+
 /** Persisted opt-in for including archived hypotheses in the screener. */
 export const screenerSettings = pgTable('screener_settings', {
   id: serial('id').primaryKey(),
