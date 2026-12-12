@@ -294,6 +294,43 @@ export function evaluateSignalsWithStats(
     );
 
     candidateCount += equityMetas.length;
+
+    // H2's leave-one-out sector benchmark is shared by every stock in the same
+    // sector/date pair. Pre-aggregate peer contributions once, then subtract
+    // the current stock's own contribution instead of rescanning every peer.
+    const sectorGroups = new Map<string, typeof equityMetas>();
+    if (strategyCode === 'H2') {
+      for (const meta of equityMetas) {
+        const group = sectorGroups.get(meta.sector) ?? [];
+        group.push(meta);
+        sectorGroups.set(meta.sector, group);
+      }
+    }
+    const h2BasketAggregateCache = new Map<string, { weightedReturnSum: number; weightSum: number }>();
+    const getH2BasketAggregate = (sector: string, dPrev: string, dCur: string) => {
+      const cacheKey = `${sector}\\u0000${dPrev}\\u0000${dCur}\\u0000${params.benchmarkMode ?? 'equal_weight_basket'}`;
+      const cached = h2BasketAggregateCache.get(cacheKey);
+      if (cached) return cached;
+
+      let weightedReturnSum = 0;
+      let weightSum = 0;
+      for (const peer of sectorGroups.get(sector) ?? []) {
+        const peerMap = dataset.barBySecidDate.get(peer.secid);
+        const peerNow = peerMap?.get(dCur);
+        const peerPrev = peerMap?.get(dPrev);
+        if (peerNow?.isValid && peerPrev?.isValid && peerPrev.adjClose > 0) {
+          const weight = params.benchmarkMode === 'turnover_weighted_basket'
+            ? Math.max(1, peerPrev.turnoverRub)
+            : 1;
+          weightedReturnSum += weight * (peerNow.adjClose / peerPrev.adjClose - 1);
+          weightSum += weight;
+        }
+      }
+      const aggregate = { weightedReturnSum, weightSum };
+      h2BasketAggregateCache.set(cacheKey, aggregate);
+      return aggregate;
+    };
+
     for (const inst of equityMetas) {
       const dateMap = dataset.barBySecidDate.get(inst.secid);
       const barToday = dateMap?.get(dateStr);
@@ -332,7 +369,8 @@ export function evaluateSignalsWithStats(
           params.benchmarkMode === 'cap_weight_basket'
             ? 'equal_weight_basket'
             : (params.benchmarkMode ?? 'equal_weight_basket');
-        const peerMetas = equityMetas.filter((p) => p.sector === inst.sector && p.secid !== inst.secid);
+        const sectorMetas = sectorGroups.get(inst.sector) ?? [];
+        const hasSectorPeers = sectorMetas.length > 1;
         const sectorIdxSecid = SECTOR_INDEX_MAP[inst.sector] ?? 'IMOEX';
 
         let stockRets: number[] = [];
@@ -358,7 +396,7 @@ export function evaluateSignalsWithStats(
           const rStock = stockNow.adjClose / stockPrev.adjClose - 1;
           let rBench: number | null = null;
 
-          if (mode === 'sector_index' || peerMetas.length === 0) {
+          if (mode === 'sector_index' || !hasSectorPeers) {
             const idxMap = dataset.barBySecidDate.get(sectorIdxSecid);
             const b1 = idxMap?.get(dCur);
             const b0 = idxMap?.get(dPrev);
@@ -366,22 +404,13 @@ export function evaluateSignalsWithStats(
               rBench = b1.adjClose / b0.adjClose - 1;
             }
           } else {
-            let wSum = 0;
-            let rSum = 0;
-            for (const peer of peerMetas) {
-              const pMap = dataset.barBySecidDate.get(peer.secid);
-              const pb1 = pMap?.get(dCur);
-              const pb0 = pMap?.get(dPrev);
-              if (pb1?.isValid && pb0?.isValid && pb0.adjClose > 0) {
-                const w =
-                  mode === 'turnover_weighted_basket'
-                    ? Math.max(1, pb0.turnoverRub)
-                    : 1;
-                rSum += w * (pb1.adjClose / pb0.adjClose - 1);
-                wSum += w;
-              }
-            }
-            if (wSum > 0) rBench = rSum / wSum;
+            const aggregate = getH2BasketAggregate(inst.sector, dPrev, dCur);
+            const ownWeight = mode === 'turnover_weighted_basket'
+              ? Math.max(1, stockPrev.turnoverRub)
+              : 1;
+            const peerWeightSum = aggregate.weightSum - ownWeight;
+            const peerWeightedReturnSum = aggregate.weightedReturnSum - ownWeight * rStock;
+            if (peerWeightSum > 0) rBench = peerWeightedReturnSum / peerWeightSum;
           }
           // Missing benchmark observations are not zero returns: exclude the date.
           if (rBench === null || !Number.isFinite(rBench)) {
