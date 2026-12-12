@@ -232,12 +232,6 @@ export async function finalizeOptimizerRun(runId: number) {
     ));
   if ((pending?.count ?? 0) > 0) return false;
 
-  const [failed] = await db.select({ count: sql<number>`count(*)::int` })
-    .from(optimizerCandidates)
-    .where(and(
-      eq(optimizerCandidates.runId, runId),
-      eq(optimizerCandidates.status, 'FAILED'),
-    ));
   const now = new Date();
   await db.update(optimizerRuns).set({
     status: 'COMPLETED',
