@@ -209,9 +209,21 @@ export function computeAtrPct(bars: BarPoint[], idx: number, period = 14): numbe
   return Number(((atr / curClose) * 100).toFixed(2));
 }
 
+/** Наблюдение диагностической метрики кандидата до проверки торгового порога. */
+export interface SignalDiagnosticObservation {
+  strategyCode: string;
+  secid: string;
+  pairSecid: string | null;
+  date: string;
+  metricName: string;
+  value: number;
+  transform: 'absolute' | 'distance_from_one' | 'identity';
+}
+
 /** Результат оценки сигналов за сессию со статистикой отсева защитных фильтров. */
 export interface SignalEvaluationResult {
   signals: EvaluatedSignal[];
+  diagnosticObservations: SignalDiagnosticObservation[];
   regimeFilteredCount: number;
   dividendFilteredCount: number;
   atrFilteredCount: number;
@@ -239,6 +251,7 @@ export function evaluateSignalsWithStats(
   dateStr: string
 ): SignalEvaluationResult {
   const signals: EvaluatedSignal[] = [];
+  const diagnosticObservations: SignalDiagnosticObservation[] = [];
   const lookback = Math.max(15, params.lookbackDays);
   const zThresh = params.zScoreThreshold;
   const holdingDays = Math.max(1, params.holdingDays);
@@ -268,7 +281,7 @@ export function evaluateSignalsWithStats(
   const rviBar = dataset.barBySecidDate.get('RVI')?.get(dateStr);
   const currentRvi = rviBar?.close ?? null;
   if (useRegimeFilter && currentRvi !== null && currentRvi > maxRvi) {
-    return { signals: [], regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0, candidateCount: 0, validDataCount: 0, insufficientHistoryCount: 0, contractProvenanceFilteredCount: 0, liquidityFilteredCount: 0, modelDataFilteredCount: 0, correlationFilteredCount: 0, zScoreEvaluatedCount: 0, thresholdPassedCount: 0, temporalGapFilteredCount: 0, staleFxObservationCount: 0 };
+    return { signals: [], diagnosticObservations, regimeFilteredCount: 1, dividendFilteredCount: 0, atrFilteredCount: 0, candidateCount: 0, validDataCount: 0, insufficientHistoryCount: 0, contractProvenanceFilteredCount: 0, liquidityFilteredCount: 0, modelDataFilteredCount: 0, correlationFilteredCount: 0, zScoreEvaluatedCount: 0, thresholdPassedCount: 0, temporalGapFilteredCount: 0, staleFxObservationCount: 0 };
   }
 
   // Evaluate Equities for H2, H3, H4, H5, H6
@@ -398,6 +411,7 @@ export function evaluateSignalsWithStats(
         const zScore = sd > 1e-6 ? (latestCumRes - mean(cumResiduals)) / sd : 0;
 
         zScoreEvaluatedCount++;
+        diagnosticObservations.push({ strategyCode: 'H2', secid: inst.secid, pairSecid: mode === 'sector_index' ? sectorIdxSecid : `Корзина(${inst.sector})`, date: dateStr, metricName: 'Z-score остаточной доходности (3д)', value: zScore, transform: 'absolute' });
 
         if (Math.abs(zScore) >= zThresh) {
 
@@ -507,6 +521,7 @@ export function evaluateSignalsWithStats(
         const zScore = sd > 1e-6 ? (latest - mean(cumRes3d)) / sd : 0;
 
         zScoreEvaluatedCount++;
+        diagnosticObservations.push({ strategyCode: 'H3', secid: inst.secid, pairSecid: `${factorSecid}+USDRUB`, date: dateStr, metricName: `Z-score факторного спреда (${factorSecid}·RUB)`, value: zScore, transform: 'absolute' });
 
         if (Math.abs(zScore) >= zThresh) {
 
@@ -613,6 +628,7 @@ export function evaluateSignalsWithStats(
         const peZ = (impliedPeToday - meanPe) / sdPe;
 
         zScoreEvaluatedCount++;
+        diagnosticObservations.push({ strategyCode: 'H4', secid: inst.secid, pairSecid: `PIT(${latestPit.reportPeriod})`, date: dateStr, metricName: 'Z-score P/E (Point-in-Time)', value: peZ, transform: 'absolute' });
         if (peZ <= -zThresh && latestPit.fcfYield > 5 && latestPit.debtEbitda < 2.8) {
           thresholdPassedCount++;
           const strength = Math.min(95, Math.round(48 + (Math.abs(peZ) - zThresh) * 22));
@@ -673,6 +689,7 @@ export function evaluateSignalsWithStats(
         const sd = stdDev(windowCloses);
         if (sd <= 0) continue;
         const bbZ = (barToday.adjClose - sma) / sd;
+        diagnosticObservations.push({ strategyCode: 'H5', secid: inst.secid, pairSecid: null, date: dateStr, metricName: `Bollinger Z (${period}д / ${stdMult}σ)`, value: bbZ, transform: 'absolute' });
         if (Math.abs(bbZ) >= stdMult) {
           const direction: SignalDirection = bbZ < 0 ? 'Long' : allowShort ? 'Short' : 'Neutral';
           if (direction === 'Neutral') continue;
@@ -703,6 +720,9 @@ export function evaluateSignalsWithStats(
         const ratioThresh = params.turnoverRatioThreshold ?? 1.5;
         if (barIdx < 41) continue;
         const prevRatio = getTurnoverRatio40d(stockBars, barIdx - 1);
+        if (Number.isFinite(turnoverRatio40d) && turnoverRatio40d > 0) {
+          diagnosticObservations.push({ strategyCode: 'H6', secid: inst.secid, pairSecid: null, date: dateStr, metricName: 'Отношение оборота к 40д среднему', value: turnoverRatio40d, transform: 'distance_from_one' });
+        }
         if (turnoverRatio40d >= ratioThresh && prevRatio >= ratioThresh) {
           const priceChg = stockBars[barIdx].close / stockBars[barIdx - 1].close - 1;
           const direction: SignalDirection = priceChg >= 0 ? 'Long' : allowShort ? 'Short' : 'Neutral';
@@ -919,6 +939,7 @@ export function evaluateSignalsWithStats(
       const zScore = (latestExcessPct - m) / sd;
 
       zScoreEvaluatedCount++;
+      diagnosticObservations.push({ strategyCode: 'H1', secid: spotSecid, pairSecid: fut.secid, date: dateStr, metricName: 'Z-score избыточного базиса vs ЦБ', value: zScore, transform: 'absolute' });
 
       if (Math.abs(zScore) >= zThresh) {
         thresholdPassedCount++;
@@ -1093,6 +1114,7 @@ export function evaluateSignalsWithStats(
       const zScore = (latestSpread - mean(spreads)) / sd;
 
       zScoreEvaluatedCount++;
+      diagnosticObservations.push({ strategyCode: 'H7', secid: pair.legA, pairSecid: pair.legB, date: dateStr, metricName: `Z-score парного спреда (${pair.kind === 'ord_pref' ? 'ао/ап' : 'сектор'})`, value: zScore, transform: 'absolute' });
 
       if (Math.abs(zScore) >= zThresh) {
 
@@ -1148,6 +1170,7 @@ export function evaluateSignalsWithStats(
 
   return {
     signals,
+    diagnosticObservations,
     regimeFilteredCount,
     dividendFilteredCount,
     atrFilteredCount,
