@@ -275,7 +275,7 @@ export function BacktestLabView({
     forceRerun = false,
     overrideParams?: StrategyParamSchema,
     gridSearchTrials?: number
-  ) => {
+  ): Promise<BacktestOutput | null> => {
     setRunning(true);
     setError(null);
     setWarningPrompt(null);
@@ -320,6 +320,7 @@ export function BacktestLabView({
       });
       setResult(res);
       onExperimentSaved();
+      return res;
     } catch (err) {
       const e = err as Error & { status?: number; payload?: { warningType?: string; message?: string } };
       if (e.status === 409 && e.payload?.message) {
@@ -330,6 +331,7 @@ export function BacktestLabView({
       } else {
         setError(e.message || 'Ошибка выполнения бэктеста');
       }
+      return null;
     } finally {
       setRunning(false);
     }
@@ -461,12 +463,30 @@ export function BacktestLabView({
 
       setParams(candidateParams);
       setAutoGridBestParams(candidateParams);
-      setAutoGridSummary(
-        `Проверено ${completedCandidates} вариантов. Параметры выбраны на обучающей части истории и проверены на отдельном периоде.`
-      );
       // Persist a full backtest with the selected configuration and account for every tried candidate in DSR.
       setAutoGridPhase(3);
-      await executeBacktest(true, candidateParams, totalCandidates);
+      const finalResult = await executeBacktest(true, candidateParams, totalCandidates);
+      if (!finalResult) {
+        setAutoGridError('Итоговый бэктест не завершился. Активные параметры не изменены.');
+        return;
+      }
+      const activation = await apiFetch<{
+        active: boolean;
+        optimizerStatus: string;
+        message: string;
+      }>(`/api/strategies/${selectedCode}/optimized-params`, {
+        method: 'POST',
+        body: JSON.stringify({
+          experimentCode: finalResult.experimentCode,
+          candidateCount: totalCandidates,
+        }),
+      });
+      setAutoGridSummary(
+        activation.active
+          ? `Проверено ${completedCandidates} вариантов. Новые параметры сохранены и будут использоваться ежедневным скринером. ${activation.message}`
+          : `Проверено ${completedCandidates} вариантов. Новые параметры не активированы. ${activation.message}`
+      );
+      onExperimentSaved();
     } catch (err) {
       setAutoGridError(err instanceof Error ? err.message : 'Ошибка автоматического перебора параметров');
     } finally {
