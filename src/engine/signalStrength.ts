@@ -12,6 +12,28 @@ export interface HistoricalDiagnosticObservation {
 
 export type DiagnosticExtremenessTransform = 'absolute' | 'distance_from_one' | 'identity';
 
+function isValidIsoDate(value: string): boolean {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  const timestamp = Date.parse(`${value}T00:00:00.000Z`);
+  return Number.isFinite(timestamp) &&
+    new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+
+function applyTransform(
+  value: number,
+  transform: DiagnosticExtremenessTransform
+): number {
+  switch (transform) {
+    case 'distance_from_one':
+      return Math.abs(value - 1);
+    case 'identity':
+      return value;
+    case 'absolute':
+    default:
+      return Math.abs(value);
+  }
+}
+
 export interface EmpiricalPercentileResult {
   percentile: number | null;
   sampleSize: number;
@@ -50,7 +72,7 @@ export function calculateHistoricalExtremenessPercentile(
       item.date < signalDate &&
       Number.isFinite(item.value)
     )
-    .map((item) => applyTransform(item.value));
+    .map((item) => applyTransform(item.value, transform));
 
   if (eligible.length < minSize) {
     return {
@@ -61,7 +83,7 @@ export function calculateHistoricalExtremenessPercentile(
     };
   }
 
-  const current = applyTransform(currentValue);
+  const current = applyTransform(currentValue, transform);
   let less = 0;
   let equal = 0;
   for (const value of eligible) {
