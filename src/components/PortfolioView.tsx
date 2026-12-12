@@ -738,10 +738,14 @@ export function PortfolioView() {
             <div className="p-4">
               <div className="text-xs text-slate-500">Риск, Alpha и Beta</div>
               <div className="mt-1 font-mono tabular-nums text-xl font-semibold text-slate-900">
-                Sharpe {result.summaryMetrics.sharpeRatio.toFixed(2)}
+                Sharpe (excess) {typeof result.summaryMetrics.sharpeRatio === 'number'
+                  ? result.summaryMetrics.sharpeRatio.toFixed(2)
+                  : 'Н/Д'}
               </div>
               <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                Max DD {result.summaryMetrics.maxDrawdownPct.toFixed(2)}% · Sortino {result.summaryMetrics.sortinoRatio.toFixed(2)}
+                Max DD {result.summaryMetrics.maxDrawdownPct.toFixed(2)}% · Sortino (excess) {typeof result.summaryMetrics.sortinoRatio === 'number'
+                  ? result.summaryMetrics.sortinoRatio.toFixed(2)
+                  : 'Н/Д'}
                 {result.summaryMetrics.alphaMethod === 'jensen_capm_daily_annualized' &&
                 typeof result.summaryMetrics.alphaPct === 'number' &&
                 typeof result.summaryMetrics.beta === 'number'
@@ -1079,7 +1083,7 @@ export function PortfolioView() {
                     >
                       {h.summaryMetrics.totalNetReturnPct.toFixed(2)}%
                     </td>
-                    <td className="text-right">{h.summaryMetrics.sharpeRatio.toFixed(2)}</td>
+                    <td className="text-right">{typeof h.summaryMetrics.sharpeRatio === 'number' ? h.summaryMetrics.sharpeRatio.toFixed(2) : 'Н/Д'}</td>
                     <td className="text-right">{h.summaryMetrics.maxDrawdownPct.toFixed(2)}%</td>
                     <td className="text-right">{h.executedTradesCount}</td>
                     <td className="text-right font-sans">

@@ -126,6 +126,65 @@ export function calculateJensenAlphaMetrics(
   return { alphaPct, beta };
 }
 
+/** Annualized Sharpe and Sortino ratios from aligned daily excess returns. */
+export interface PortfolioRiskAdjustedMetrics {
+  /** Sharpe: mean daily excess return / sample standard deviation, annualized by sqrt(252). */
+  sharpeRatio: number | null;
+  /** Sortino: mean daily excess return / downside deviation (target 0, all observations), annualized by sqrt(252). */
+  sortinoRatio: number | null;
+}
+
+/**
+ * Calculate portfolio risk-adjusted ratios from daily simple returns and the
+ * annual effective CBR rate observed at the start of each return interval.
+ * Sharpe uses sample standard deviation (n - 1); Sortino uses the root mean
+ * square of negative excess returns over the full sample (n). Both use 252
+ * sessions per year. Missing rates or fewer than two observations make both
+ * metrics unavailable; zero volatility and no downside are handled separately.
+ */
+export function calculatePortfolioRiskAdjustedMetrics(
+  portfolioDailyReturns: number[],
+  riskFreeAnnualRatesPct: number[]
+): PortfolioRiskAdjustedMetrics {
+  const count = portfolioDailyReturns.length;
+  if (
+    count < 2 ||
+    riskFreeAnnualRatesPct.length !== count ||
+    !portfolioDailyReturns.every(Number.isFinite) ||
+    !riskFreeAnnualRatesPct.every((rate) => Number.isFinite(rate) && rate > -100)
+  ) {
+    return { sharpeRatio: null, sortinoRatio: null };
+  }
+
+  const excessReturns = portfolioDailyReturns.map((value, index) => {
+    const annualRate = riskFreeAnnualRatesPct[index];
+    const dailyRiskFree = Math.pow(1 + annualRate / 100, 1 / 252) - 1;
+    return value - dailyRiskFree;
+  });
+  if (!excessReturns.every(Number.isFinite)) {
+    return { sharpeRatio: null, sortinoRatio: null };
+  }
+  const meanExcess = excessReturns.reduce((sum, value) => sum + value, 0) / count;
+  const sampleVariance = excessReturns.reduce((sum, value) => sum + (value - meanExcess) ** 2, 0) / (count - 1);
+  const downsideVariance = excessReturns.reduce((sum, value) => sum + Math.min(value, 0) ** 2, 0) / count;
+  if (!Number.isFinite(meanExcess) || !Number.isFinite(sampleVariance) || !Number.isFinite(downsideVariance)) {
+    return { sharpeRatio: null, sortinoRatio: null };
+  }
+  const annualization = Math.sqrt(252);
+
+  const sharpeRatio = sampleVariance > 1e-12
+    ? (meanExcess / Math.sqrt(sampleVariance)) * annualization
+    : null;
+  const sortinoRatio = downsideVariance > 1e-12
+    ? (meanExcess / Math.sqrt(downsideVariance)) * annualization
+    : null;
+
+  return {
+    sharpeRatio: sharpeRatio !== null && Number.isFinite(sharpeRatio) ? sharpeRatio : null,
+    sortinoRatio: sortinoRatio !== null && Number.isFinite(sortinoRatio) ? sortinoRatio : null,
+  };
+}
+
 export function getMarkAgeCalendarDays(markDate: string | null | undefined, valuationDate: string): number | null {
   if (!markDate) return null;
   const markMs = Date.parse(`${markDate}T00:00:00Z`);
@@ -291,6 +350,7 @@ export function runPortfolioSimulation(
   const riskPortfolioReturns: number[] = [];
   const riskBenchmarkReturns: number[] = [];
   const riskFreeAnnualRatesPct: number[] = [];
+  const dailyRiskFreeAnnualRatesPct: number[] = [];
   let prevEquity = req.initialCapitalRub;
   let peakEquity = req.initialCapitalRub;
   let maxDrawdownPct = 0;
@@ -672,12 +732,14 @@ export function runPortfolioSimulation(
     if (i > 0 && prevEquity > 0) {
       const portfolioReturn = totalEquity / prevEquity - 1;
       dailyReturns.push(portfolioReturn);
+      const intervalRiskFreeRatePct = getKeyRateForDate(dataset, dates[i - 1]) ?? Number.NaN;
+      dailyRiskFreeAnnualRatesPct.push(intervalRiskFreeRatePct);
       // Do not turn missing IMOEX bars into zero-return observations or mix
       // multi-session benchmark moves with one-session portfolio returns.
       if (previousSessionImoexClose !== null && hasValidImoexBar) {
         riskPortfolioReturns.push(portfolioReturn);
         riskBenchmarkReturns.push(imoexBar!.close / previousSessionImoexClose - 1);
-        riskFreeAnnualRatesPct.push(getKeyRateForDate(dataset, dates[i - 1]) ?? Number.NaN);
+        riskFreeAnnualRatesPct.push(intervalRiskFreeRatePct);
       }
     }
     previousSessionImoexClose = hasValidImoexBar ? imoexBar!.close : null;
@@ -1014,17 +1076,10 @@ export function runPortfolioSimulation(
 
   const finalBenchRub = equityCurve[equityCurve.length - 1]?.benchmarkRub ?? req.initialCapitalRub;
   const benchmarkReturnPct = (finalBenchRub / req.initialCapitalRub - 1) * 100;
-  const meanDaily =
-    dailyReturns.length > 0 ? dailyReturns.reduce((a, b) => a + b, 0) / dailyReturns.length : 0;
-  const varDaily =
-    dailyReturns.length > 1
-      ? dailyReturns.reduce((a, r) => a + (r - meanDaily) ** 2, 0) / (dailyReturns.length - 1)
-      : 0;
-  const sharpe = varDaily > 1e-12 ? (meanDaily / Math.sqrt(varDaily)) * Math.sqrt(252) : 0;
-  const downDaily = dailyReturns.filter((r) => r < 0);
-  const downVar =
-    downDaily.length > 0 ? downDaily.reduce((a, r) => a + r * r, 0) / dailyReturns.length : 0;
-  const sortino = downVar > 1e-12 ? (meanDaily / Math.sqrt(downVar)) * Math.sqrt(252) : sharpe;
+  const { sharpeRatio, sortinoRatio } = calculatePortfolioRiskAdjustedMetrics(
+    dailyReturns,
+    dailyRiskFreeAnnualRatesPct
+  );
 
   const { alphaPct, beta } = calculateJensenAlphaMetrics(
     riskPortfolioReturns,
@@ -1054,8 +1109,8 @@ export function runPortfolioSimulation(
       alphaPct: alphaPct === null ? null : Number(alphaPct.toFixed(2)),
       beta: beta === null ? null : Number(beta.toFixed(2)),
       alphaMethod: alphaPct === null ? undefined : 'jensen_capm_daily_annualized',
-      sharpeRatio: Number(sharpe.toFixed(2)),
-      sortinoRatio: Number(sortino.toFixed(2)),
+      sharpeRatio: sharpeRatio === null ? null : Number(sharpeRatio.toFixed(2)),
+      sortinoRatio: sortinoRatio === null ? null : Number(sortinoRatio.toFixed(2)),
       maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
       avgCapitalUtilizationPct: Number((sumInvestedPct / Math.max(1, dates.length)).toFixed(1)),
       maxMarginUsedPct: Number(maxMarginUsedPct.toFixed(1)),

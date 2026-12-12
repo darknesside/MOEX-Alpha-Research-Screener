@@ -267,7 +267,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
         id: number;
         trades: unknown[];
         equityCurve: Array<{ benchmarkRub?: number }>;
-        summaryMetrics: { benchmarkReturnPct?: number; alphaPct?: number; beta?: number };
+        summaryMetrics: { benchmarkReturnPct?: number; alphaPct?: number | null; beta?: number | null; sharpeRatio: number | null; sortinoRatio: number | null };
       }>('/api/portfolio/simulate', {
         method: 'POST',
         body: JSON.stringify({
@@ -299,6 +299,14 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
       assert.equal(typeof simRes.data.summaryMetrics.benchmarkReturnPct, 'number');
       assert.equal(typeof simRes.data.summaryMetrics.alphaPct, 'number');
       assert.equal(typeof simRes.data.summaryMetrics.beta, 'number');
+      assert.ok(
+        simRes.data.summaryMetrics.sharpeRatio === null ||
+        typeof simRes.data.summaryMetrics.sharpeRatio === 'number'
+      );
+      assert.ok(
+        simRes.data.summaryMetrics.sortinoRatio === null ||
+        typeof simRes.data.summaryMetrics.sortinoRatio === 'number'
+      );
 
       const listRes = await apiJson<Array<{ id: number; configJson?: { brokerTariffId?: string }; tradesJson?: unknown[] }>>(
         '/api/portfolio/simulations'
