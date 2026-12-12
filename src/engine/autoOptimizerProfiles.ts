@@ -105,17 +105,6 @@ export function applyAutoOptimizerPhaseParams(
   };
 }
 
-/** H4 uses non-revisioned historical fundamentals only behind an explicit research-only opt-in. */
-export function getAutoOptimizerBlockReason(
-  strategyCode: string,
-  params: StrategyParamSchema
-): string | null {
-  if (strategyCode === 'H4' && params.allowUnverifiedPitResearch !== true) {
-    return 'H4 требует явного исследовательского разрешения на использование исторических PIT-данных без версионирования. Включите разрешение H4 в блоке общей оптимизации; автоматизатор не включает его самостоятельно.';
-  }
-  return null;
-}
-
 /** Deployment gate is deliberately separate from TRAIN-only parameter selection.
  * TEST is never used to rank candidates; it is only an independent acceptance check
  * before a research candidate can be persisted into the daily screener.
