@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  getAutoOptimizerAllowedAxes,
   getAutoOptimizerBlockReason,
   getAutoOptimizerCandidateCount,
   getAutoOptimizerPhases,
@@ -31,6 +32,15 @@ describe('Strategy-aware automatic optimizer profiles', () => {
     const h6 = getAutoOptimizerPhases('H6')[0];
     assert.equal(h6.xAxis.key, 'turnoverRatioThreshold');
     assert.equal(h6.yAxis.key, 'consecutiveDays');
+  });
+
+  it('restricts manual grid axes to parameters consumed by the selected strategy', () => {
+    assert.equal(getAutoOptimizerAllowedAxes('H5').has('bbPeriod'), true);
+    assert.equal(getAutoOptimizerAllowedAxes('H5').has('zScoreThreshold'), false);
+    assert.equal(getAutoOptimizerAllowedAxes('H6').has('consecutiveDays'), true);
+    assert.equal(getAutoOptimizerAllowedAxes('H6').has('bbStdDev'), false);
+    assert.equal(getAutoOptimizerAllowedAxes('H2').has('lookbackDays'), true);
+    assert.equal(getAutoOptimizerAllowedAxes('H2').has('takeProfitValue'), true);
   });
 
   it('does not silently enable H4 research on unversioned PIT data', () => {
