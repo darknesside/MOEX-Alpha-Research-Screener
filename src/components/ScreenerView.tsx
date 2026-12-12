@@ -351,7 +351,7 @@ export function ScreenerView({
       'Пара',
       'Стратегия',
       'Направление',
-      'Сила',
+      'Перцентиль экстремальности',
       'Отклонение',
       'Цена закрытия',
       'Горизонт (д)',
@@ -885,7 +885,7 @@ export function ScreenerView({
               onChange={(e) => setSortBy(e.target.value as 'strength' | 'netReturn' | 'sampleSize')}
               className="border border-slate-300 rounded px-2 py-1 bg-white text-slate-800"
             >
-              <option value="strength">Сила и надёжность</option>
+              <option value="strength">Перцентиль экстремальности</option>
               <option value="netReturn">Ист. доходность (нетто)</option>
               <option value="sampleSize">Размер выборки</option>
             </select>
