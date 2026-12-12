@@ -289,7 +289,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
         currentDiagnostics.map((item) => [
           `${item.strategyCode}\u0000${item.secid}\u0000${item.pairSecid ?? ''}`,
           item,
-        ])
+        ] as const)
       );
       const validatedOosTickers = (histBt.testTickerBreakdown ?? []).filter((stat) => stat.tradesCount >= 5);
       const positiveOosTickers = validatedOosTickers.filter((stat) => stat.meanTradeReturnPct > 0);
