@@ -137,10 +137,16 @@ async function processPhase(runId: number, request: BacktestRequest, phase: 'BRO
     const [currentRun] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
     if (!currentRun || currentRun.status === 'PAUSED' || currentRun.status === 'CANCELLED') break;
     const started = Date.now();
-    await db.update(optimizerCandidates).set({ status: 'RUNNING', startedAt: new Date(), errorMessage: null })
-      .where(and(eq(optimizerCandidates.id, row.id), eq(optimizerCandidates.status, 'PENDING')));
-    await db.update(optimizerRuns).set({ currentPhase: phase, heartbeatAt: new Date(), updatedAt: new Date() })
-      .where(eq(optimizerRuns.id, runId));
+    const claimed = await db.transaction(async (tx) => {
+      const [lockedRun] = await tx.select({ status: optimizerRuns.status }).from(optimizerRuns)
+        .where(eq(optimizerRuns.id, runId)).for('update');
+      if (!lockedRun || lockedRun.status !== 'RUNNING') return false;
+      const [updated] = await tx.update(optimizerCandidates).set({ status: 'RUNNING', startedAt: new Date(), errorMessage: null })
+        .where(and(eq(optimizerCandidates.id, row.id), eq(optimizerCandidates.status, 'PENDING'))).returning({ id: optimizerCandidates.id });
+      if (updated) await tx.update(optimizerRuns).set({ currentPhase: phase, heartbeatAt: new Date(), updatedAt: new Date() }).where(eq(optimizerRuns.id, runId));
+      return Boolean(updated);
+    });
+    if (!claimed) continue;
     try {
       // The search request ends at trainEndDate. The external TEST interval is not
       // present in this execution, so it cannot affect ranking or refinement.
@@ -288,6 +294,8 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
       await updateRunProgress(runId, `FINAL_TEST ${finalOrdinal}/${finalists.length}`);
     }
 
+    const [beforeFinish] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
+    if (!beforeFinish || beforeFinish.status === 'PAUSED' || beforeFinish.status === 'CANCELLED') return;
     await db.update(optimizerRuns).set({
       status: 'COMPLETED',
       currentPhase: 'COMPLETED',
