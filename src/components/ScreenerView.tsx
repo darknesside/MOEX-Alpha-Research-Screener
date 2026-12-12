@@ -731,7 +731,7 @@ export function ScreenerView({
             </div>
 
             <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
-              {['ALL', 'H2', 'H7', 'H3', 'H1', 'H4'].map((code) => (
+              {['ALL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7'].map((code) => (
                 <button
                   key={code}
                   type="button"
