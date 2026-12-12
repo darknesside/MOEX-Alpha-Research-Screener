@@ -19,7 +19,7 @@ import {
 } from '../types/quant.ts';
 import { DualEquityChart } from './Charts.tsx';
 import { BROKER_TARIFFS, getBrokerTariff } from '../engine/brokerTariffs.ts';
-import { getAutoOptimizerAllowedAxes, getAutoOptimizerBlockReason, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
+import { getAutoOptimizerAllowedAxes, getAutoOptimizerBlockReason, getAutoOptimizerCandidateCount, getAutoOptimizerPhases } from '../engine/autoOptimizerProfiles.ts';
 
 /** Метаданные исследовательской стратегии из базы данных. */
 interface AutoSweepAuditRow {
@@ -36,6 +36,7 @@ interface AutoSweepStrategyStatus {
   status: 'COMPLETED' | 'NO_ELIGIBLE' | 'BLOCKED' | 'ERROR' | 'MISSING';
   tested: number;
   message: string;
+  bestParams?: StrategyParamSchema;
 }
 
 interface StrategyStatusHistoryRow {
@@ -134,6 +135,8 @@ export function BacktestLabView({
   const [autoSweepProgress, setAutoSweepProgress] = useState('');
   const [autoSweepRows, setAutoSweepRows] = useState<AutoSweepAuditRow[]>([]);
   const [autoSweepStatuses, setAutoSweepStatuses] = useState<AutoSweepStrategyStatus[]>([]);
+  const [autoSweepApplyingCode, setAutoSweepApplyingCode] = useState<string | null>(null);
+  const [autoSweepApplyMessage, setAutoSweepApplyMessage] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -309,7 +312,8 @@ export function BacktestLabView({
   const executeBacktest = async (
     forceRerun = false,
     overrideParams?: StrategyParamSchema,
-    gridSearchTrials?: number
+    gridSearchTrials?: number,
+    strategyCode = selectedCode
   ): Promise<BacktestOutput | null> => {
     setRunning(true);
     setError(null);
@@ -320,10 +324,10 @@ export function BacktestLabView({
       ...requestedParams,
       // Unversioned Smart-Lab PIT data is research-only; never carry this opt-in to other strategies.
       allowUnverifiedPitResearch:
-        selectedCode === 'H4' && requestedParams.allowUnverifiedPitResearch === true,
+        strategyCode === 'H4' && requestedParams.allowUnverifiedPitResearch === true,
     };
     const payload: BacktestRequest = {
-      strategyCode: selectedCode,
+      strategyCode,
       params: effectiveParams,
       dateFrom,
       dateTo,
@@ -525,6 +529,7 @@ export function BacktestLabView({
             strategyCode: code,
             status: bestCell ? 'COMPLETED' : 'NO_ELIGIBLE',
             tested,
+            bestParams: bestCell?.params,
             message: bestCell
               ? 'Сетки рассчитаны. Победитель выбран только по TRAIN; TEST показан отдельно и не участвовал в выборе. Параметры автоматически не активированы.'
               : 'Все комбинации рассчитаны, но ни одна не прошла минимальный порог 5 сделок TRAIN. Параметры не активированы.',
@@ -542,6 +547,39 @@ export function BacktestLabView({
     } finally {
       setAutoSweepProgress('Перебор H1–H7 завершён');
       setAutoSweepRunning(false);
+    }
+  };
+
+  const applyAutoSweepParams = async (item: AutoSweepStrategyStatus) => {
+    if (item.status !== 'COMPLETED' || !item.bestParams || autoSweepApplyingCode) return;
+    setAutoSweepApplyingCode(item.strategyCode);
+    setAutoSweepApplyMessage(null);
+    try {
+      const candidateCount = getAutoOptimizerCandidateCount(item.strategyCode);
+      const finalResult = await executeBacktest(true, item.bestParams, candidateCount, item.strategyCode);
+      if (!finalResult) {
+        setAutoSweepApplyMessage(`${item.strategyCode}: итоговый бэктест не завершился; параметры не активированы.`);
+        return;
+      }
+      const activation = await apiFetch<{
+        active: boolean;
+        optimizerStatus: string;
+        message: string;
+      }>(`/api/strategies/${item.strategyCode}/optimized-params`, {
+        method: 'POST',
+        body: JSON.stringify({
+          experimentCode: finalResult.experimentCode,
+          candidateCount,
+        }),
+      });
+      setAutoSweepApplyMessage(
+        `${item.strategyCode}: ${activation.active ? 'параметры активированы в ежедневном скринере.' : 'параметры не активированы.'} ${activation.message}`
+      );
+      onExperimentSaved();
+    } catch (error) {
+      setAutoSweepApplyMessage(`${item.strategyCode}: ${error instanceof Error ? error.message : 'ошибка применения параметров'}`);
+    } finally {
+      setAutoSweepApplyingCode(null);
     }
   };
 
@@ -757,6 +795,7 @@ export function BacktestLabView({
                     <th className="p-2 text-left">Статус</th>
                     <th className="p-2 text-right">Комбинаций</th>
                     <th className="p-2 text-left">Результат / причина</th>
+                    <th className="p-2 text-left">Действие</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -766,11 +805,17 @@ export function BacktestLabView({
                       <td className="p-2">{({ COMPLETED: 'Рассчитана', NO_ELIGIBLE: 'Нет допустимой', BLOCKED: 'Заблокирована', ERROR: 'Ошибка', MISSING: 'Нет в реестре' } as Record<string, string>)[item.status]}</td>
                       <td className="p-2 text-right tabular-nums">{item.tested}</td>
                       <td className="p-2 whitespace-normal min-w-[260px]">{item.message}</td>
+                      <td className="p-2">{item.status === 'COMPLETED' ? (
+                        <button type="button" onClick={() => void applyAutoSweepParams(item)} disabled={autoSweepApplyingCode !== null || running} className="rounded border border-slate-300 px-2 py-1 text-[10px] font-medium hover:bg-slate-50 disabled:opacity-50">
+                          {autoSweepApplyingCode === item.strategyCode ? 'Проверяем...' : 'Применить параметры'}
+                        </button>
+                      ) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {autoSweepApplyMessage && <p className="text-xs text-slate-700" role="status">{autoSweepApplyMessage}</p>}
             <div className="overflow-x-auto max-h-[560px] overflow-y-auto border border-slate-100 rounded">
               <table className="min-w-[1180px] w-full text-[10px] border-collapse tabular-nums">
                 <thead className="sticky top-0 bg-slate-50">
