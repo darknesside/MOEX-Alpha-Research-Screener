@@ -74,7 +74,9 @@ export function canTransitionStrategyStatus(
   isClosed: boolean,
   nextStatus: string
 ): boolean {
-  return !(isClosed || currentStatus === 'Archived') || nextStatus === 'Archived';
+  // H1–H7 must remain reopenable for research; archival is no longer an allowed lifecycle destination.
+  return nextStatus !== 'Archived' && (!isClosed || nextStatus === 'Research') &&
+    (currentStatus !== 'Archived' || nextStatus === 'Research');
 }
 
 export function resolveSignalStrategyStatus(
