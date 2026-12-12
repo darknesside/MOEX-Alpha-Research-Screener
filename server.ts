@@ -27,7 +27,6 @@ import {
   strategies,
   strategyStatusHistory,
 } from './src/db/schema.ts';
-import { getScreenerSettings, updateScreenerSettings } from './src/engine/screenerSettings.ts';
 import { WorkspaceRequest, attachWorkspace } from './src/middleware/workspace.ts';
 import {
   ensureMarketRepositorySeeded,
@@ -181,30 +180,7 @@ app.get('/api/me', attachWorkspace, async (req: WorkspaceRequest, res) => {
   }
 });
 
-// Persistent opt-in for archived research hypotheses. The scheduled and manual refreshes read the same database setting.
-app.get('/api/screener/settings', attachWorkspace, async (_req: WorkspaceRequest, res) => {
-  try {
-    res.json(await getScreenerSettings());
-  } catch (error) {
-    console.error('Failed to fetch screener settings:', error);
-    res.status(500).json({ error: 'Не удалось загрузить настройки скринера.' });
-  }
-});
-
-app.patch('/api/screener/settings', attachWorkspace, async (req: WorkspaceRequest, res) => {
-  try {
-    if (typeof req.body?.includeArchivedStrategies !== 'boolean') {
-      return res.status(400).json({ error: 'includeArchivedStrategies должен быть boolean.' });
-    }
-    res.json(await updateScreenerSettings({
-      includeArchivedStrategies: req.body.includeArchivedStrategies,
-    }));
-  } catch (error) {
-    console.error('Failed to update screener settings:', error);
-    res.status(500).json({ error: 'Не удалось сохранить настройки скринера.' });
-  }
-});
-
+// All H1–H7 hypotheses are evaluated by default; there is no archived-strategy opt-in.
 // Screener signals
 app.get('/api/screener/signals', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
@@ -428,7 +404,7 @@ app.get('/api/strategies', attachWorkspace, async (_req: WorkspaceRequest, res) 
 app.patch('/api/strategies/:code/status', attachWorkspace, async (req: WorkspaceRequest, res) => {
   try {
     const code = String(req.params.code).toUpperCase();
-    const allowed = ['Research', 'Data Blocked', 'Failed', 'Promising', 'OOS Confirmed', 'Monitoring', 'Archived'];
+    const allowed = ['Research', 'Data Blocked', 'Failed', 'Promising', 'OOS Confirmed', 'Monitoring'];
     const status = String(req.body?.status ?? '');
     const note = String(req.body?.note ?? '').trim();
     const experimentCode = String(req.body?.experimentCode ?? '').trim() || null;
