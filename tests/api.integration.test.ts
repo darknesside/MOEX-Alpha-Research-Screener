@@ -66,6 +66,21 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     assert.equal(screener.status, 200);
     assert.ok(Array.isArray(screener.data.signals));
     assert.match(screener.data.signalDate, /^\d{4}-\d{2}-\d{2}$/);
+    for (const signal of screener.data.signals as Array<{
+      signalStrength: number | null;
+      paramsSnapshot?: Record<string, unknown>;
+    }>) {
+      assert.ok(
+        signal.signalStrength === null ||
+        (Number.isFinite(signal.signalStrength) && signal.signalStrength >= 0 && signal.signalStrength <= 100),
+        'API must expose only a calibrated 0–100 percentile or null',
+      );
+      const calibration = signal.paramsSnapshot?.signalStrengthCalibration;
+      if (calibration && typeof calibration === 'object') {
+        const percentile = (calibration as Record<string, unknown>).percentile;
+        if (typeof percentile === 'number') assert.equal(signal.signalStrength, percentile);
+      }
+    }
 
     // Неполный запрос бэктеста -> 400
     const badBt = await apiJson<{ error: string }>('/api/backtest/run', {
