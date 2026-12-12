@@ -25,13 +25,6 @@ function getStrengthCalibrationSummary(paramsSnapshot: Record<string, unknown>):
     : `Выборка: ${sampleSize} · ${metric} · ${start} — ${end}`;
 }
 
-function getCalibratedStrengthPercentile(paramsSnapshot: Record<string, unknown>): number | null {
-  const raw = paramsSnapshot.signalStrengthCalibration;
-  if (!raw || typeof raw !== 'object') return null;
-  const percentile = (raw as Record<string, unknown>).percentile;
-  return typeof percentile === 'number' && Number.isFinite(percentile) ? percentile : null;
-}
-
 interface SignalDetailData {
   signal: {
     id: number;
