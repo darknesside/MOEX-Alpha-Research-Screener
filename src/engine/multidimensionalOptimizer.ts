@@ -1,4 +1,4 @@
-import type { StrategyParamSchema } from '../types/quant.ts';
+import type { BacktestRequest, StrategyParamSchema } from '../types/quant.ts';
 
 export type OptimizerParamKey =
   | 'lookbackDays' | 'zScoreThreshold' | 'holdingDays' | 'minTurnoverRub'
@@ -228,4 +228,15 @@ export function generateRefinementCandidates(
     attempts++;
   }
   return results;
+}
+
+/** Build a search request whose complete data window ends at the TRAIN boundary. */
+export function buildOptimizerTrainRequest(baseRequest: BacktestRequest, params: StrategyParamSchema): BacktestRequest {
+  return {
+    ...baseRequest,
+    params,
+    dateTo: baseRequest.trainEndDate,
+    trainEndDate: baseRequest.trainEndDate,
+    runWalkForward: true,
+  };
 }
