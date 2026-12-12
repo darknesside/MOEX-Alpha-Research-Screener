@@ -180,7 +180,15 @@ app.get('/api/me', attachWorkspace, async (req: WorkspaceRequest, res) => {
   }
 });
 
-// All H1–H7 hypotheses are evaluated by default; there is no archived-strategy opt-in.
+// Backward-compatible read: the retired toggle is permanently enabled; writes are no longer accepted.
+app.get('/api/screener/settings', attachWorkspace, (_req: WorkspaceRequest, res) => {
+  res.json({ includeArchivedStrategies: true, deprecated: true });
+});
+
+app.patch('/api/screener/settings', attachWorkspace, (_req: WorkspaceRequest, res) => {
+  res.status(410).json({ error: 'Переключатель упразднён: все гипотезы H1–H7 оцениваются постоянно.' });
+});
+
 // Screener signals
 app.get('/api/screener/signals', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
