@@ -10,6 +10,8 @@ export interface HistoricalDiagnosticObservation {
   value: number;
 }
 
+export type DiagnosticExtremenessTransform = 'absolute' | 'distance_from_one' | 'identity';
+
 export interface EmpiricalPercentileResult {
   percentile: number | null;
   sampleSize: number;
@@ -29,7 +31,8 @@ export function calculateHistoricalExtremenessPercentile(
   currentValue: number,
   observations: HistoricalDiagnosticObservation[],
   signalDate: string,
-  minimumSampleSize = 100
+  minimumSampleSize = 100,
+  transform: DiagnosticExtremenessTransform = 'absolute'
 ): EmpiricalPercentileResult {
   const minSize = Number.isInteger(minimumSampleSize) && minimumSampleSize > 0
     ? minimumSampleSize
@@ -43,10 +46,11 @@ export function calculateHistoricalExtremenessPercentile(
     .filter((item) =>
       item &&
       typeof item.date === 'string' &&
+      isValidIsoDate(item.date) &&
       item.date < signalDate &&
       Number.isFinite(item.value)
     )
-    .map((item) => Math.abs(item.value));
+    .map((item) => applyTransform(item.value));
 
   if (eligible.length < minSize) {
     return {
@@ -57,7 +61,7 @@ export function calculateHistoricalExtremenessPercentile(
     };
   }
 
-  const current = Math.abs(currentValue);
+  const current = applyTransform(currentValue);
   let less = 0;
   let equal = 0;
   for (const value of eligible) {
