@@ -4,6 +4,7 @@ import {
   getAutoOptimizerAllowedAxes,
   getAutoOptimizerBlockReason,
   getAutoOptimizerCandidateCount,
+  getAutoOptimizerDeploymentBlockReason,
   getAutoOptimizerPhases,
 } from '../src/engine/autoOptimizerProfiles.ts';
 
@@ -65,6 +66,17 @@ describe('Strategy-aware automatic optimizer profiles', () => {
       holdingDays: 5,
       minTurnoverRub: 300_000_000,
     }), null);
+  });
+
+  it('blocks activation when TRAIN or independent TEST evidence is weak and always keeps H4 research-only', () => {
+    const valid = { trainTradesCount: 20, trainNetReturnPct: 4, testTradesCount: 12, testNetReturnPct: 2, testSharpe: 0.8, isOverfit: false };
+    assert.equal(getAutoOptimizerDeploymentBlockReason('H2', valid), null);
+    assert.match(getAutoOptimizerDeploymentBlockReason('H2', { ...valid, trainNetReturnPct: -1 }) ?? '', /TRAIN/);
+    assert.match(getAutoOptimizerDeploymentBlockReason('H2', { ...valid, testNetReturnPct: -1 }) ?? '', /TEST/);
+    assert.match(getAutoOptimizerDeploymentBlockReason('H2', { ...valid, testTradesCount: 2 }) ?? '', /TEST/);
+    assert.match(getAutoOptimizerDeploymentBlockReason('H2', { ...valid, isOverfit: true }) ?? '', /переобуч/);
+    assert.match(getAutoOptimizerDeploymentBlockReason('H4', valid) ?? '', /PIT/);
+    assert.match(getAutoOptimizerDeploymentBlockReason('H1', null) ?? '', /TRAIN/);
   });
 
   it('rejects unknown strategy codes instead of inventing a generic profile', () => {
