@@ -770,7 +770,9 @@ export function ScreenerView({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-8 gap-3 pt-2 border-t border-slate-100 text-xs">
+        <details className="border-t border-slate-100 pt-2">
+          <summary className="cursor-pointer text-xs font-medium text-slate-600 py-1">Фильтры и брокер — при необходимости</summary>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-8 gap-3 pt-3 text-xs">
           <label className="block lg:col-span-2">
             <span className="text-slate-500 block mb-1">Брокер (расчёт издержек)</span>
             <select
@@ -884,7 +886,8 @@ export function ScreenerView({
               </select>
             </div>
           </label>
-        </div>
+          </div>
+        </details>
       </div>
 
       {/* Main Screener Table */}
