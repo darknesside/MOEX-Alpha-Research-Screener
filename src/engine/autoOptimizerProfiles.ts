@@ -1,4 +1,4 @@
-import type { GridSearchAxisSpec, StrategyParamSchema } from '../types/quant.ts';
+import type { GridSearchAxisSpec, GridSearchCell, StrategyParamSchema } from '../types/quant.ts';
 
 export interface AutoOptimizerPhase {
   id: 'signal' | 'risk';
@@ -96,6 +96,33 @@ export function getAutoOptimizerBlockReason(
 ): string | null {
   if (strategyCode === 'H4' && params.allowUnverifiedPitResearch !== true) {
     return 'H4 требует явного исследовательского разрешения на использование исторических PIT-данных без версионирования. Включите разрешение H4 в блоке общей оптимизации; автоматизатор не включает его самостоятельно.';
+  }
+  return null;
+}
+
+/** Deployment gate is deliberately separate from TRAIN-only parameter selection.
+ * TEST is never used to rank candidates; it is only an independent acceptance check
+ * before a research candidate can be persisted into the daily screener.
+ */
+export function getAutoOptimizerDeploymentBlockReason(
+  strategyCode: string,
+  cell: Pick<GridSearchCell, 'trainTradesCount' | 'trainNetReturnPct' | 'testTradesCount' | 'testNetReturnPct' | 'testSharpe' | 'isOverfit'> | null
+): string | null {
+  if (strategyCode === 'H4') {
+    return 'H4 остаётся только исследовательской гипотезой: исторические PIT-данные не версионированы. Активация в ежедневном скринере запрещена.';
+  }
+  if (!cell) return 'Нет выбранного кандидата: ни одна комбинация не прошла минимальный порог TRAIN.';
+  if (cell.trainTradesCount < 12 || cell.trainNetReturnPct <= 0) {
+    return 'Не пройден TRAIN-критерий: требуется не менее 12 сделок и положительная чистая доходность.';
+  }
+  if (cell.testTradesCount < 5) {
+    return 'Не пройдена независимая проверка TEST: менее 5 сделок.';
+  }
+  if (cell.testNetReturnPct <= 0 || cell.testSharpe <= 0) {
+    return 'Не пройдена независимая проверка TEST: чистая доходность и Sharpe должны быть положительными.';
+  }
+  if (cell.isOverfit) {
+    return 'Кандидат помечен диагностикой как переобученный; активация запрещена.';
   }
   return null;
 }
