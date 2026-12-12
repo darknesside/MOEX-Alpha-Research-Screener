@@ -202,6 +202,30 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
   });
 
 
+  it('exposes durable optimizer job endpoints and validates candidate budgets', async () => {
+    const list = await apiJson<Array<{ id: number; status: string }>>('/api/optimizer/runs');
+    assert.equal(list.status, 200);
+    assert.ok(Array.isArray(list.data));
+
+    const invalidBudget = await apiJson<{ error: string }>('/api/optimizer/runs', {
+      method: 'POST',
+      body: JSON.stringify({
+        broadCandidateCount: 1,
+        refinementCandidateCount: 0,
+        finalistCount: 1,
+        baseRequest: {
+          strategyCode: 'H2',
+          params: { lookbackDays: 30, zScoreThreshold: 1.8, holdingDays: 5, minTurnoverRub: 300000000 },
+          dateFrom: '2024-01-03', dateTo: '2025-12-30', trainEndDate: '2024-12-31',
+        },
+      }),
+    });
+    assert.equal(invalidBudget.status, 400);
+
+    const invalidId = await apiJson<{ error: string }>('/api/optimizer/runs/not-a-number');
+    assert.equal(invalidId.status, 400);
+  });
+
   it('выполняет 2D Grid-Search оптимизацию и отклоняет некорректные оси', async () => {
     const badGrid = await apiJson<{ error: string }>('/api/backtest/grid-search', {
       method: 'POST',
