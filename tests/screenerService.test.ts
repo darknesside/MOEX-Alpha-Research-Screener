@@ -68,6 +68,21 @@ describe('Формирование Telegram-сводки (screenerService)', () 
     assert.ok(oosOnly.includes('всего отобрано: 1'));
   });
 
+  it('показывает Н/Д для сигнала без достаточной истории и не пропускает его при положительном пороге', () => {
+    const uncalibrated = {
+      ...sampleSignals[0],
+      secid: 'UNRANKED',
+      signalStrength: null,
+    };
+    const unfiltered = buildTelegramDigestText([uncalibrated], 0, false);
+    assert.ok(unfiltered.includes('UNRANKED [H2] Long'));
+    assert.ok(unfiltered.includes('сила Н/Д'));
+
+    const thresholded = buildTelegramDigestText([uncalibrated], 1, false);
+    assert.ok(thresholded.includes('Сигналов с силой ≥ 1 не найдено.'));
+    assert.equal(thresholded.includes('UNRANKED'), false);
+  });
+
   it('возвращает корректное сообщение при отсутствии подходящих сигналов', () => {
     const empty = buildTelegramDigestText(sampleSignals, 95, true, 18.0);
     assert.ok(empty.includes('Сигналов с силой ≥ 95 (OOS Confirmed) не найдено.'));
