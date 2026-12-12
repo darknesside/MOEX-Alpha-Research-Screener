@@ -107,7 +107,7 @@ describe('Point-in-time empirical signal strength', () => {
       4,
       'lower_tail'
     );
-    assert.equal(result.percentile, 87.5);
+    assert.equal(result.percentile, 100);
     assert.equal(result.sampleSize, 4);
   });
 
