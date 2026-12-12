@@ -2201,3 +2201,40 @@ export function BacktestLabView({
                             : tr.exitReason === 'GAP_STOP'
                             ? 'Gap SL'
                             : tr.exitReason === 'TAKE_PROFIT'
+                            ? 'TP'
+                            : tr.exitReason === 'GAP_TAKE'
+                            ? 'Gap TP'
+                            : tr.exitReason === 'CONTRACT_ROLL'
+                            ? 'Ролловер'
+                            : 'Срок'}
+                        </td>
+                        <td className="text-right">{tr.grossReturnPct.toFixed(2)}%</td>
+                        <td className="text-right text-slate-600">
+                          {tr.entryCommissionBps.toFixed(1)} / {tr.exitCommissionBps.toFixed(1)} б.п.
+                        </td>
+                        <td className="text-right text-slate-600">
+                          {tr.slippageBpsTotal.toFixed(1)} б.п.
+                        </td>
+                        <td className="text-right text-slate-600" title={tr.appliedFundingRatePct ? `Ставка ${tr.appliedFundingRatePct}% год.` : undefined}>
+                          {(tr.fundingCostBps ?? 0).toFixed(1)} б.п.
+                        </td>
+                        <td
+                          className={`text-right font-semibold ${
+                            tr.netReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {tr.netReturnPct >= 0 ? '+' : ''}
+                          {tr.netReturnPct.toFixed(2)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
