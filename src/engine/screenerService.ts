@@ -439,6 +439,7 @@ export async function refreshDailyScreener(dataset: MarketDataset): Promise<{
           reasonSummary: sig.reasonSummary,
           paramsSnapshot: {
             ...sig.paramsSnapshot,
+            strategyParams: params,
             signalStrengthCalibration: {
               percentile: strengthCalibration.percentile,
               sampleSize: strengthCalibration.sampleSize,
@@ -543,7 +544,8 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
   const pairBars = allPairBars.slice(-90);
   const firstDate = dataset.allDates[0] ?? '2022-01-03';
 
-  const params = (signal.paramsSnapshot as StrategyParamSchema) ??
+  const signalSnapshot = (signal.paramsSnapshot ?? {}) as Record<string, unknown>;
+  const params = (signalSnapshot.strategyParams as StrategyParamSchema) ??
     ((strat?.code !== 'H4' && strat?.optimizerStatus === 'ACTIVE' && strat.optimizedParams
       ? strat.optimizedParams
       : strat?.defaultParams) as StrategyParamSchema) ?? {
@@ -624,7 +626,7 @@ export async function getSignalDetailPayload(dataset: MarketDataset, signalId: n
     closePrice: signal.closePrice,
     expectedCostBps: signal.expectedCostBps,
     holdingDays: signal.holdingDays,
-    paramsSnapshot: params as unknown as Record<string, unknown>,
+    paramsSnapshot: { ...params, ...signalSnapshot },
     primary: inst ?? null,
     pair: pairInst,
     primaryBars: bars,
