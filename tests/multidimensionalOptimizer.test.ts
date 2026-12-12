@@ -27,6 +27,8 @@ describe('Multidimensional optimizer candidate generation', () => {
     assert.ok(getOptimizerDimensions('H2').some((item) => item.key === 'benchmarkMode'));
     assert.ok(getOptimizerDimensions('H3').some((item) => item.key === 'factorCode'));
     assert.ok(getOptimizerDimensions('H5').some((item) => item.key === 'bbPeriod'));
+    assert.ok(!getOptimizerDimensions('H5').some((item) => item.key === 'zScoreThreshold'));
+    assert.ok(!getOptimizerDimensions('H6').some((item) => item.key === 'zScoreThreshold'));
     assert.ok(getOptimizerDimensions('H6').some((item) => item.key === 'turnoverRatioThreshold'));
     assert.ok(getOptimizerDimensions('H7').some((item) => item.key === 'pairUniverse'));
   });
@@ -47,6 +49,7 @@ describe('Multidimensional optimizer candidate generation', () => {
     assert.ok(h5.every((item) => item.params.bbStdDev !== undefined));
     assert.ok(h5.every((item) => item.params.benchmarkMode === undefined));
     assert.ok(h5.every((item) => item.params.pairUniverse === undefined));
+    assert.ok(h5.every((item) => item.params.zScoreThreshold === baseParams.zScoreThreshold));
   });
 
   it('keeps H4 explicitly in research-only mode in every generated candidate', () => {
