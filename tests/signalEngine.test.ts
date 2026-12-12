@@ -437,7 +437,17 @@ describe('Движок сигналов H1–H7 и защитные фильтр
       { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, turnoverRatioThreshold: 1.5 },
       d55
     );
-    assert.ok(h6.some((s) => s.secid === 'SBER'));
+    const h6Sber = h6.find((s) => s.secid === 'SBER');
+    assert.ok(h6Sber);
+    assert.equal(h6Sber.paramsSnapshot.consecutiveDays, 2);
+    const h6ThreeDay = evaluateSignalsForDate(
+      ds,
+      'H6',
+      { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, turnoverRatioThreshold: 1.5, consecutiveDays: 3 },
+      d55
+    );
+    assert.equal(h6ThreeDay.some((s) => s.secid === 'SBER'), false,
+      'H6 must require the configured number of consecutive high-turnover sessions');
     const h6Evaluation = evaluateSignalsWithStats(ds, 'H6', { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000, turnoverRatioThreshold: 1.5 }, d55);
     assert.ok(h6Evaluation.diagnosticObservations.some((item) => item.secid === 'SBER' && item.transform === 'distance_from_one'));
 
