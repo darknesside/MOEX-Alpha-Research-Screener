@@ -805,7 +805,7 @@ export function BacktestLabView({
                       <td className="p-2">{({ COMPLETED: 'Рассчитана', NO_ELIGIBLE: 'Нет допустимой', BLOCKED: 'Заблокирована', ERROR: 'Ошибка', MISSING: 'Нет в реестре' } as Record<string, string>)[item.status]}</td>
                       <td className="p-2 text-right tabular-nums">{item.tested}</td>
                       <td className="p-2 whitespace-normal min-w-[260px]">{item.message}</td>
-                      <td className="p-2">{item.status === 'COMPLETED' ? (
+                      <td className="p-2">{item.status === 'COMPLETED' && item.bestParams ? (
                         <button type="button" onClick={() => void applyAutoSweepParams(item)} disabled={autoSweepApplyingCode !== null || running} className="rounded border border-slate-300 px-2 py-1 text-[10px] font-medium hover:bg-slate-50 disabled:opacity-50">
                           {autoSweepApplyingCode === item.strategyCode ? 'Проверяем...' : 'Применить параметры'}
                         </button>
