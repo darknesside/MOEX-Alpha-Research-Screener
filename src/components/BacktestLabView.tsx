@@ -837,7 +837,7 @@ export function BacktestLabView({
             </div>
             {autoSweepApplyMessage && <p className="text-xs text-slate-700" role="status">{autoSweepApplyMessage}</p>}
             <div className="overflow-x-auto max-h-[560px] overflow-y-auto border border-slate-100 rounded">
-              <table className="min-w-[1180px] w-full text-[10px] border-collapse tabular-nums">
+              <table className="min-w-[1320px] w-full text-[10px] border-collapse tabular-nums">
                 <thead className="sticky top-0 bg-slate-50">
                   <tr className="text-slate-600">
                     <th className="p-2 text-left">Гипотеза</th>
@@ -846,9 +846,11 @@ export function BacktestLabView({
                     <th className="p-2 text-right">TRAIN сделок</th>
                     <th className="p-2 text-right">TRAIN net %</th>
                     <th className="p-2 text-right">TRAIN Sharpe</th>
+                    <th className="p-2 text-right">TRAIN SL / TP</th>
                     <th className="p-2 text-right">TEST сделок</th>
                     <th className="p-2 text-right">TEST net %</th>
                     <th className="p-2 text-right">TEST Sharpe</th>
+                    <th className="p-2 text-right">TEST SL / TP</th>
                     <th className="p-2 text-right">TEST MaxDD %</th>
                     <th className="p-2 text-left">Оценка</th>
                   </tr>
@@ -868,9 +870,11 @@ export function BacktestLabView({
                         <td className="p-2 text-right">{row.cell.trainTradesCount}</td>
                         <td className="p-2 text-right">{row.cell.trainNetReturnPct.toFixed(2)}</td>
                         <td className="p-2 text-right">{row.cell.trainSharpe.toFixed(2)}</td>
+                        <td className="p-2 text-right" title="Количество выходов по Stop-Loss / Take-Profit">{row.cell.trainStopLossExits ?? 0} / {row.cell.trainTakeProfitExits ?? 0}</td>
                         <td className="p-2 text-right">{row.cell.testTradesCount}</td>
                         <td className="p-2 text-right">{row.cell.testNetReturnPct.toFixed(2)}</td>
                         <td className="p-2 text-right">{row.cell.testSharpe.toFixed(2)}</td>
+                        <td className="p-2 text-right" title="Количество выходов по Stop-Loss / Take-Profit">{row.cell.testStopLossExits ?? 0} / {row.cell.testTakeProfitExits ?? 0}</td>
                         <td className="p-2 text-right">{row.cell.testMaxDrawdownPct.toFixed(2)}</td>
                         <td className="p-2 whitespace-normal min-w-[190px]">{row.selectionNote}{row.cell.isOverfit ? ' · признаки переобучения' : ''}</td>
                       </tr>
@@ -880,7 +884,7 @@ export function BacktestLabView({
               </table>
             </div>
             <p className="text-[10px] text-slate-500">
-              Все 9 комбинаций этапа сигнала и 9 комбинаций этапа SL/TP показаны отдельно. Выбор делается только по TRAIN. TEST — независимая оценка. Этот общий прогон — исследовательский журнал; он не активирует параметры в ежедневном скринере.
+              В колонках SL / TP показано фактическое количество выходов по стопу и цели (включая gap-выходы), отдельно для TRAIN и TEST. Если значения равны нулю, соответствующие уровни в этой выборке не сработали. Все 9 комбинаций этапа сигнала и 9 комбинаций этапа SL/TP показаны отдельно. Выбор делается только по TRAIN. TEST — независимая оценка. Этот общий прогон — исследовательский журнал; он не активирует параметры в ежедневном скринере.
             </p>
           </details>
         )}

@@ -95,6 +95,10 @@ describe('Движок бэктестинга и оптимизатор сетк
       trainTradesCount: 16,
       testTradesCount: 2,
       totalTradesCount: 18,
+      trainStopLossExits: 0,
+      trainTakeProfitExits: 0,
+      testStopLossExits: 0,
+      testTakeProfitExits: 0,
       testWinRatePct: 20,
       testMaxDrawdownPct: -30,
       oosRatio: 0.08,
@@ -124,7 +128,8 @@ describe('Движок бэктестинга и оптимизатор сетк
       xVal: 1, yVal: 1, trainSharpe: 10, testSharpe: 100,
       trainNetReturnPct: 100, testNetReturnPct: 100,
       trainTradesCount: 4, testTradesCount: 100,
-      totalTradesCount: 104, testWinRatePct: 100,
+      totalTradesCount: 104, trainStopLossExits: 0, trainTakeProfitExits: 0,
+      testStopLossExits: 0, testTakeProfitExits: 0, testWinRatePct: 100,
       testMaxDrawdownPct: 0, oosRatio: 10, isOverfit: false,
       isBest: false,
       params: { lookbackDays: 20, zScoreThreshold: 1.5, holdingDays: 5, minTurnoverRub: 300_000_000 },
@@ -181,6 +186,12 @@ describe('Движок бэктестинга и оптимизатор сетк
     assert.equal(exitGrid.cells.length, 4);
     assert.ok(exitGrid.cells.every((cell) => cell.params.stopLossMode === 'atr'));
     assert.ok(exitGrid.cells.every((cell) => cell.params.takeProfitMode === 'atr'));
+    assert.ok(exitGrid.cells.every((cell) =>
+      Number.isInteger(cell.trainStopLossExits) && Number.isInteger(cell.trainTakeProfitExits) &&
+      Number.isInteger(cell.testStopLossExits) && Number.isInteger(cell.testTakeProfitExits) &&
+      cell.trainStopLossExits + cell.trainTakeProfitExits <= cell.trainTradesCount &&
+      cell.testStopLossExits + cell.testTakeProfitExits <= cell.testTradesCount
+    ));
   });
 
   it('рассчитывает проскальзывание, ставку фондирования (fixed vs cbr_dynamic) и детерминированный SHA-256 хэш', () => {
