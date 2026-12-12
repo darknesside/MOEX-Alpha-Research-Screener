@@ -731,7 +731,7 @@ export function ScreenerView({
             </div>
 
             <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
-              {['ALL', 'H2', 'H7', 'H3', 'H1', 'H4'].map((code) => (
+              {['ALL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7'].map((code) => (
                 <button
                   key={code}
                   type="button"
@@ -770,7 +770,9 @@ export function ScreenerView({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-8 gap-3 pt-2 border-t border-slate-100 text-xs">
+        <details className="border-t border-slate-100 pt-2">
+          <summary className="cursor-pointer text-xs font-medium text-slate-600 py-1">Фильтры и брокер — при необходимости</summary>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-8 gap-3 pt-3 text-xs">
           <label className="block lg:col-span-2">
             <span className="text-slate-500 block mb-1">Брокер (расчёт издержек)</span>
             <select
@@ -884,7 +886,8 @@ export function ScreenerView({
               </select>
             </div>
           </label>
-        </div>
+          </div>
+        </details>
       </div>
 
       {/* Main Screener Table */}
