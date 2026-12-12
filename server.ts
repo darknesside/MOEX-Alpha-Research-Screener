@@ -451,6 +451,15 @@ app.post('/api/strategies/:code/optimized-params', attachWorkspace, async (req: 
       });
     }
 
+    const [currentStrategy] = await db
+      .select({ optimizedParams: strategies.optimizedParams })
+      .from(strategies)
+      .where(eq(strategies.code, code))
+      .limit(1);
+    if (!currentStrategy) {
+      return res.status(404).json({ error: 'Стратегия не найдена.' });
+    }
+
     const checklist = (experiment.confirmationChecklist ?? {}) as Record<string, unknown>;
     const requiredChecks = [
       'positiveNetExpectancy',
@@ -471,7 +480,8 @@ app.post('/api/strategies/:code/optimized-params', attachWorkspace, async (req: 
         ? `Не пройдены проверки: ${failedChecks.join(', ')}. Предыдущие активные параметры сохранены.`
         : 'Результат не прошёл проверку или не содержит корректный набор параметров. Предыдущие активные параметры сохранены.';
       await db.update(strategies).set({
-        optimizerStatus: 'REJECTED',
+        // A failed new run must not disable a previously validated parameter set.
+        optimizerStatus: currentStrategy.optimizedParams ? 'ACTIVE' : 'REJECTED',
         optimizerMessage: message,
         updatedAt: new Date(),
       }).where(eq(strategies.code, code));
