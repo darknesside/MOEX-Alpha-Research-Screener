@@ -622,15 +622,13 @@ export function BacktestLabView({
               xAxisLabel: response.xAxis.label,
               yAxisLabel: response.yAxis.label,
               cell,
-              selectionNote: cell.trainTradesCount < 5
-                ? 'Недостаточно сделок TRAIN (<5)'
-                : cell.trainTradesCount < 12
-                  ? 'Резервный пул: не менее 5 сделок TRAIN'
-                  : cell.trainNetReturnPct <= 0
-                    ? 'TRAIN net не положительный'
-                    : cell.isBest
-                      ? 'Выбрана по TRAIN'
-                      : 'Не выбрана по TRAIN score',
+              selectionNote: cell.isBest
+                ? cell.trainTradesCount >= 12 && cell.trainNetReturnPct > 0
+                  ? 'Выбрана по основному TRAIN-критерию'
+                  : 'Выбрана по резервному TRAIN-критерию'
+                : cell.trainTradesCount < 5
+                  ? 'Недостаточно сделок TRAIN (<5)'
+                  : 'Не выбрана по TRAIN score',
             })));
             setAutoSweepRows([...rows]);
             if (phaseBest) {
