@@ -46,6 +46,10 @@ export interface StrategyMeta {
   closedReason: string | null;
   defaultParams: StrategyParamSchema;
   allowedDirections: string[];
+  optimizerStatus?: string;
+  optimizerMessage?: string | null;
+  optimizedExperimentCode?: string | null;
+  optimizedAt?: string | null;
 }
 
 /** Интерактивная лаборатория тестирования стратегий, оптимизации сетки параметров и проверки устойчивости. */
@@ -665,6 +669,16 @@ export function BacktestLabView({
             <h3 className="text-sm font-semibold text-slate-900">Автоматическая настройка стратегии</h3>
             <p className="text-xs text-slate-500 mt-1">
               Система сама проверит 18 вариантов, подберёт параметры сигнала и уровни ограничения убытка / фиксации прибыли, затем проверит результат на отдельном периоде.
+            </p>
+            <p className="text-xs mt-2" role="status">
+              {currentStrat.optimizerStatus === 'ACTIVE'
+                ? `Автопараметры применяются в ежедневном скринере · эксперимент ${currentStrat.optimizedExperimentCode ?? '—'}.`
+                : currentStrat.optimizerStatus === 'REJECTED'
+                  ? 'Последний подбор не прошёл проверку. Ранее активные параметры сохранены.'
+                  : currentStrat.optimizerStatus === 'BLOCKED_H4_PIT'
+                    ? 'Автоприменение заблокировано защитой PIT для H4.'
+                    : 'Пока используются исходные параметры стратегии.'}
+              {currentStrat.optimizerMessage ? ` ${currentStrat.optimizerMessage}` : ''}
             </p>
           </div>
           <button
