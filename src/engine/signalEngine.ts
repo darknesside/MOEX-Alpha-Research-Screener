@@ -217,7 +217,7 @@ export interface SignalDiagnosticObservation {
   date: string;
   metricName: string;
   value: number;
-  transform: 'absolute' | 'distance_from_one' | 'identity';
+  transform: 'absolute' | 'distance_from_one' | 'lower_tail' | 'identity';
 }
 
 /** Результат оценки сигналов за сессию со статистикой отсева защитных фильтров. */
