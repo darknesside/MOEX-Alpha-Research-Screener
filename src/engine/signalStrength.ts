@@ -10,7 +10,7 @@ export interface HistoricalDiagnosticObservation {
   value: number;
 }
 
-export type DiagnosticExtremenessTransform = 'absolute' | 'distance_from_one' | 'identity';
+export type DiagnosticExtremenessTransform = 'absolute' | 'distance_from_one' | 'lower_tail' | 'identity';
 
 function isValidIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -26,6 +26,8 @@ function applyTransform(
   switch (transform) {
     case 'distance_from_one':
       return Math.abs(value - 1);
+    case 'lower_tail':
+      return -value;
     case 'identity':
       return value;
     case 'absolute':
