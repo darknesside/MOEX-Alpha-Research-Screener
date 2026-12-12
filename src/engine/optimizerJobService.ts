@@ -47,7 +47,7 @@ function normalizeRequest(input: OptimizerRunRequest): OptimizerRunRequest {
     ...base,
     commissionBuyBps: 3.45,
     commissionSellBps: 3.45,
-    exchangeFeeBps: Math.max(0, base.exchangeFeeBps ?? 0),
+    exchangeFeeBps: Number.isFinite(base.exchangeFeeBps) ? Math.max(0, base.exchangeFeeBps ?? 0) : 0,
     futuresContractFeeRub: 1.5,
     fundingMode: 'cbr_dynamic',
     brokerBorrowSpreadPct: 2.5,
@@ -55,7 +55,7 @@ function normalizeRequest(input: OptimizerRunRequest): OptimizerRunRequest {
     slippageBps: 3,
     runWalkForward: true,
     multipleTestingTrials: broad + refinement,
-    marketImpactCoefficientBps: Math.max(10, base.marketImpactCoefficientBps ?? 10),
+    marketImpactCoefficientBps: Number.isFinite(base.marketImpactCoefficientBps) ? Math.max(10, base.marketImpactCoefficientBps ?? 10) : 10,
   };
   return { baseRequest: fixedRequest, broadCandidateCount: broad, refinementCandidateCount: refinement, finalistCount: finalists };
 }
@@ -139,7 +139,7 @@ async function processPhase(runId: number, request: BacktestRequest, phase: 'BRO
     const started = Date.now();
     await db.update(optimizerCandidates).set({ status: 'RUNNING', startedAt: new Date(), errorMessage: null })
       .where(and(eq(optimizerCandidates.id, row.id), eq(optimizerCandidates.status, 'PENDING')));
-    await db.update(optimizerRuns).set({ status: 'RUNNING', currentPhase: phase, heartbeatAt: new Date(), updatedAt: new Date() })
+    await db.update(optimizerRuns).set({ currentPhase: phase, heartbeatAt: new Date(), updatedAt: new Date() })
       .where(eq(optimizerRuns.id, runId));
     try {
       // The search request ends at trainEndDate. The external TEST interval is not
@@ -242,6 +242,8 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     const finalists = allScored.slice(0, request.finalistCount ?? 25);
     await db.update(optimizerRuns).set({ currentPhase: 'FINAL_TEST', heartbeatAt: new Date(), updatedAt: new Date() }).where(eq(optimizerRuns.id, runId));
 
+    const [trialCountRow] = await db.select({ value: sql<number>`count(*)::int` }).from(optimizerCandidates).where(eq(optimizerCandidates.runId, runId));
+    const actualTrials = Math.max(1, trialCountRow?.value ?? 1);
     let finalOrdinal = 0;
     for (const finalist of finalists) {
       const [currentRun] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
@@ -256,7 +258,7 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
           ...base,
           params: existing.paramsJson as BacktestRequest['params'],
           runWalkForward: false,
-          multipleTestingTrials: (request.broadCandidateCount ?? 1000) + (request.refinementCandidateCount ?? 0),
+          multipleTestingTrials: actualTrials,
         });
         await db.update(optimizerCandidates).set({
           testMetrics: testOutput.testMetrics,
@@ -324,7 +326,7 @@ export async function resumeOptimizerRun(runId: number, userUid: string) {
   const [run] = await db.select().from(optimizerRuns)
     .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.userUid, userUid))).limit(1);
   if (!run) return null;
-  if (['COMPLETED', 'CANCELLED'].includes(run.status)) return run;
+  if (['COMPLETED', 'CANCELLED', 'RUNNING'].includes(run.status)) return run;
   await db.update(optimizerCandidates).set({ status: 'PENDING', startedAt: null })
     .where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.status, 'RUNNING')));
   await db.update(optimizerRuns).set({ status: 'QUEUED', errorMessage: null, finishedAt: null, updatedAt: new Date() })
