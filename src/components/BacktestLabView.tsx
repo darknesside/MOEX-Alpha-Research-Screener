@@ -861,17 +861,17 @@ export function BacktestLabView({
             <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-600 tabular-nums">
               <span>Готово: {optimizerRun.progress?.completed ?? optimizerRun.completedCandidates}/{optimizerRun.progress?.total ?? optimizerRun.totalCandidates}</span>
               <span>{optimizerRun.progress?.percent ?? 0}%</span>
-              <span>Скорость: {optimizerRun.progress?.candidatesPerSecond ?? 0} кандид./с</span>
+              <span>Скорость: {optimizerRun.progress?.candidatesPerSecond ?? 0} кандид./с</span><span>Финальный TEST: {optimizerRun.progress?.finalTestCompleted ?? 0}/{optimizerRun.progress?.finalTestTotal ?? 0}</span>
               <span>ETA: {optimizerRun.progress?.etaMs == null ? '—' : `${Math.ceil(optimizerRun.progress.etaMs / 60000)} мин`}</span>
             </div>
             <details open>
               <summary className="cursor-pointer text-xs font-semibold text-slate-700">Журнал испытаний ({optimizerRun.candidates?.length ?? 0})</summary>
               <div className="overflow-auto max-h-80 mt-2">
                 <table className="min-w-[900px] w-full text-[10px] tabular-nums">
-                  <thead className="sticky top-0 bg-slate-50"><tr className="text-slate-600"><th className="p-2 text-left">№</th><th className="p-2 text-left">Этап</th><th className="p-2 text-left">Статус</th><th className="p-2 text-right">TRAIN сделок</th><th className="p-2 text-right">TRAIN net</th><th className="p-2 text-right">TRAIN Sharpe</th><th className="p-2 text-right">WF folds</th><th className="p-2 text-right">TEST сделок</th><th className="p-2 text-right">TEST net</th><th className="p-2 text-right">TEST Sharpe</th><th className="p-2 text-left">Ошибка / причина</th></tr></thead>
+                  <thead className="sticky top-0 bg-slate-50"><tr className="text-slate-600"><th className="p-2 text-left">№</th><th className="p-2 text-left">Этап</th><th className="p-2 text-left">Параметры</th><th className="p-2 text-left">Статус</th><th className="p-2 text-right">TRAIN сделок</th><th className="p-2 text-right">TRAIN net</th><th className="p-2 text-right">TRAIN Sharpe</th><th className="p-2 text-right">WF folds</th><th className="p-2 text-right">TEST сделок</th><th className="p-2 text-right">TEST net</th><th className="p-2 text-right">TEST Sharpe</th><th className="p-2 text-left">Ошибка / причина</th></tr></thead>
                   <tbody>{(optimizerRun.candidates ?? []).map((candidate) => (
                     <tr key={candidate.id} className="border-t border-slate-100">
-                      <td className="p-2">{candidate.ordinal + 1}</td><td className="p-2">{candidate.phase}</td><td className="p-2">{candidate.status}</td>
+                      <td className="p-2">{candidate.ordinal + 1}</td><td className="p-2">{candidate.phase}</td><td className="p-2 whitespace-normal min-w-[260px]">{Object.entries(candidate.paramsJson).filter(([, value]) => value !== undefined).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</td><td className="p-2">{candidate.status}</td>
                       <td className="p-2 text-right">{candidate.trainMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.trainMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.trainMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
                       <td className="p-2 text-right">{candidate.walkForwardMetrics?.length ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.tradesCount ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.netReturnPct?.toFixed(2) ?? '—'}</td><td className="p-2 text-right">{candidate.testMetrics?.sharpeRatio?.toFixed(2) ?? '—'}</td>
                       <td className="p-2 text-rose-700">{candidate.errorMessage ?? '—'}</td>
