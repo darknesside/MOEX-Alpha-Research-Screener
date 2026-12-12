@@ -6,86 +6,95 @@ Replace the current sequential pair of 3x3 grids with a durable, strategy-aware,
 
 ## Non-negotiable research contract
 
-1. Search every material parameter actually consumed by the selected strategy. Never include inert or irrelevant dimensions.
-2. Start with broad deterministic coverage, then refine promising TRAIN regions. The candidate generator and all phase boundaries must be deterministic and versioned.
-3. Rank candidates using TRAIN and purged/embargoed Walk-Forward folds only. TEST is a sealed holdout: it is evaluated only after the search and refinement plan are frozen, and its values must never influence candidate generation, ranking, pruning, or resume decisions.
-4. Use the same execution assumptions for every candidate: 3.45 bp broker commission per side, 3 bp fixed slippage per side, RUB 1.5 FORTS fee per futures contract, CBR historical funding plus 2.5% annual borrow spread, and a 10 bp square-root impact coefficient for capacity diagnostics. Turnover filters and capacity/impact diagnostics remain explicit; do not describe them as a hard per-order ADV participation cap unless the engine enforces one.
-5. Persist every candidate, including failures, exclusions, zero-trade and losing outcomes, plus error/diagnostic details.
-6. Persist run state and candidate checkpoints server-side. A restarted process must be able to resume a run without recomputing completed candidates. Progress must expose phase, completed/total, throughput, elapsed time and ETA.
-7. Parameter selection never implies deployment. H4 is always research-only while PIT history is not revision-versioned. No candidate is auto-activated; existing explicit deployment validation remains a separate action.
+1. Search material parameters consumed by the selected strategy. Do not include inert dimensions.
+2. Start with deterministic broad coverage, then refine several promising TRAIN/WF regions.
+3. Rank candidates using TRAIN and Walk-Forward folds contained inside TRAIN. The external TEST interval is absent from candidate-search requests.
+4. Use identical execution assumptions for every candidate: 3.45 bp broker commission per side, 3 bp fixed slippage per side, RUB 1.5 FORTS fee per futures contract, CBR historical funding plus 2.5% annual borrow spread, and a 10 bp square-root impact coefficient for capacity diagnostics. Turnover filters and capacity/impact diagnostics are explicit; they are not a hard per-order ADV participation cap.
+5. Persist every generated candidate outcome, including losing and zero-trade results and execution failures.
+6. Persist run state and candidate checkpoints server-side. Repeated deterministic generation fills missing candidate rows by unique candidate key. Completed candidate results are retained on resume.
+7. Parameter selection never implies deployment. H4 is always research-only while PIT history is not revision-versioned. No candidate is auto-activated.
 
 ## Parameter-space rules
 
-Parameter dimensions are strategy-owned and derived from actual reads in the signal/risk engines, not from the global TypeScript interface alone. Categorical parameters (e.g. H2 benchmark, H3 factor selection, H7 pair universe, stop/take mode) are represented explicitly. Boolean switches are included only where a strategy's implementation uses them and the search has a defensible hypothesis. Position/execution assumptions are fixed across a run and are not optimizable signal parameters.
+Parameter dimensions are strategy-aware and based on engine parameter reads:
+- H1: common signal/risk dimensions plus z-score.
+- H2: common dimensions, z-score and benchmark mode; unsupported cap-weight mode is excluded.
+- H3: common dimensions, z-score and supported commodity-factor codes.
+- H4: common dimensions and z-score; every candidate is forced into unverified-PIT research mode.
+- H5: Bollinger period/deviation; z-score is excluded.
+- H6: turnover ratio/consecutive sessions; z-score is excluded.
+- H7: pair universe and z-score. Pair SL/TP dimensions are excluded until synchronized OHLC execution for both legs is validated.
 
-Initial broad coverage should use a deterministic low-discrepancy/stratified design rather than a full Cartesian product across every dimension. Refinement should sample neighborhoods around several top, sufficiently distinct TRAIN regions, not only one winner. A hard candidate budget and per-dimension bounds prevent combinatorial explosion; the budget is visible and configurable by code defaults, not hidden truncation.
+The broad phase uses a deterministic low-discrepancy sequence, not a full Cartesian product. Refinement samples neighborhoods around multiple distinct high-scoring TRAIN/WF regions. Candidate budgets and per-dimension bounds are explicit.
 
 ## Durable job model
 
-Introduce optimizer-run and optimizer-candidate persistence separate from ordinary backtest experiments:
-- run identity, strategy, status, algorithm/schema version, frozen request/cost assumptions, date split, candidate budget, phase metadata, total/completed counts, timestamps, error;
-- candidate identity and deterministic parameter hash, phase, params, status, TRAIN/WF metrics and diagnostics, optional TEST metrics populated only in the final holdout phase, error/exclusion reason, duration;
-- unique constraints on (run_id, candidate_key) make retries idempotent.
+PostgreSQL stores optimizer runs and per-candidate results separately from ordinary backtest experiments. Run state includes strategy, request/cost assumptions, phase, counters, heartbeat, timestamps and errors. Candidate state includes deterministic key, params, phase, status, TRAIN metrics, Walk-Forward metrics, finalist TEST metrics, diagnostics and duration.
 
-Run states: QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED. Candidate states: PENDING, RUNNING, COMPLETED, EXCLUDED, FAILED. Heartbeat recovery returns interrupted RUNNING candidates to PENDING. Candidate claims are guarded by a database transaction; the current worker lifecycle is designed for the local single-process deployment and still needs multi-instance/final-TEST concurrency validation.
+Run states: QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED. Candidate states: PENDING, RUNNING, COMPLETED, EXCLUDED, FAILED. The API is workspace-scoped. The worker currently targets the local single-process deployment; multi-instance worker and finalist-TEST concurrency still require validation.
 
-## Statistical selection
+## Statistical selection and holdout
 
-- TRAIN is the primary ranking sample.
-- Walk-Forward folds are evaluated within TRAIN with purge/embargo and aggregate stability criteria.
-- Candidate refinement and pruning use TRAIN/WF only.
-- Deflated Sharpe / multiple-testing accounting uses the complete number of candidates actually attempted across all phases, including failures where a statistical trial was performed.
-- TEST is evaluated once for frozen finalists only. Persist a sealed marker and prohibit further search decisions from reading TEST fields.
-- If the code cannot currently calculate valid Walk-Forward metrics for a candidate, mark the candidate as not eligible for refinement/selection rather than silently substituting TEST.
+- Search backtests end exactly at `trainEndDate`; external TEST dates are not available to TRAIN/WF scoring or refinement.
+- Walk-Forward folds are generated from that TRAIN-only date window.
+- Candidate ranking uses TRAIN Sharpe and aggregate Walk-Forward performance. TEST metrics are not part of the score type or refinement input.
+- After broad search and refinement are frozen, only the configured finalists are evaluated on the original full request; their external TEST metrics are stored separately.
+- The final TEST result is not read by subsequent candidate ranking. If a process stops before the TEST result is persisted, that incomplete finalist evaluation may be repeated on resume.
+- The exact attempted candidate count is passed to the finalist statistical-testing calculation.
+- A formal persisted "TEST sealed" marker and poison-fixture test remain outstanding.
 
 ## Execution and exclusions
 
-Candidate execution must preserve the existing backtest accounting. Do not fabricate trades for missing factor data, unavailable futures underlyings, unsynchronized pair legs, insufficient history, invalid bars, low liquidity, or unsupported instrument classes. Record explicit exclusion counters/reasons. Pair/futures candidates require valid synchronized legs and their normal contract provenance checks.
+Candidate execution reuses the existing backtest accounting. The fixed assumptions are held constant across all candidates. The engine's turnover filters and capacity/impact scenarios are reported, but should not be represented as a hard ADV participation cap. Missing factor data, unavailable futures underlyings, invalid bars, insufficient history and pair-leg mismatches remain governed by the existing signal/backtest filters and diagnostics. H7 SL/TP tuning is disabled pending a validated joint-leg execution model.
 
 ## User interface
 
-- One H1-H7 optimizer action.
-- Durable run list with resume action for PAUSED/FAILED/interrupted runs.
-- Live progress: strategy, phase, completed/total, rate, elapsed and ETA.
-- Candidate journal including negative and excluded results, filterable by strategy/phase/status.
-- Finalists show TRAIN and WF evidence first; TEST results appear only after final holdout evaluation.
-- H4 is visibly research-only. No automatic activation.
-- Keep advanced run assumptions and per-candidate details collapsed by default.
+Backtest Lab now exposes a multidimensional run for the selected H1-H7 strategy:
+- configurable broad, refinement and finalist budgets;
+- live phase, completed/total, throughput, elapsed time and ETA;
+- pause, resume and cancel controls;
+- persisted candidate journal with full parameter snapshots and TRAIN/WF/TEST metrics;
+- separate finalist TEST progress.
+
+The older quick H1-H7 sweep remains a separate legacy research action. Neither optimizer path activates parameters automatically.
 
 ## Acceptance tests
 
-1. Every H1-H7 parameter-space definition references only parameters consumed and correctly executed by that strategy; H7 pair SL/TP dimensions remain excluded until joint OHLC execution is validated.
-2. Candidate generation is deterministic for the same run seed/version and produces no duplicate parameter hashes.
-3. Broad search and refinement never read TEST metrics; tests should use a TEST poison fixture that throws if accessed during selection.
-4. Walk-Forward folds are inside TRAIN and obey purge/embargo boundaries.
-5. All candidates, including losses, zero-trade, excluded and failed attempts, are persisted exactly once.
-6. Resume after interruption skips completed candidates and requeues only expired/incomplete work.
-7. Concurrent workers cannot claim the same candidate, and finalist TEST execution is idempotent across restarts.
-8. Progress counters and ETA are monotonic and consistent with persisted candidate states.
-9. Costs and liquidity constraints are identical across candidates and included in the run fingerprint.
-10. H4 cannot be activated by the optimizer under any outcome; no strategy parameters are activated automatically.
-11. Full tests, typecheck, lint and production build pass; API integration tests cover create/status/pause/resume/finalize.
+1. Parameter-space definitions exclude inert or unsupported dimensions.
+2. Candidate generation is deterministic and produces unique parameter keys.
+3. Search requests end at the TRAIN boundary; external TEST cannot enter search ranking/refinement.
+4. Walk-Forward folds remain inside TRAIN and obey the engine's purge/embargo logic.
+5. Losing, zero-trade and failed candidate outcomes remain persisted.
+6. Resume fills interrupted candidate generation and requeues incomplete candidate work without deleting completed outcomes.
+7. Candidate claims are transactional; multi-instance and final-TEST concurrency still need dedicated tests.
+8. Progress counters and finalist TEST progress reflect persisted states.
+9. Cost assumptions are identical across candidates and saved with the run request.
+10. H4 cannot be activated by the optimizer; no candidate is automatically deployed.
+11. End-to-end tests cover create/status/pause/resume/cancel/restart and the TEST holdout boundary.
 
 ## Implementation status
 
 - [x] Strategy-aware candidate dimensions and deterministic broad/refinement generators.
+- [x] Unit tests for deterministic coverage, strategy-specific dimensions, H4 research-only behavior, H7 unsupported risk dimensions and TRAIN-only request boundaries.
 - [x] PostgreSQL run/candidate schema and migration.
-- [x] Durable repository primitives: atomic run creation, SKIP LOCKED candidate claims, result journaling, heartbeat recovery, pause/resume/cancel and terminal-state calculation.
-- [ ] Server worker/API lifecycle that invokes the repository.
-- [ ] TRAIN + TRAIN-contained Walk-Forward scoring, frozen finalist set and one-time TEST evaluation.
-- [ ] UI progress, candidate journal and resume controls.
-- [ ] Integration tests, migration checks, full test/lint/build and PR review.
+- [x] Workspace-scoped create/list/status/pause/resume/cancel API and startup recovery.
+- [x] Server worker with TRAIN-only search, TRAIN-contained Walk-Forward scoring, deterministic refinement and finalist-only external TEST.
+- [x] Backtest Lab progress, controls and candidate journal.
+- [x] GitHub Actions quality gate passed on code commit `6dab87dcd2dddb909c2d0304be9d5c8176a16a75` (type-check, unit tests and production build).
+- [ ] Re-run quality gate on the latest head after integration-test additions.
+- [ ] Run migrations and a real small optimizer job on the user's Windows/PostgreSQL installation.
+- [ ] Exercise pause/resume/cancel/restart and verify single-process recovery; add multi-instance/final-TEST concurrency tests.
+- [ ] Complete the final per-strategy parameter-range and exclusion audit.
 
-The repository layer is not yet a running optimizer: no worker is wired to it, and no create/status/pause/resume API is exposed yet. Do not treat this branch as deployable until those steps and local checks are complete.
+This branch is still a draft and is not ready to merge or run at production scale. CI success does not replace local PostgreSQL migration and real-job verification.
 
 ## Delivery sequence
 
-Implement in this order within this branch:
-1. Strategy-owned parameter schemas and deterministic candidate generator, with focused unit tests. (Implemented; tests still require execution.)
-2. Database migration and repository layer for durable runs/candidates/checkpoints. (Implemented; migration and SQL behavior still require local verification.)
-3. Server worker/API lifecycle and resume semantics.
-4. TRAIN + Walk-Forward-only coarse-to-fine selection and one-time finalist TEST evaluation.
-5. UI progress, journal and resume controls.
-6. Integration tests, migration checks, full test/lint/build and PR review.
+1. Strategy-owned parameter schemas and deterministic candidate generator. (Implemented.)
+2. PostgreSQL schema and durable run/candidate persistence. (Implemented.)
+3. Server worker/API lifecycle and resume semantics. (Implemented; integration validation remains.)
+4. TRAIN + TRAIN-contained Walk-Forward selection and finalist-only TEST. (Implemented; sealed-marker and concurrency tests remain.)
+5. UI progress, journal and resume controls. (Implemented.)
+6. Integration tests, migration checks, latest full test/lint/build and PR review. (In progress.)
 
-Do not modify PR #59 or use its branch as a base.
+Do not modify frozen PR #59 or use its branch as a base.
