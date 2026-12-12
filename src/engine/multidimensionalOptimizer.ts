@@ -90,7 +90,13 @@ function stableValue(value: unknown): string {
 export function getOptimizerDimensions(strategyCode: string): OptimizerDimension[] {
   const specific = STRATEGY_DIMENSIONS[strategyCode];
   if (!specific) throw new Error(`Многомерный оптимизатор не поддерживает стратегию ${strategyCode}.`);
-  return [...COMMON_DIMENSIONS, ...specific].map((dimension) => ({ ...dimension } as OptimizerDimension));
+  const dimensions = [...COMMON_DIMENSIONS, ...specific];
+  // H7 currently evaluates paired-leg risk exits from synchronized closes only;
+  // do not optimize stop/target thresholds until conservative joint OHLC execution exists.
+  const eligible = strategyCode === 'H7'
+    ? dimensions.filter((dimension) => !['stopLossMode', 'stopLossValue', 'takeProfitMode', 'takeProfitValue'].includes(dimension.key))
+    : dimensions;
+  return eligible.map((dimension) => ({ ...dimension } as OptimizerDimension));
 }
 
 function sampleDimension(dimension: OptimizerDimension, unit: number): unknown {
