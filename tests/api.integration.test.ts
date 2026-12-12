@@ -31,7 +31,7 @@ describe('HTTP-интеграционные тесты Express API', { skip: !pr
     assert.equal(me.status, 200);
     assert.ok(me.data.uid);
 
-    const strats = await apiJson<Array<{ code: string; isClosed: boolean }>>('/api/strategies');
+    const strats = await apiJson<Array<{ code: string; isClosed: boolean; optimizerStatus: string }>>('/api/strategies');
     assert.equal(strats.status, 200);
     assert.ok(Array.isArray(strats.data) && strats.data.length >= 7);
     assert.ok(strats.data.some((s) => s.code === 'H1'));
