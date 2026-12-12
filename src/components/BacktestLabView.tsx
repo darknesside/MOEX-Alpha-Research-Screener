@@ -683,7 +683,7 @@ export function BacktestLabView({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {strategies.map((s) => {
+          {strategies.slice().sort((a, b) => a.code.localeCompare(b.code)).map((s) => {
             const active = s.code === selectedCode;
             return (
               <button
