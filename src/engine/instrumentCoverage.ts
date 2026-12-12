@@ -211,12 +211,17 @@ function buildOne(
         else if (!activeOnDate(meta, date) || !activeOnDate(spot, date)) reason = 'NOT_LISTED';
         else if (!dataset.barBySecidDate.get(meta.secid)?.get(date)?.isValid ||
                  !dataset.barBySecidDate.get(spot.secid)?.get(date)?.isValid) reason = 'INVALID_OR_MISSING_BARS';
-        else if (consecutiveValidCount(dataset, meta.secid, date) < params.lookbackDays + 3) reason = 'INSUFFICIENT_UNINTERRUPTED_HISTORY';
         else {
           const bars = dataset.barsBySecid.get(meta.secid) ?? [];
           const idx = dataset.barIdxMapBySecid.get(meta.secid)?.get(date) ?? -1;
-          const window = bars.slice(Math.max(0, idx - params.lookbackDays + 1), idx + 1);
-          if (window.length < 15 || window.some(b => !b.contractSecid)) reason = 'MISSING_CONTRACT_PROVENANCE';
+          const spotMap = dataset.barBySecidDate.get(spot.secid);
+          const window = bars.slice(Math.max(0, idx - params.lookbackDays + 1), idx + 1).filter(
+            bar => bar.isValid && bar.adjClose > 0 && spotMap?.get(bar.tradeDate)?.isValid &&
+              (spotMap.get(bar.tradeDate)?.adjClose ?? 0) > 0 &&
+              !(bar.high <= bar.low && bar.turnoverRub > 0)
+          );
+          if (window.length < 15) reason = 'MISSING_SYNCHRONIZED_PAIR_DATA';
+          else if (window.some(b => !b.contractSecid)) reason = 'MISSING_CONTRACT_PROVENANCE';
           else {
             const spotBars = dataset.barsBySecid.get(spot.secid) ?? [];
             const spotIdx = dataset.barIdxMapBySecid.get(spot.secid)?.get(date) ?? -1;
