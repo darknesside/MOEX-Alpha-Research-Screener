@@ -36,6 +36,7 @@ interface AutoSweepStrategyStatus {
   status: 'COMPLETED' | 'NO_ELIGIBLE' | 'BLOCKED' | 'ERROR' | 'MISSING';
   tested: number;
   message: string;
+  bestParams?: StrategyParamSchema;
 }
 
 interface StrategyStatusHistoryRow {
@@ -129,19 +130,15 @@ export function BacktestLabView({
   const [gridError, setGridError] = useState<string | null>(null);
   const [gridResult, setGridResult] = useState<GridSearchOutput | null>(null);
 
-  // One-click, strategy-aware automatic parameter sweep.
-  const [autoGridRunning, setAutoGridRunning] = useState(false);
-  const [autoGridPhase, setAutoGridPhase] = useState(0);
-  const [autoGridCompletedCandidates, setAutoGridCompletedCandidates] = useState(0);
-  const [autoGridElapsedSeconds, setAutoGridElapsedSeconds] = useState(0);
-  const [autoGridBestParams, setAutoGridBestParams] = useState<StrategyParamSchema | null>(null);
-  const [autoGridError, setAutoGridError] = useState<string | null>(null);
-  const [autoGridSummary, setAutoGridSummary] = useState<string | null>(null);
   // Cross-strategy audit: every H1-H7 grid cell is retained and rendered, not just the winner.
   const [autoSweepRunning, setAutoSweepRunning] = useState(false);
   const [autoSweepProgress, setAutoSweepProgress] = useState('');
   const [autoSweepRows, setAutoSweepRows] = useState<AutoSweepAuditRow[]>([]);
   const [autoSweepStatuses, setAutoSweepStatuses] = useState<AutoSweepStrategyStatus[]>([]);
+  const [autoSweepApplyingCode, setAutoSweepApplyingCode] = useState<string | null>(null);
+  const [autoSweepApplyMessage, setAutoSweepApplyMessage] = useState<string | null>(null);
+  // Explicit H4-only research opt-in is independent of the currently selected strategy.
+  const [h4ResearchOptIn, setH4ResearchOptIn] = useState(false);
 
   useEffect(() => {
     try {
@@ -169,15 +166,6 @@ export function BacktestLabView({
       // The visible in-memory audit remains usable if browser storage is unavailable.
     }
   }, [autoSweepRows, autoSweepStatuses]);
-
-  useEffect(() => {
-    if (!autoGridRunning) return;
-    const startedAt = Date.now();
-    const interval = window.setInterval(() => {
-      setAutoGridElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [autoGridRunning]);
 
   const handleSelectTariff = (id: string) => {
     setBrokerTariffId(id);
@@ -308,9 +296,6 @@ export function BacktestLabView({
       setError(null);
       setGridResult(null);
       setGridError(null);
-      setAutoGridBestParams(null);
-      setAutoGridError(null);
-      setAutoGridSummary(null);
       const signalPhase = getAutoOptimizerPhases(currentStrat.code)[0];
       setXAxisKey(signalPhase.xAxis.key);
       setXMin(signalPhase.xAxis.values[0]);
@@ -326,7 +311,8 @@ export function BacktestLabView({
   const executeBacktest = async (
     forceRerun = false,
     overrideParams?: StrategyParamSchema,
-    gridSearchTrials?: number
+    gridSearchTrials?: number,
+    strategyCode = selectedCode
   ): Promise<BacktestOutput | null> => {
     setRunning(true);
     setError(null);
@@ -337,10 +323,10 @@ export function BacktestLabView({
       ...requestedParams,
       // Unversioned Smart-Lab PIT data is research-only; never carry this opt-in to other strategies.
       allowUnverifiedPitResearch:
-        selectedCode === 'H4' && requestedParams.allowUnverifiedPitResearch === true,
+        strategyCode === 'H4' && (h4ResearchOptIn || requestedParams.allowUnverifiedPitResearch === true),
     };
     const payload: BacktestRequest = {
-      strategyCode: selectedCode,
+      strategyCode,
       params: effectiveParams,
       dateFrom,
       dateTo,
@@ -420,7 +406,10 @@ export function BacktestLabView({
         body: JSON.stringify({
           baseRequest: {
             strategyCode: selectedCode,
-            params,
+            params: {
+              ...params,
+              allowUnverifiedPitResearch: selectedCode === 'H4' && h4ResearchOptIn,
+            },
             dateFrom,
             dateTo,
             trainEndDate,
@@ -445,104 +434,6 @@ export function BacktestLabView({
       setGridError(err instanceof Error ? err.message : 'Ошибка выполнения Grid-Search');
     } finally {
       setGridRunning(false);
-    }
-  };
-
-  const executeAutoOptimization = async () => {
-    if (!currentStrat) return;
-    const blockReason = getAutoOptimizerBlockReason(selectedCode, params);
-    if (blockReason) {
-      setAutoGridError(blockReason);
-      return;
-    }
-
-    const phases = getAutoOptimizerPhases(selectedCode);
-    const totalCandidates = getAutoOptimizerCandidateCount(selectedCode);
-    setAutoGridError(null);
-    setAutoGridSummary(null);
-    setAutoGridBestParams(null);
-    setAutoGridCompletedCandidates(0);
-    setAutoGridPhase(0);
-    setAutoGridElapsedSeconds(0);
-    setAutoGridRunning(true);
-
-    let candidateParams = params;
-    let selectedCell: GridSearchCell | null = null;
-    let completedCandidates = 0;
-    try {
-      for (let index = 0; index < phases.length; index++) {
-        const phase = phases[index];
-        setAutoGridPhase(index + 1);
-        const response = await apiFetch<GridSearchOutput>('/api/backtest/grid-search', {
-          method: 'POST',
-          body: JSON.stringify({
-            baseRequest: {
-              strategyCode: selectedCode,
-              params: candidateParams,
-              dateFrom,
-              dateTo,
-              trainEndDate,
-              brokerTariffId,
-              commissionBuyBps,
-              commissionSellBps,
-              exchangeFeeBps,
-              futuresContractFeeRub,
-              fundingMode,
-              fundingRateAnnualPct,
-              brokerBorrowSpreadPct,
-              slippageModel,
-              slippageBps,
-              runWalkForward: false,
-            },
-            xAxis: phase.xAxis,
-            yAxis: phase.yAxis,
-          }),
-        });
-        completedCandidates += response.cells.length;
-        setAutoGridCompletedCandidates(completedCandidates);
-        if (response.bestCell) {
-          selectedCell = response.bestCell;
-          candidateParams = response.bestCell.params;
-        }
-      }
-
-      if (!selectedCell) {
-        setAutoGridError(
-          `Не найдено допустимых параметров: ни одна из ${completedCandidates} комбинаций не набрала минимум 5 сделок TRAIN. Исходные параметры сохранены.`
-        );
-        return;
-      }
-
-      setParams(candidateParams);
-      setAutoGridBestParams(candidateParams);
-      // Persist a full backtest with the selected configuration and account for every tried candidate in DSR.
-      setAutoGridPhase(3);
-      const finalResult = await executeBacktest(true, candidateParams, totalCandidates);
-      if (!finalResult) {
-        setAutoGridError('Итоговый бэктест не завершился. Активные параметры не изменены.');
-        return;
-      }
-      const activation = await apiFetch<{
-        active: boolean;
-        optimizerStatus: string;
-        message: string;
-      }>(`/api/strategies/${selectedCode}/optimized-params`, {
-        method: 'POST',
-        body: JSON.stringify({
-          experimentCode: finalResult.experimentCode,
-          candidateCount: totalCandidates,
-        }),
-      });
-      setAutoGridSummary(
-        activation.active
-          ? `Проверено ${completedCandidates} вариантов. Новые параметры сохранены и будут использоваться ежедневным скринером. ${activation.message}`
-          : `Проверено ${completedCandidates} вариантов. Новые параметры не активированы. ${activation.message}`
-      );
-      onExperimentSaved();
-    } catch (err) {
-      setAutoGridError(err instanceof Error ? err.message : 'Ошибка автоматического перебора параметров');
-    } finally {
-      setAutoGridRunning(false);
     }
   };
 
@@ -572,9 +463,7 @@ export function BacktestLabView({
           minTurnoverRub: strategy.defaultParams.minTurnoverRub ?? 300000000,
           allowShort: strategy.defaultParams.allowShort !== false,
           // H4 can only run when the user explicitly enabled its research-only PIT opt-in.
-          allowUnverifiedPitResearch: code === 'H4' && selectedCode === 'H4'
-            ? params.allowUnverifiedPitResearch === true
-            : false,
+          allowUnverifiedPitResearch: code === 'H4' && h4ResearchOptIn,
         };
         const blockReason = getAutoOptimizerBlockReason(code, strategyParams);
         if (blockReason) {
@@ -640,6 +529,7 @@ export function BacktestLabView({
             strategyCode: code,
             status: bestCell ? 'COMPLETED' : 'NO_ELIGIBLE',
             tested,
+            bestParams: bestCell?.params,
             message: bestCell
               ? 'Сетки рассчитаны. Победитель выбран только по TRAIN; TEST показан отдельно и не участвовал в выборе. Параметры автоматически не активированы.'
               : 'Все комбинации рассчитаны, но ни одна не прошла минимальный порог 5 сделок TRAIN. Параметры не активированы.',
@@ -657,6 +547,39 @@ export function BacktestLabView({
     } finally {
       setAutoSweepProgress('Перебор H1–H7 завершён');
       setAutoSweepRunning(false);
+    }
+  };
+
+  const applyAutoSweepParams = async (item: AutoSweepStrategyStatus) => {
+    if (item.status !== 'COMPLETED' || !item.bestParams || autoSweepApplyingCode) return;
+    setAutoSweepApplyingCode(item.strategyCode);
+    setAutoSweepApplyMessage(null);
+    try {
+      const candidateCount = getAutoOptimizerCandidateCount(item.strategyCode);
+      const finalResult = await executeBacktest(true, item.bestParams, candidateCount, item.strategyCode);
+      if (!finalResult) {
+        setAutoSweepApplyMessage(`${item.strategyCode}: итоговый бэктест не завершился; параметры не активированы.`);
+        return;
+      }
+      const activation = await apiFetch<{
+        active: boolean;
+        optimizerStatus: string;
+        message: string;
+      }>(`/api/strategies/${item.strategyCode}/optimized-params`, {
+        method: 'POST',
+        body: JSON.stringify({
+          experimentCode: finalResult.experimentCode,
+          candidateCount,
+        }),
+      });
+      setAutoSweepApplyMessage(
+        `${item.strategyCode}: ${activation.active ? 'параметры активированы в ежедневном скринере.' : 'параметры не активированы.'} ${activation.message}`
+      );
+      onExperimentSaved();
+    } catch (error) {
+      setAutoSweepApplyMessage(`${item.strategyCode}: ${error instanceof Error ? error.message : 'ошибка применения параметров'}`);
+    } finally {
+      setAutoSweepApplyingCode(null);
     }
   };
 
@@ -828,9 +751,9 @@ export function BacktestLabView({
       <div className="bg-white border border-slate-200 rounded-md p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">Автоматическая настройка стратегии</h3>
+            <h3 className="text-sm font-semibold text-slate-900">Единая оптимизация гипотез H1–H7</h3>
             <p className="text-xs text-slate-500 mt-1">
-              Система сама проверит 18 вариантов, подберёт параметры сигнала и уровни ограничения убытка / фиксации прибыли, затем проверит результат на отдельном периоде.
+              Последовательно проверяются все H1–H7: параметры сигнала и ATR Stop-Loss / Take-Profit. Журнал сохраняет каждую комбинацию и раздельные результаты TRAIN и TEST. Найденные параметры не активируются автоматически.
             </p>
             <p className="text-xs mt-2" role="status">
               {currentStrat.optimizerStatus === 'ACTIVE'
@@ -846,53 +769,30 @@ export function BacktestLabView({
           <button
             type="button"
             onClick={runAllHypothesesSweep}
-            disabled={autoSweepRunning || autoGridRunning || gridRunning || running}
+            disabled={autoSweepRunning || gridRunning || running}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border border-blue-700 text-blue-800 rounded-md hover:bg-blue-50 disabled:opacity-50 transition-colors whitespace-nowrap"
           >
-            {autoSweepRunning ? 'Проверяем H1–H7...' : 'Проверить все H1–H7'}
-          </button>
-          <button
-            type="button"
-            onClick={executeAutoOptimization}
-            disabled={autoGridRunning || gridRunning || running}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap"
-          >
-            <Grid3X3 className="w-3.5 h-3.5" />
-            {autoGridRunning ? 'Подбираем параметры...' : 'Подобрать параметры автоматически'}
+            {autoSweepRunning ? 'Оптимизируем H1–H7...' : 'Оптимизировать H1–H7'}
           </button>
         </div>
 
-        {autoGridRunning && (
-          <div role="status" aria-live="polite" className="border border-blue-200 bg-blue-50 rounded-md p-3 text-xs text-blue-950 space-y-1">
-            <div className="font-semibold">
-              {autoGridPhase <= 2
-                ? `Этап ${autoGridPhase}/2: ${getAutoOptimizerPhases(selectedCode)[Math.max(0, autoGridPhase - 1)]?.label ?? 'подготовка'}`
-                : 'Финальный бэктест выбранных параметров'}
-            </div>
-            <div>Проверено вариантов: {autoGridCompletedCandidates}/{getAutoOptimizerCandidateCount(selectedCode)} · Время: {Math.floor(autoGridElapsedSeconds / 60).toString().padStart(2, '0')}:{(autoGridElapsedSeconds % 60).toString().padStart(2, '0')}</div>
-            <div className="text-blue-800">Идёт расчёт. Не закрывайте страницу и не запускайте повторный подбор.</div>
-          </div>
-        )}
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 space-y-2">
+          <label className="inline-flex items-start gap-2 text-xs font-medium text-amber-950 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={h4ResearchOptIn}
+              onChange={(event) => setH4ResearchOptIn(event.target.checked)}
+              className="mt-0.5 rounded border-amber-400"
+            />
+            Разрешить исследовательский перебор H4 на непроверенной PIT-истории
+          </label>
+          <p className="text-[11px] text-amber-900">
+            {h4ResearchOptIn
+              ? 'H4 будет включена в общий перебор (ещё 18 комбинаций). Результат останется исследовательским: Smart-Lab не предоставляет версионированную историю раскрытий и пересмотров, поэтому строгий PIT не подтверждён.'
+              : 'H4 пока будет отмечена как «Заблокирована» и пропущена. Включите разрешение, чтобы добавить 18 исследовательских комбинаций. Это не снимает ограничение качества PIT и не делает результат торговым подтверждением.'}
+          </p>
+        </div>
 
-        {autoGridError && (
-          <div className="p-3 border border-amber-200 bg-amber-50 text-amber-900 text-xs rounded-md">{autoGridError}</div>
-        )}
-
-        {autoGridSummary && autoGridBestParams && (
-          <div className="border border-emerald-200 bg-emerald-50/60 rounded-md p-3 space-y-2 text-xs">
-            <div className="font-semibold text-emerald-950">{autoGridSummary}</div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono tabular-nums">
-              {Object.entries(autoGridBestParams)
-                .filter(([key, value]) => ['zScoreThreshold', 'lookbackDays', 'holdingDays', 'bbPeriod', 'bbStdDev', 'turnoverRatioThreshold', 'consecutiveDays', 'stopLossMode', 'stopLossValue', 'takeProfitMode', 'takeProfitValue'].includes(key) && value !== undefined)
-                .map(([key, value]) => (
-                  <div key={key} className="rounded border border-emerald-100 bg-white/70 p-2">
-                    <div className="text-[10px] text-slate-500">{({ zScoreThreshold: 'Порог сигнала', lookbackDays: 'Период анализа, дней', holdingDays: 'Срок удержания, сессий', bbPeriod: 'Период Bollinger', bbStdDev: 'Чувствительность Bollinger', turnoverRatioThreshold: 'Порог оборота', consecutiveDays: 'Дней подтверждения', stopLossMode: 'Тип стопа', stopLossValue: 'Стоп-лосс × ATR', takeProfitMode: 'Тип цели', takeProfitValue: 'Тейк-профит × ATR' } as Record<string, string>)[key] ?? key}</div>
-                    <div className="font-semibold text-slate-900">{String(value)}</div>
-                  </div>
-                ))}
-            </div>
-          </div>
-        )}
         {autoSweepRunning && (
           <div className="border border-blue-200 bg-blue-50 rounded-md p-3 text-xs" role="status" aria-live="polite">
             <div className="font-semibold">{autoSweepProgress}</div>
@@ -912,6 +812,7 @@ export function BacktestLabView({
                     <th className="p-2 text-left">Статус</th>
                     <th className="p-2 text-right">Комбинаций</th>
                     <th className="p-2 text-left">Результат / причина</th>
+                    <th className="p-2 text-left">Действие</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -921,11 +822,17 @@ export function BacktestLabView({
                       <td className="p-2">{({ COMPLETED: 'Рассчитана', NO_ELIGIBLE: 'Нет допустимой', BLOCKED: 'Заблокирована', ERROR: 'Ошибка', MISSING: 'Нет в реестре' } as Record<string, string>)[item.status]}</td>
                       <td className="p-2 text-right tabular-nums">{item.tested}</td>
                       <td className="p-2 whitespace-normal min-w-[260px]">{item.message}</td>
+                      <td className="p-2">{item.status === 'COMPLETED' && item.bestParams ? (
+                        <button type="button" onClick={() => void applyAutoSweepParams(item)} disabled={autoSweepApplyingCode !== null || running} className="rounded border border-slate-300 px-2 py-1 text-[10px] font-medium hover:bg-slate-50 disabled:opacity-50">
+                          {autoSweepApplyingCode === item.strategyCode ? 'Проверяем...' : 'Применить параметры'}
+                        </button>
+                      ) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {autoSweepApplyMessage && <p className="text-xs text-slate-700" role="status">{autoSweepApplyMessage}</p>}
             <div className="overflow-x-auto max-h-[560px] overflow-y-auto border border-slate-100 rounded">
               <table className="min-w-[1180px] w-full text-[10px] border-collapse tabular-nums">
                 <thead className="sticky top-0 bg-slate-50">
@@ -1008,23 +915,6 @@ export function BacktestLabView({
             {running ? 'Выполнение теста...' : 'Запустить бэктест TRAIN / TEST'}
           </button>
         </div>
-
-        {currentStrat?.code === 'H4' && (
-          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 space-y-2">
-            <label className="inline-flex items-start gap-2 text-sm font-medium text-amber-950 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={params.allowUnverifiedPitResearch === true}
-                onChange={(event) => setParams({ ...params, allowUnverifiedPitResearch: event.target.checked })}
-                className="mt-0.5 rounded border-amber-400"
-              />
-              Разрешить исследовательский запуск H4 на непроверенной PIT-истории
-            </label>
-            <p className="text-xs text-amber-900">
-              Smart-Lab не предоставляет версионированную историю пересмотров отчётности. Без этого подтверждения H4 не генерирует сигналы. При включении результаты остаются исследовательскими: их нельзя считать строго Point-in-Time или использовать как торговое подтверждение.
-            </p>
-          </div>
-        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 text-xs">
           <label>
