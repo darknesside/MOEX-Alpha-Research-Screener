@@ -74,4 +74,34 @@ describe('Point-in-time empirical signal strength', () => {
       null
     );
   });
+
+  it('supports one-sided turnover diagnostics as distance from the neutral ratio', () => {
+    const observations = [
+      { date: '2025-01-01', value: 1.0 },
+      { date: '2025-01-02', value: 1.1 },
+      { date: '2025-01-03', value: 1.2 },
+      { date: '2025-01-04', value: 1.4 },
+    ];
+    const result = calculateHistoricalExtremenessPercentile(
+      1.3,
+      observations,
+      '2025-01-05',
+      4,
+      'distance_from_one'
+    );
+    // Distances are [0, 0.1, 0.2, 0.4]; current distance 0.3 ranks above three.
+    assert.equal(result.percentile, 87.5);
+    assert.equal(result.sampleSize, 4);
+  });
+
+  it('rejects impossible calendar dates instead of comparing malformed ISO strings', () => {
+    const result = calculateHistoricalExtremenessPercentile(
+      2,
+      [{ date: '2025-01-01', value: 1 }],
+      '2025-02-30',
+      1
+    );
+    assert.equal(result.percentile, null);
+    assert.equal(result.sampleSize, 0);
+  });
 });
