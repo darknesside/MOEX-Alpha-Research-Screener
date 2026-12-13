@@ -149,7 +149,7 @@ function evaluatePortfolioTrain(
   });
   return {
     score,
-    sharpeRatio: sharpe,
+    sharpeRatio: metrics.sharpeRatio,
     totalNetReturnPct: metrics.totalNetReturnPct,
     liquidationNetReturnPct: metrics.liquidationNetReturnPct ?? null,
     maxDrawdownPct: metrics.maxDrawdownPct,
