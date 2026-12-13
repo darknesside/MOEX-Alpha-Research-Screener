@@ -5,7 +5,7 @@
  */
 import { PairUniverseMode, SignalDirection, StrategyParamSchema } from '../types/quant.ts';
 import { H7_PAIR_DEFINITIONS } from './h7Pairs.ts';
-import { engleGrangerAdf, fitLevelHedgeRatio } from './h7Statistics.ts';
+import { engleGrangerAdf, estimateOuHalfLife, fitLevelHedgeRatio } from './h7Statistics.ts';
 import { deduplicateH4PitSnapshots, getH4PitPeriodFrequency } from './h4EarningsSensitivity.ts';
 import {
   calculateH1DividendAdjustedFairBasis,
@@ -1144,6 +1144,7 @@ export function evaluateSignalsWithStats(
       }
       const hedgeRatio = levelFit.beta;
       const spreads = levelFit.residuals;
+      const entryHalfLife = estimateOuHalfLife(spreads);
       const latestSpread = logA[logA.length - 1] - levelFit.intercept - hedgeRatio * logB[logB.length - 1];
       const sd = Math.max(0.002, stdDev(spreads));
       const zScore = (latestSpread - mean(spreads)) / sd;
@@ -1192,6 +1193,9 @@ export function evaluateSignalsWithStats(
             hedgeRatio: Number(hedgeRatio.toFixed(3)),
             hedgeRatioMethod: 'rolling_level_ols_with_engle_granger_adf',
             cointegrationValidated: true,
+            ...(entryHalfLife.halfLifeSessions !== null
+              ? { entryHalfLifeSessions: entryHalfLife.halfLifeSessions }
+              : {}),
             cointegrationAdfStatistic: Number(cointegration.statistic.toFixed(4)),
             cointegrationCriticalValue5Pct: Number(cointegration.criticalValues.fivePct.toFixed(4)),
             corr: Number(corr.toFixed(3)),
