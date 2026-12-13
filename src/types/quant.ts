@@ -397,7 +397,7 @@ export interface PortfolioSimOutput {
     avgCapitalUtilizationPct: number;
     maxMarginUsedPct: number;
     /** Peak gross notional exposure divided by portfolio equity, in percent. */
-    maxGrossExposurePct: number;
+    maxGrossExposurePct?: number;
     totalCommissionsRub: number;
     totalFundingRub: number;
     totalSlippageRub: number;
