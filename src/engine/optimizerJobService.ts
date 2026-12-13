@@ -335,7 +335,6 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
           const message = error instanceof Error ? error.message : String(error);
           // A single pathological candidate must not abort the complete optimizer run.
           // No successful metric is cached, so a resumed run can retry this candidate.
-          portfolioScores.set(candidate.candidateKey, -100);
           await db.update(optimizerCandidates).set({
             diagnostics: { ...diagnostics, portfolioTrainError: message.slice(0, 2000) },
             elapsedMs: (row.elapsedMs ?? 0) + Date.now() - started,
@@ -348,10 +347,12 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
       await updateRunProgress(runId, `PORTFOLIO_TRAIN ${portfolioOrdinal}/${portfolioShortlist.length}`);
     }
 
-    const portfolioRanked = rankPortfolioTrainCandidates(portfolioShortlist.map((candidate) => ({
-      ...candidate,
-      portfolioScore: portfolioScores.get(candidate.candidateKey) ?? -100,
-    })));
+    const portfolioRanked = rankPortfolioTrainCandidates(portfolioShortlist
+      .filter((candidate) => portfolioScores.has(candidate.candidateKey))
+      .map((candidate) => ({
+        ...candidate,
+        portfolioScore: portfolioScores.get(candidate.candidateKey)!,
+      })));
     const finalists = portfolioRanked.slice(0, request.finalistCount ?? 25);
     for (const finalist of finalists) {
       const [row] = await db.select().from(optimizerCandidates).where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.candidateKey, finalist.candidateKey))).limit(1);
