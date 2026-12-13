@@ -783,8 +783,10 @@ export function runPortfolioSimulation(
       const stratMeta = dataset.strategiesList.find((s) => s.code === stratCode);
       if (!stratMeta || stratMeta.isClosed) continue;
       const baseParams = stratMeta.defaultParams as StrategyParamSchema;
+      const strategyOverrides = req.strategyParams?.[stratCode] ?? {};
       const mergedParams: StrategyParamSchema = {
         ...baseParams,
+        ...strategyOverrides,
         // Portfolio simulation has no per-run research-only PIT opt-in. Never inherit
         // this permission from persisted strategy defaults or stale workspace settings.
         allowUnverifiedPitResearch: false,
@@ -973,8 +975,16 @@ export function runPortfolioSimulation(
         lastPairMarkDate: pairEntryPrice !== null ? nextSession : null,
         hedgeRatio: sig.hedgeRatio ?? null,
         atrPctAtEntry: sig.atrPct,
-        stopLossPct: resolveThresholdPct(stopLossMode, stopLossValue, sig.atrPct),
-        takeProfitPct: resolveThresholdPct(takeProfitMode, takeProfitValue, sig.atrPct),
+        stopLossPct: resolveThresholdPct(
+          req.strategyParams?.[sig.strategyCode]?.stopLossMode ?? stopLossMode,
+          req.strategyParams?.[sig.strategyCode]?.stopLossValue ?? stopLossValue,
+          sig.atrPct
+        ),
+        takeProfitPct: resolveThresholdPct(
+          req.strategyParams?.[sig.strategyCode]?.takeProfitMode ?? takeProfitMode,
+          req.strategyParams?.[sig.strategyCode]?.takeProfitValue ?? takeProfitValue,
+          sig.atrPct
+        ),
         notionalRub: positionNotionalRub,
         stockQuantity: h1Execution?.stockShares ?? null,
         futuresContractsCount: h1Execution?.futuresContracts ?? null,
