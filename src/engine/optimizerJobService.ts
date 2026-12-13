@@ -15,7 +15,7 @@ import {
 import type { BacktestRequest, BacktestOutput, BacktestMetrics } from '../types/quant.ts';
 import { OptimizerWorkerPool } from './optimizerWorkerPool.ts';
 
-const ALGORITHM_VERSION = 'staged-screen-wf-v2';
+const ALGORITHM_VERSION = 'staged-screen-wf-workers-v3';
 const STALE_HEARTBEAT_MS = 90_000;
 const running = new Set<number>();
 
