@@ -88,7 +88,7 @@ foreach ($strategy in $selected) {
   if (-not $runId) { throw "API did not return a run id for $code." }
   Write-Log "Created $code run id=$runId code=$($run.runCode)."
 
-  $lastCompleted = -1
+  $lastProgressSignature = ""
   $lastProgressChange = Get-Date
   $apiErrorCount = 0
   $staleWarningShown = $false
@@ -118,12 +118,13 @@ foreach ($strategy in $selected) {
     $screenText = "$($progress.screenCompleted)/$total"
     Write-Log ("PROGRESS {0} | {1} | screen={2} | WF={3} | {4}/{5} ({6}%) | phase={7} | speed={8}/s | ETA={9} | final TEST={10} | heartbeatAge={11}s" -f $code,$current.status,$screenText,$wfText,$completed,$total,$percent,$phase,$rate,$eta,$finalText,[math]::Round($heartbeatAge))
 
-    if ($completed -gt $lastCompleted) {
-      $lastCompleted = $completed
+    $progressSignature = "$phase|$screenText|$wfText|$finalText|$completed"
+    if ($progressSignature -ne $lastProgressSignature) {
+      $lastProgressSignature = $progressSignature
       $lastProgressChange = Get-Date
       $staleWarningShown = $false
     } elseif ($current.status -eq "RUNNING" -and ((Get-Date) - $lastProgressChange).TotalSeconds -ge $StaleWarningSeconds -and -not $staleWarningShown) {
-      Write-Log "WARNING: candidate counter has not moved for $StaleWarningSeconds sec. Checking heartbeat separately; do not assume completion."
+      Write-Log "WARNING: no visible stage progress for $StaleWarningSeconds sec. Checking heartbeat separately; do not assume completion."
       $staleWarningShown = $true
     }
 
