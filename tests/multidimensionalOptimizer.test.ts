@@ -100,6 +100,6 @@ describe('Multidimensional optimizer candidate generation', () => {
 
   it('rejects unknown strategies and unreasonable budgets', () => {
     assert.throws(() => getOptimizerDimensions('H8'), /не поддерживает стратегию H8/);
-    assert.throws(() => generateBroadOptimizerCandidates('H1', baseParams, 10_001), /от 1 до 10 000/);
+    assert.throws(() => generateBroadOptimizerCandidates('H1', baseParams, 25_001), /от 1 до 25 000/);
   });
 });
