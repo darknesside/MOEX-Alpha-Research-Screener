@@ -218,6 +218,14 @@ export function hasPositiveFiniteEquity(equityRub: number): boolean {
   return Number.isFinite(equityRub) && equityRub > 0;
 }
 
+/** Sum absolute gross notional across positions; H1 includes both stock and futures legs. */
+export function getPortfolioGrossExposureRub(
+  positions: Array<Pick<OpenPosition, 'notionalRub' | 'futuresNotionalRub'>>
+): number {
+  return positions.reduce((total, position) =>
+    total + Math.max(0, position.notionalRub) + Math.max(0, position.futuresNotionalRub ?? 0), 0);
+}
+
 /** Sum all reserved capital, including 100% reserves for long stock positions. */
 export function getPortfolioMarginUsedRub(positions: Array<{ marginLockedRub: number }>): number {
   return positions.reduce((total, position) => total + Math.max(0, position.marginLockedRub), 0);
@@ -322,6 +330,10 @@ export function runPortfolioSimulation(
   const takeProfitValue = req.takeProfitValue ?? 3.0;
   const maxAtrPct = req.maxAtrPct && req.maxAtrPct > 0 ? req.maxAtrPct : undefined;
   const volatilitySizing = Boolean(req.volatilitySizing);
+  const maxGrossExposurePct = req.maxGrossExposurePct ?? 100;
+  if (!Number.isFinite(maxGrossExposurePct) || maxGrossExposurePct <= 0 || maxGrossExposurePct > 100) {
+    throw new Error('maxGrossExposurePct должен быть больше 0 и не превышать 100%; плечо пока не поддерживается портфельным симулятором.');
+  }
 
   let cashRub = req.initialCapitalRub;
   const openPositions: OpenPosition[] = [];
@@ -335,6 +347,7 @@ export function runPortfolioSimulation(
   let totalFundingRub = 0;
   let totalSlippageRub = 0;
   let maxMarginUsedPct = 0;
+  let maxGrossExposureUsedPct = 0;
 
   const strategyStats = new Map<
     string,
@@ -708,6 +721,7 @@ export function runPortfolioSimulation(
     marginUsedRub = getPortfolioMarginUsedRub(openPositions);
 
     const totalEquity = cashRub + openValueRub;
+    const grossExposureRub = getPortfolioGrossExposureRub(openPositions);
     if (totalEquity > peakEquity) peakEquity = totalEquity;
     const ddPct = (totalEquity / peakEquity - 1) * 100;
     if (ddPct < maxDrawdownPct) maxDrawdownPct = ddPct;
@@ -716,6 +730,8 @@ export function runPortfolioSimulation(
     sumInvestedPct += investedPct;
     const marginPct = totalEquity > 0 ? (marginUsedRub / totalEquity) * 100 : 0;
     if (marginPct > maxMarginUsedPct) maxMarginUsedPct = marginPct;
+    const grossExposurePct = totalEquity > 0 ? (grossExposureRub / totalEquity) * 100 : 0;
+    if (grossExposurePct > maxGrossExposureUsedPct) maxGrossExposureUsedPct = grossExposurePct;
 
     const imoexBar = imoexMap?.get(today);
     const hasValidImoexBar = Boolean(
@@ -753,6 +769,7 @@ export function runPortfolioSimulation(
         benchmarkRub: Math.round(benchRub),
         cashRub: Math.round(cashRub),
         investedPct: Number(investedPct.toFixed(1)),
+        grossExposurePct: Number(grossExposurePct.toFixed(1)),
         drawdownPct: Number(ddPct.toFixed(2)),
       });
     }
@@ -869,6 +886,13 @@ export function runPortfolioSimulation(
         if (!h1Execution) continue;
       }
       const positionNotionalRub = h1Execution?.stockNotionalRub ?? targetNotional;
+      const candidateGrossExposureRub = positionNotionalRub + (h1Execution?.futuresNotionalRub ?? 0);
+      const currentGrossExposureRub = getPortfolioGrossExposureRub(openPositions);
+      const maxGrossExposureRub = totalEquity * (maxGrossExposurePct / 100);
+      if (currentGrossExposureRub + candidateGrossExposureRub > maxGrossExposureRub) {
+        skippedDueToRiskLimit++;
+        continue;
+      }
       const marginBasisRub = h1Execution ? Math.max(h1Execution.stockNotionalRub, h1Execution.futuresNotionalRub) : targetNotional;
       const marginRequired =
         sig.direction === 'Pair / Spread'
@@ -1114,6 +1138,7 @@ export function runPortfolioSimulation(
       maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
       avgCapitalUtilizationPct: Number((sumInvestedPct / Math.max(1, dates.length)).toFixed(1)),
       maxMarginUsedPct: Number(maxMarginUsedPct.toFixed(1)),
+      maxGrossExposurePct: Number(maxGrossExposureUsedPct.toFixed(1)),
       totalCommissionsRub: Math.round(totalCommissionsRub),
       totalFundingRub: Math.round(totalFundingRub),
       totalSlippageRub: Math.round(totalSlippageRub),
