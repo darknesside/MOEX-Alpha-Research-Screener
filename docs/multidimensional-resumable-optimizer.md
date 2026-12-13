@@ -25,7 +25,7 @@ Parameter dimensions are strategy-aware and based on engine parameter reads:
 - H6: turnover ratio/consecutive sessions; z-score is excluded.
 - H7: pair universe and z-score. Pair SL/TP dimensions are excluded until synchronized OHLC execution for both legs is validated.
 
-The broad phase uses a deterministic low-discrepancy sequence, not a full Cartesian product. Refinement samples neighborhoods around multiple distinct high-scoring TRAIN/WF regions. Candidate budgets and per-dimension bounds are explicit.
+The broad phase uses a deterministic low-discrepancy sequence, not a full Cartesian product. Refinement samples neighborhoods around multiple distinct high-scoring TRAIN/WF regions. Candidate budgets and per-dimension bounds are explicit. Each phase accepts up to 25,000 candidates; the default run requests 10,000 broad candidates plus 10,000 refinement candidates (20,000 total), with up to 50,000 search candidates available when explicitly configured. Finalist TEST is additional and capped at 100.
 
 ## Durable job model
 
@@ -50,7 +50,7 @@ Candidate execution reuses the existing backtest accounting. The fixed assumptio
 ## User interface
 
 Backtest Lab now exposes a multidimensional run for the selected H1-H7 strategy:
-- configurable broad, refinement and finalist budgets;
+- configurable broad (10–25,000), refinement (0–25,000) and finalist (1–100) budgets; default 20,000 search candidates;
 - live phase, completed/total, throughput, elapsed time and ETA;
 - pause, resume and cancel controls;
 - persisted candidate journal with full parameter snapshots and TRAIN/WF/TEST metrics;
@@ -84,7 +84,7 @@ The older quick H1-H7 sweep remains a separate legacy research action. Neither o
 - [ ] Re-run quality gate on the latest head after WF-eligibility and final integration-test additions.
 - [ ] Run migrations and a real small optimizer job on the user's Windows/PostgreSQL installation.
 - [ ] Exercise pause/resume/cancel/restart and verify single-process recovery; add multi-instance/final-TEST concurrency tests.
-- [ ] Complete the final per-strategy parameter-range and exclusion audit.
+- [ ] Complete the final per-strategy parameter-range and exclusion audit, including empirical runtime/candidate throughput benchmarks at 10k–50k budgets.
 
 This branch is still a draft and is not ready to merge or run at production scale. CI success does not replace local PostgreSQL migration and real-job verification.
 
