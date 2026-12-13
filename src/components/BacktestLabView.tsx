@@ -172,8 +172,8 @@ export function BacktestLabView({
   const [optimizerRun, setOptimizerRun] = useState<DurableOptimizerRun | null>(null);
   const [optimizerStarting, setOptimizerStarting] = useState(false);
   const [optimizerError, setOptimizerError] = useState<string | null>(null);
-  const [optimizerBroadCount, setOptimizerBroadCount] = useState(1000);
-  const [optimizerRefinementCount, setOptimizerRefinementCount] = useState(500);
+  const [optimizerBroadCount, setOptimizerBroadCount] = useState(10000);
+  const [optimizerRefinementCount, setOptimizerRefinementCount] = useState(10000);
   const [optimizerFinalistCount, setOptimizerFinalistCount] = useState(25);
 
   useEffect(() => {
@@ -856,8 +856,8 @@ export function BacktestLabView({
           </button>
         </div>
         <div className="grid grid-cols-3 gap-3 max-w-xl">
-          <label className="text-[11px] text-slate-600">Широкий поиск<input type="number" min={10} max={5000} step={100} value={optimizerBroadCount} onChange={(e) => setOptimizerBroadCount(Math.max(10, Math.min(5000, Number(e.target.value))))} className="mt-1 w-full border border-slate-300 rounded px-2 py-1.5 font-mono" /></label>
-          <label className="text-[11px] text-slate-600">Уточнение<input type="number" min={0} max={5000} step={50} value={optimizerRefinementCount} onChange={(e) => setOptimizerRefinementCount(Math.max(0, Math.min(5000, Number(e.target.value))))} className="mt-1 w-full border border-slate-300 rounded px-2 py-1.5 font-mono" /></label>
+          <label className="text-[11px] text-slate-600">Широкий поиск<input type="number" min={10} max={25000} step={500} value={optimizerBroadCount} onChange={(e) => setOptimizerBroadCount(Math.max(10, Math.min(25000, Number(e.target.value))))} className="mt-1 w-full border border-slate-300 rounded px-2 py-1.5 font-mono" /></label>
+          <label className="text-[11px] text-slate-600">Уточнение<input type="number" min={0} max={25000} step={500} value={optimizerRefinementCount} onChange={(e) => setOptimizerRefinementCount(Math.max(0, Math.min(25000, Number(e.target.value))))} className="mt-1 w-full border border-slate-300 rounded px-2 py-1.5 font-mono" /></label>
           <label className="text-[11px] text-slate-600">Финалисты TEST<input type="number" min={1} max={100} value={optimizerFinalistCount} onChange={(e) => setOptimizerFinalistCount(Math.max(1, Math.min(100, Number(e.target.value))))} className="mt-1 w-full border border-slate-300 rounded px-2 py-1.5 font-mono" /></label>
         </div>
         {optimizerError && <p className="text-xs text-rose-700" role="alert">{optimizerError}</p>}
