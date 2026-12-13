@@ -456,6 +456,12 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
           errorMessage: null,
           diagnostics: {
             ...(existing.diagnostics as Record<string, unknown>),
+            // Final TEST is authoritative for selected finalists. Mirror its
+            // decision fields at top level for existing API/UI consumers.
+            statisticalTests: testOutput.statisticalTests,
+            confirmationChecklist: testOutput.confirmationChecklist,
+            recommendedStatus: testOutput.recommendedStatus,
+            isNegativeResult: testOutput.isNegativeResult,
             finalTestFailed: false,
             finalTest: {
               testTrades: testOutput.testMetrics.tradesCount,
