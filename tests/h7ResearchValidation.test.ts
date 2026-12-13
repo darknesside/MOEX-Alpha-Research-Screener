@@ -25,6 +25,18 @@ describe('H7 OU half-life estimator', () => {
     assert.ok(result.halfLifeSessions !== null && Math.abs(result.halfLifeSessions - 2.85) < 0.3);
   });
 
+  it('estimates half-life for oscillatory stationary AR(1) spreads', () => {
+    const random = seededNoise(732);
+    const spread = [0];
+    for (let i = 1; i < 1200; i++) {
+      spread.push(-0.5 * spread[i - 1] + random() * 0.01);
+    }
+    const result = estimateOuHalfLife(spread);
+    assert.equal(result.status, 'estimated');
+    assert.ok(result.arCoefficient !== null && Math.abs(result.arCoefficient + 0.5) < 0.025);
+    assert.ok(result.halfLifeSessions !== null && Math.abs(result.halfLifeSessions - 1) < 0.2);
+  });
+
   it('does not report a finite half-life for a unit-root or explosive spread', () => {
     const random = seededNoise(991);
     const randomWalk = [0];
