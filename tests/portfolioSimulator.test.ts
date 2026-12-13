@@ -13,7 +13,9 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     assert.equal(getPortfolioGrossExposureRub([
       { notionalRub: 400_000, futuresNotionalRub: 350_000 },
       { notionalRub: 250_000, futuresNotionalRub: null },
-    ]), 1_000_000);
+      // H7 notionalRub already represents the combined gross notional of both weighted stock legs.
+      { notionalRub: 1_000_000, futuresNotionalRub: null },
+    ]), 2_000_000);
 
     const ds = createTestMarketDataset({ sessionsCount: 70 });
     const out = runPortfolioSimulation(ds, {
@@ -201,6 +203,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       brokerBorrowSpreadPct: 2.5,
       slippageBps: 3.0,
       strategyCodes: ['H2', 'H7', 'H5'], // H5 должна быть проигнорирована, т.к. isClosed=true
+      strategyParams: { H2: { holdingDays: 7 } },
       dateFrom: ds.allDates[0],
       dateTo: ds.allDates[ds.allDates.length - 1],
     });
@@ -223,7 +226,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     const h2Trades = out.trades.filter((tr) => tr.strategyCode === 'H2' && tr.status === 'CLOSED');
     assert.ok(h2Trades.length > 0, 'Ожидались закрытые сделки H2 для проверки срока удержания');
     for (const tr of h2Trades) {
-      assert.equal(tr.holdingDays, 5, 'holdingDays=5 должен означать ровно пять торговых сессий');
+      assert.equal(tr.holdingDays, 7, 'Per-strategy holdingDays override must control the scheduled exit');
     }
 
     for (const tr of out.trades) {
