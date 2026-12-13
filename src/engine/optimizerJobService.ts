@@ -278,6 +278,14 @@ async function evaluateWalkForwardShortlist(
   const shortlist = eligible.slice(0, shortlistSize);
   const scored: Array<{ candidateKey: string; trainScore: number; walkForwardScore: number }> = [];
 
+  // Persist the entire shortlist before evaluation so the UI can show a stable denominator.
+  for (const row of shortlist) {
+    const diagnostics = (row.diagnostics ?? {}) as Record<string, unknown>;
+    await db.update(optimizerCandidates).set({
+      diagnostics: { ...diagnostics, walkForwardSelected: true },
+    }).where(eq(optimizerCandidates.id, row.id));
+  }
+
   for (let index = 0; index < shortlist.length; index++) {
     const row = shortlist[index];
     const [currentRun] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
@@ -294,9 +302,6 @@ async function evaluateWalkForwardShortlist(
       continue;
     }
 
-    await db.update(optimizerCandidates).set({
-      diagnostics: { ...diagnostics, walkForwardSelected: true },
-    }).where(eq(optimizerCandidates.id, row.id));
     await db.update(optimizerRuns).set({
       currentPhase: `WALK_FORWARD ${index + 1}/${shortlist.length}`,
       heartbeatAt: new Date(),
