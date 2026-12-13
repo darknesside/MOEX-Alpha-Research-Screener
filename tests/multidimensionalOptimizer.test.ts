@@ -5,6 +5,8 @@ import {
   generateBroadOptimizerCandidates,
   generateRefinementCandidates,
   getOptimizerDimensions,
+  scorePortfolioTrain,
+  rankPortfolioTrainCandidates,
 } from '../src/engine/multidimensionalOptimizer.ts';
 
 const baseParams = {
@@ -101,5 +103,45 @@ describe('Multidimensional optimizer candidate generation', () => {
   it('rejects unknown strategies and unreasonable budgets', () => {
     assert.throws(() => getOptimizerDimensions('H8'), /не поддерживает стратегию H8/);
     assert.throws(() => generateBroadOptimizerCandidates('H1', baseParams, 25_001), /от 1 до 25 000/);
+  });
+});
+
+
+describe('Portfolio TRAIN scoring and ranking', () => {
+  it('uses liquidation return when available and penalizes drawdown', () => {
+    const score = scorePortfolioTrain({
+      sharpeRatio: 2,
+      totalNetReturnPct: 20,
+      liquidationNetReturnPct: 10,
+      maxDrawdownPct: -5,
+    });
+    assert.equal(score, 1.65);
+    const worseDrawdown = scorePortfolioTrain({
+      sharpeRatio: 2,
+      totalNetReturnPct: 20,
+      liquidationNetReturnPct: 10,
+      maxDrawdownPct: -15,
+    });
+    assert.ok(worseDrawdown < score);
+  });
+
+  it('assigns a poor score to invalid return or drawdown metrics', () => {
+    assert.equal(scorePortfolioTrain({
+      sharpeRatio: 1, totalNetReturnPct: Number.NaN, maxDrawdownPct: -5,
+    }), -100);
+    assert.equal(scorePortfolioTrain({
+      sharpeRatio: 1, totalNetReturnPct: 5, maxDrawdownPct: Number.POSITIVE_INFINITY,
+    }), -100);
+  });
+
+  it('ranks candidates using only TRAIN and Walk-Forward inputs', () => {
+    const candidates = [
+      { candidateKey: 'wf', trainScore: 1, walkForwardScore: 2, portfolioScore: 0 },
+      { candidateKey: 'portfolio', trainScore: 1, walkForwardScore: 1, portfolioScore: 4 },
+      { candidateKey: 'train', trainScore: 5, walkForwardScore: 0, portfolioScore: 0 },
+    ];
+    const ranked = rankPortfolioTrainCandidates(candidates);
+    assert.deepEqual(ranked.map((item) => item.candidateKey), ['portfolio', 'wf', 'train']);
+    assert.deepEqual(candidates.map((item) => item.candidateKey), ['wf', 'portfolio', 'train']);
   });
 });
