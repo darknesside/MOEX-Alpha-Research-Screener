@@ -5,8 +5,6 @@ import { db } from '../db/index.ts';
 import { optimizerCandidates, optimizerRuns } from '../db/schema.ts';
 import { loadMarketDataset } from './marketCache.ts';
 import { ensureMarketRepositorySeeded } from './dataCollector.ts';
-import { runBacktestOnDataset } from './backtestEngine.ts';
-import { runPortfolioSimulation } from './portfolioSimulator.ts';
 import {
   buildOptimizerTrainRequest,
   generateBroadOptimizerCandidates,
