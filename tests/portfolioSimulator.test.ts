@@ -3,12 +3,41 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateJensenAlphaMetrics, calculatePortfolioRiskAdjustedMetrics, getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { calculateJensenAlphaMetrics, calculatePortfolioRiskAdjustedMetrics, getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioGrossExposureRub, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { getBacktestTradeLockKeys, resolveBacktestExitSlippageBps } from '../src/engine/backtestEngine.ts';
 import { calcTradeExecutionCosts } from '../src/engine/tradeAccounting.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Портфельный симулятор (portfolioSimulator)', () => {
+  it('calculates gross exposure using both H1 legs and enforces a 100% portfolio cap', () => {
+    assert.equal(getPortfolioGrossExposureRub([
+      { notionalRub: 400_000, futuresNotionalRub: 350_000 },
+      { notionalRub: 250_000, futuresNotionalRub: null },
+    ]), 1_000_000);
+
+    const ds = createTestMarketDataset({ sessionsCount: 70 });
+    const out = runPortfolioSimulation(ds, {
+      name: 'Gross exposure cap', initialCapitalRub: 1_000_000, positionSizePct: 60,
+      maxSingleStockPct: 100, maxStrategyPct: 100, maxConcurrentPositions: 10,
+      maxAdvParticipationPct: 10, maxGrossExposurePct: 100,
+      commissionBps: 0, slippageBps: 0, strategyCodes: ['H2'],
+      dateFrom: ds.allDates[0], dateTo: ds.allDates[ds.allDates.length - 1],
+    });
+    assert.ok(out.summaryMetrics.maxGrossExposurePct <= 100.1);
+    assert.ok(out.equityCurve.every((point) => (point.grossExposurePct ?? 0) <= 100.1));
+  });
+
+  it('rejects leverage until explicit financing and margin accounting are implemented', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 20 });
+    assert.throws(() => runPortfolioSimulation(ds, {
+      name: 'Unsupported leverage', initialCapitalRub: 1_000_000, positionSizePct: 10,
+      maxSingleStockPct: 20, maxStrategyPct: 50, maxConcurrentPositions: 2,
+      maxAdvParticipationPct: 2, maxGrossExposurePct: 125,
+      commissionBps: 0, slippageBps: 0, strategyCodes: ['H2'],
+      dateFrom: ds.allDates[0], dateTo: ds.allDates[ds.allDates.length - 1],
+    }), /плечо пока не поддерживается/);
+  });
+
   it('calculates annualized Jensen alpha and CAPM beta from aligned daily excess returns', () => {
     const riskFreeAnnualPct = 12;
     const riskFreeDaily = Math.pow(1 + riskFreeAnnualPct / 100, 1 / 252) - 1;
