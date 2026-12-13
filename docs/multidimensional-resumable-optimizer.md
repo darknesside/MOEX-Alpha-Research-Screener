@@ -45,7 +45,7 @@ Run states: QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED. Candidate sta
 
 ## Execution and exclusions
 
-Candidate execution reuses the existing backtest accounting. The fixed assumptions are held constant across all candidates. The engine's turnover filters and capacity/impact scenarios are reported, but should not be represented as a hard ADV participation cap. Missing factor data, unavailable futures underlyings, invalid bars, insufficient history and pair-leg mismatches remain governed by the existing signal/backtest filters and diagnostics. H7 SL/TP tuning is disabled pending a validated joint-leg execution model.
+Candidate execution reuses the existing backtest accounting. The fixed assumptions are held constant across all candidates. The engine's turnover filters and capacity/impact scenarios are reported, but should not be represented as a hard ADV participation cap. The portfolio simulator also enforces a separate hard gross-exposure cap (default 100% of current equity), counts both H1 legs, and reports peak gross exposure. Leverage above 100% is deliberately rejected until explicit broker margin, borrowing-base and incremental financing-cost accounting are implemented; existing short-borrow/REPO funding is not reused as a generic leverage rate. Missing factor data, unavailable futures underlyings, invalid bars, insufficient history and pair-leg mismatches remain governed by the existing signal/backtest filters and diagnostics. H7 SL/TP tuning is disabled pending a validated joint-leg execution model.
 
 ## User interface
 
@@ -70,6 +70,7 @@ The older quick H1-H7 sweep remains a separate legacy research action. Neither o
 8. Progress counters and finalist TEST progress reflect persisted states.
 9. Cost assumptions are identical across candidates and saved with the run request.
 10. H4 cannot be activated by the optimizer; no candidate is automatically deployed.
+12. Portfolio gross exposure never exceeds the configured cap; leverage is rejected until financing and margin costs are fully modeled.
 11. End-to-end tests cover create/status/pause/resume/cancel/restart and the TEST holdout boundary.
 
 ## Implementation status
