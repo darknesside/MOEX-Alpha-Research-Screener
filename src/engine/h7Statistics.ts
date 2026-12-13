@@ -153,8 +153,9 @@ export function estimateOuHalfLife(spread: number[], minObservations = 20) {
   const lambdaStandardError = regression.standardErrors[1];
   const tStatistic = lambdaStandardError > 0 ? lambda / lambdaStandardError : null;
   // A point estimate just below one is not enough: a unit-root process can
-  // produce that result by sampling noise. Require one-sided 5% evidence.
-  const statisticallyMeanReverting = tStatistic !== null && tStatistic < -1.645;
+  // produce that result by sampling noise. Use an approximate 5% Dickey-Fuller
+  // critical value with an intercept rather than a standard-normal t cutoff.
+  const statisticallyMeanReverting = tStatistic !== null && tStatistic < -2.86;
   const halfLifeSessions = statisticallyMeanReverting && arCoefficient > 0 && arCoefficient < 1
     ? Math.log(0.5) / Math.log(arCoefficient)
     : null;
