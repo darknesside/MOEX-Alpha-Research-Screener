@@ -244,6 +244,7 @@ async function processScreeningPhase(runId: number, request: BacktestRequest, da
           instrumentsCount: output.instrumentsCount,
           tradesCount: output.tradesCount,
           score,
+          screenScore: score.screenScore,
           screenCompleted: true,
         },
         elapsedMs: Date.now() - started,
@@ -270,8 +271,10 @@ async function evaluateWalkForwardShortlist(
   const eligible = broadRows
     .filter((row) => row.status === 'COMPLETED')
     .sort((a, b) => {
-      const aScore = Number((a.diagnostics as { score?: { screenScore?: number } }).score?.screenScore ?? -100);
-      const bScore = Number((b.diagnostics as { score?: { screenScore?: number } }).score?.screenScore ?? -100);
+      const aDiagnostics = a.diagnostics as { screenScore?: number; score?: { screenScore?: number } };
+      const bDiagnostics = b.diagnostics as { screenScore?: number; score?: { screenScore?: number } };
+      const aScore = Number(aDiagnostics.screenScore ?? aDiagnostics.score?.screenScore ?? -100);
+      const bScore = Number(bDiagnostics.screenScore ?? bDiagnostics.score?.screenScore ?? -100);
       return bScore - aScore;
     });
   const shortlistSize = Math.min(20, eligible.length, Math.max(10, Math.ceil((broadRows.length * 0.1))));
@@ -322,6 +325,8 @@ async function evaluateWalkForwardShortlist(
         walkForwardMetrics: metrics.walkForward,
         diagnostics: {
           ...metrics.diagnostics,
+          // Preserve the cheap-screen score: resume must reconstruct the same shortlist.
+          screenScore: Number(diagnostics.screenScore ?? (diagnostics.score as { screenScore?: number } | undefined)?.screenScore ?? -100),
           score: { ...score, stage: 'WALK_FORWARD' },
           screenCompleted: true,
           walkForwardSelected: true,
