@@ -135,8 +135,8 @@ export function generateBroadOptimizerCandidates(
   count: number,
   seed = 1
 ): OptimizerCandidate[] {
-  if (!Number.isInteger(count) || count < 1 || count > 10_000) {
-    throw new Error('Размер широкого поиска должен быть от 1 до 10 000 кандидатов.');
+  if (!Number.isInteger(count) || count < 1 || count > 25_000) {
+    throw new Error('Размер широкого поиска должен быть от 1 до 25 000 кандидатов.');
   }
   const dimensions = getOptimizerDimensions(strategyCode);
   if (dimensions.length > HALTON_PRIMES.length) throw new Error('Недостаточно баз для генератора последовательности.');
