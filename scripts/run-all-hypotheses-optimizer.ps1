@@ -3,9 +3,9 @@ param(
   [string]$DateFrom = "2022-01-03",
   [string]$TrainEndDate = "2025-06-30",
   [string]$DateTo = "2026-12-07",
-  [int]$BroadCandidates = 25000,
-  [int]$RefinementCandidates = 25000,
-  [int]$Finalists = 25,
+  [int]$BroadCandidates = 150,
+  [int]$RefinementCandidates = 0,
+  [int]$Finalists = 3,
   [string[]]$StrategyCodes = @("H1","H2","H3","H4","H5","H6","H7"),
   [int]$PollSeconds = 30,
   [int]$StaleWarningSeconds = 180
@@ -28,8 +28,8 @@ function Get-RunDetails([int]$RunId) {
 if ($DateFrom -ge $TrainEndDate -or $TrainEndDate -ge $DateTo) {
   throw "Invalid date split. Required: DateFrom < TrainEndDate < DateTo."
 }
-if ($BroadCandidates -lt 10 -or $BroadCandidates -gt 25000 -or $RefinementCandidates -lt 0 -or $RefinementCandidates -gt 25000) {
-  throw "Optimizer limits: broad 10..25000, refinement 0..25000."
+if ($BroadCandidates -lt 10 -or $BroadCandidates -gt 500 -or $RefinementCandidates -ne 0 -or $Finalists -lt 1 -or $Finalists -gt 3) {
+  throw "Staged optimizer limits: broad 10..500, refinement 0, finalists 1..3."
 }
 if ($PollSeconds -lt 5 -or $StaleWarningSeconds -lt 60) {
   throw "PollSeconds must be >=5 and StaleWarningSeconds >=60."
@@ -51,8 +51,8 @@ foreach ($code in $StrategyCodes) {
   $selected += $strategy
 }
 Write-Log "Selected hypotheses: $($StrategyCodes -join ', '). Range: $DateFrom .. $DateTo; TRAIN ends $TrainEndDate."
-Write-Log "Budget: $BroadCandidates broad + $RefinementCandidates refinement per hypothesis; $Finalists finalists."
-Write-Log "Planned candidate evaluations: $(($StrategyCodes.Count * ($BroadCandidates + $RefinementCandidates)).ToString('N0'))."
+Write-Log "Budget per hypothesis: $BroadCandidates cheap TRAIN screens; top 10-20 Walk-Forward; 3-5 portfolio checks; up to $Finalists final TEST."
+Write-Log "Planned cheap screens: $(($StrategyCodes.Count * $BroadCandidates).ToString('N0')); expensive validation is bounded by the shortlist."
 Write-Log "Polling every $PollSeconds sec. Heartbeat older than $StaleWarningSeconds sec triggers a visible warning."
 
 $existingRuns = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/optimizer/runs" -TimeoutSec 30
@@ -114,7 +114,9 @@ foreach ($strategy in $selected) {
     $eta = if ($null -ne $progress.etaMs) { [TimeSpan]::FromMilliseconds([double]$progress.etaMs).ToString("d\.hh\:mm\:ss") } else { "calculating" }
     $heartbeatAge = if ($current.heartbeatAt) { [math]::Max(0, ((Get-Date).ToUniversalTime() - ([datetime]$current.heartbeatAt).ToUniversalTime()).TotalSeconds) } else { -1 }
     $finalText = "$($progress.finalTestCompleted)/$($progress.finalTestTotal)"
-    Write-Log ("PROGRESS {0} | {1} | {2}/{3} ({4}%) | phase={5} | speed={6}/s | ETA={7} | final TEST={8} | heartbeatAge={9}s" -f $code,$current.status,$completed,$total,$percent,$phase,$rate,$eta,$finalText,[math]::Round($heartbeatAge))
+    $wfText = "$($progress.walkForwardCompleted)/$($progress.walkForwardTotal)"
+    $screenText = "$($progress.screenCompleted)/$total"
+    Write-Log ("PROGRESS {0} | {1} | screen={2} | WF={3} | {4}/{5} ({6}%) | phase={7} | speed={8}/s | ETA={9} | final TEST={10} | heartbeatAge={11}s" -f $code,$current.status,$screenText,$wfText,$completed,$total,$percent,$phase,$rate,$eta,$finalText,[math]::Round($heartbeatAge))
 
     if ($completed -gt $lastCompleted) {
       $lastCompleted = $completed
