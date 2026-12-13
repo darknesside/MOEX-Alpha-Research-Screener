@@ -265,7 +265,7 @@ async function evaluateWalkForwardShortlist(
   runId: number,
   request: BacktestRequest,
   dataset: Awaited<ReturnType<typeof loadMarketDataset>>,
-  broadRows: typeof optimizerCandidates.$inferSelect[],
+  broadRows: Array<typeof optimizerCandidates.$inferSelect>,
 ) {
   const eligible = broadRows
     .filter((row) => row.status === 'COMPLETED')
