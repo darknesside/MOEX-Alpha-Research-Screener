@@ -231,12 +231,16 @@ export function generateRefinementCandidates(
 }
 
 /** Build a search request whose complete data window ends at the TRAIN boundary. */
-export function buildOptimizerTrainRequest(baseRequest: BacktestRequest, params: StrategyParamSchema): BacktestRequest {
+export function buildOptimizerTrainRequest(
+  baseRequest: BacktestRequest,
+  params: StrategyParamSchema,
+  runWalkForward = false,
+): BacktestRequest {
   return {
     ...baseRequest,
     params,
     dateTo: baseRequest.trainEndDate,
     trainEndDate: baseRequest.trainEndDate,
-    runWalkForward: true,
+    runWalkForward,
   };
 }
