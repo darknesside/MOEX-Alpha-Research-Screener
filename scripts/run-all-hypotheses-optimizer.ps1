@@ -6,6 +6,7 @@ param(
   [int]$BroadCandidates = 150,
   [int]$RefinementCandidates = 0,
   [int]$Finalists = 3,
+  [int]$Workers = 8,
   [string[]]$StrategyCodes = @("H1","H2","H3","H4","H5","H6","H7"),
   [int]$PollSeconds = 30,
   [int]$StaleWarningSeconds = 180
@@ -28,8 +29,8 @@ function Get-RunDetails([int]$RunId) {
 if ($DateFrom -ge $TrainEndDate -or $TrainEndDate -ge $DateTo) {
   throw "Invalid date split. Required: DateFrom < TrainEndDate < DateTo."
 }
-if ($BroadCandidates -lt 10 -or $BroadCandidates -gt 500 -or $RefinementCandidates -ne 0 -or $Finalists -lt 1 -or $Finalists -gt 3) {
-  throw "Staged optimizer limits: broad 10..500, refinement 0, finalists 1..3."
+if ($BroadCandidates -lt 10 -or $BroadCandidates -gt 500 -or $RefinementCandidates -ne 0 -or $Finalists -lt 1 -or $Finalists -gt 3 -or $Workers -lt 1 -or $Workers -gt 8) {
+  throw "Staged optimizer limits: broad 10..500, refinement 0, finalists 1..3, workers 1..8."
 }
 if ($PollSeconds -lt 5 -or $StaleWarningSeconds -lt 60) {
   throw "PollSeconds must be >=5 and StaleWarningSeconds >=60."
@@ -51,7 +52,7 @@ foreach ($code in $StrategyCodes) {
   $selected += $strategy
 }
 Write-Log "Selected hypotheses: $($StrategyCodes -join ', '). Range: $DateFrom .. $DateTo; TRAIN ends $TrainEndDate."
-Write-Log "Budget per hypothesis: $BroadCandidates cheap TRAIN screens; top 10-20 Walk-Forward; 3-5 portfolio checks; up to $Finalists final TEST."
+Write-Log "Budget per hypothesis: $BroadCandidates TRAIN screens; top 10-20 Walk-Forward; up to 5 portfolio checks; up to $Finalists final TEST. CPU workers: $Workers."
 Write-Log "Planned cheap screens: $(($StrategyCodes.Count * $BroadCandidates).ToString('N0')); expensive validation is bounded by the shortlist."
 Write-Log "Polling every $PollSeconds sec. Heartbeat older than $StaleWarningSeconds sec triggers a visible warning."
 
@@ -71,6 +72,7 @@ foreach ($strategy in $selected) {
     broadCandidateCount = $BroadCandidates
     refinementCandidateCount = $RefinementCandidates
     finalistCount = $Finalists
+    workerCount = $Workers
     baseRequest = @{
       strategyCode = $code
       params = $strategy.defaultParams
