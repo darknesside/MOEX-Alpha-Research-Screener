@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { runEngleGrangerTest, summarizeH7WalkForwardFolds, validateH7PairResearch } from '../src/engine/h7ResearchValidation.ts';
 import { createTestMarketDataset } from './helpers/datasetFixture.ts';
-import { estimateOuHalfLife, updateH7HalfLifeExitState } from '../src/engine/h7Statistics.ts';
+import { buildH7SpreadHistory, estimateOuHalfLife, updateH7HalfLifeExitState } from '../src/engine/h7Statistics.ts';
 
 function seededNoise(seed: number) {
   let state = seed >>> 0;
@@ -75,6 +75,32 @@ describe('H7 OU half-life estimator', () => {
     const result = updateH7HalfLifeExitState(spread, null, 2);
     assert.equal(result.shouldExit, false);
     assert.equal(result.consecutiveDeteriorationSessions, 0);
+  });
+
+  it('builds only synchronized spread observations through the requested date', () => {
+    const dates = Array.from({ length: 25 }, (_, index) => `2026-01-${String(index + 1).padStart(2, '0')}`);
+    const primary = new Map(dates.map((date, index) => [date, { isValid: true, adjClose: 100 + index }]));
+    const paired = new Map(dates.map((date, index) => [date, { isValid: true, adjClose: 50 + index }]));
+    paired.get(dates[10])!.isValid = false;
+    const history = buildH7SpreadHistory(
+      new Map([['AAA', primary], ['BBB', paired]]),
+      dates,
+      'AAA',
+      'BBB',
+      dates[24],
+      1.2
+    );
+
+    assert.equal(history.length, 14);
+    assert.ok(history.every(Number.isFinite));
+    assert.equal(buildH7SpreadHistory(
+      new Map([['AAA', primary], ['BBB', paired]]),
+      dates,
+      'AAA',
+      'BBB',
+      '2026-02-01',
+      1.2
+    ).length, 0);
   });
 });
 
