@@ -172,3 +172,42 @@ export function estimateOuHalfLife(spread: number[], minObservations = 20) {
       : 'not_mean_reverting' as const,
   };
 }
+
+
+/** Consecutive-session monitor for a frozen-beta H7 spread. */
+export function updateH7HalfLifeExitState(
+  spread: number[],
+  entryHalfLifeSessions: number | null,
+  consecutiveDeteriorationSessions: number,
+  deteriorationMultiple = 2,
+  confirmationSessions = 3
+) {
+  const validBaseline = entryHalfLifeSessions !== null &&
+    Number.isFinite(entryHalfLifeSessions) && entryHalfLifeSessions > 0;
+  if (!validBaseline) {
+    return {
+      estimate: null,
+      consecutiveDeteriorationSessions: 0,
+      shouldExit: false,
+    };
+  }
+
+  const estimate = estimateOuHalfLife(spread);
+  if (estimate.status === 'insufficient_history' || estimate.status === 'singular') {
+    return {
+      estimate,
+      consecutiveDeteriorationSessions: 0,
+      shouldExit: false,
+    };
+  }
+
+  const deteriorated = estimate.status === 'not_mean_reverting' ||
+    (estimate.halfLifeSessions !== null &&
+      estimate.halfLifeSessions >= entryHalfLifeSessions * deteriorationMultiple);
+  const nextCount = deteriorated ? consecutiveDeteriorationSessions + 1 : 0;
+  return {
+    estimate,
+    consecutiveDeteriorationSessions: nextCount,
+    shouldExit: nextCount >= confirmationSessions,
+  };
+}
