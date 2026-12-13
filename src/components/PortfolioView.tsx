@@ -62,6 +62,7 @@ export function PortfolioView() {
   const [maxStrategyPct, setMaxStrategyPct] = useState(45);
   const [maxConcurrentPositions, setMaxConcurrentPositions] = useState(8);
   const [maxAdvParticipationPct, setMaxAdvParticipationPct] = useState(2.0);
+  const [maxGrossExposurePct, setMaxGrossExposurePct] = useState(100);
   const initialTariff = getBrokerTariff('bcs_trader');
   const [brokerTariffId, setBrokerTariffId] = useState(initialTariff.id);
   const [commissionBuyBps, setCommissionBuyBps] = useState(initialTariff.commissionBuyBps);
@@ -138,6 +139,7 @@ export function PortfolioView() {
       maxStrategyPct,
       maxConcurrentPositions,
       maxAdvParticipationPct,
+      maxGrossExposurePct,
       brokerTariffId,
       commissionBps,
       commissionBuyBps,
@@ -197,6 +199,7 @@ export function PortfolioView() {
       setCommissionSellBps(cfg.commissionSellBps ?? row.commissionBps);
       setExchangeFeeBps(cfg.exchangeFeeBps ?? 0);
       if (cfg.maxAdvParticipationPct !== undefined) setMaxAdvParticipationPct(cfg.maxAdvParticipationPct);
+      setMaxGrossExposurePct(cfg.maxGrossExposurePct ?? 100);
       if (cfg.fundingMode) setFundingMode(cfg.fundingMode);
       if (cfg.fundingRateAnnualPct !== undefined) setFundingRateAnnualPct(cfg.fundingRateAnnualPct);
       if (cfg.brokerBorrowSpreadPct !== undefined) setBrokerBorrowSpreadPct(cfg.brokerBorrowSpreadPct);
@@ -223,6 +226,7 @@ export function PortfolioView() {
       maxStrategyPct: row.maxStrategyPct,
       maxConcurrentPositions: row.maxConcurrentPositions,
       maxAdvParticipationPct,
+      maxGrossExposurePct: cfg?.maxGrossExposurePct ?? 100,
       commissionBps: row.commissionBps,
       fundingMode,
       fundingRateAnnualPct,
@@ -456,6 +460,13 @@ export function PortfolioView() {
             />
           </label>
 
+          <label>
+            <span className="text-slate-600 block mb-1">Макс. валовая экспозиция (% капитала)</span>
+            <input type="number" step={5} min={10} max={100} value={maxGrossExposurePct}
+              onChange={(e) => setMaxGrossExposurePct(Number(e.target.value))}
+              className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono"
+              title="Сумма абсолютных номиналов всех открытых позиций; для H1 учитываются акции и фьючерсы. Плечо выше 100% пока отключено." />
+          </label>
           <label>
             <span className="text-slate-600 block mb-1">Лимит от оборота ADV (%)</span>
             <input
@@ -760,7 +771,7 @@ export function PortfolioView() {
                 {result.summaryMetrics.avgCapitalUtilizationPct.toFixed(1)}%
               </div>
               <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                Макс. маржа (Short/Pair): {result.summaryMetrics.maxMarginUsedPct.toFixed(1)}%
+                Макс. валовая экспозиция: {(result.summaryMetrics.maxGrossExposurePct ?? 0).toFixed(1)}% · Макс. маржа: {result.summaryMetrics.maxMarginUsedPct.toFixed(1)}%
               </div>
             </div>
 
