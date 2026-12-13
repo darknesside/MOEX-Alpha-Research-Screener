@@ -240,3 +240,37 @@ export function buildOptimizerTrainRequest(baseRequest: BacktestRequest, params:
     runWalkForward: true,
   };
 }
+
+
+export interface PortfolioTrainScoreInput {
+  sharpeRatio: number | null;
+  totalNetReturnPct: number;
+  liquidationNetReturnPct?: number | null;
+  maxDrawdownPct: number;
+}
+
+/** Bounded portfolio score; invalid metrics receive a deliberately poor score. */
+export function scorePortfolioTrain(input: PortfolioTrainScoreInput): number {
+  const sharpe = input.sharpeRatio;
+  const returnPct = input.liquidationNetReturnPct ?? input.totalNetReturnPct;
+  const drawdownPct = Math.abs(input.maxDrawdownPct);
+  if (!Number.isFinite(returnPct) || !Number.isFinite(drawdownPct)) return -100;
+  const score =
+    0.55 * (sharpe !== null && Number.isFinite(sharpe) ? sharpe : -10) +
+    0.25 * Math.max(-10, Math.min(10, returnPct / 5)) -
+    0.20 * Math.min(10, drawdownPct / 5);
+  return Number.isFinite(score) ? score : -100;
+}
+
+export interface PortfolioRankCandidate extends OptimizerCandidateScore {
+  portfolioScore: number;
+}
+
+/** Final TRAIN-only ranking. No TEST metric is part of this input contract. */
+export function rankPortfolioTrainCandidates<T extends PortfolioRankCandidate>(candidates: T[]): T[] {
+  return [...candidates].sort((a, b) => {
+    const scoreA = 0.50 * a.walkForwardScore + 0.20 * a.trainScore + 0.30 * a.portfolioScore;
+    const scoreB = 0.50 * b.walkForwardScore + 0.20 * b.trainScore + 0.30 * b.portfolioScore;
+    return scoreB - scoreA;
+  });
+}
