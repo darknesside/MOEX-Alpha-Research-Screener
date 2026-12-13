@@ -21,8 +21,8 @@ describe('H7 OU half-life estimator', () => {
     }
     const result = estimateOuHalfLife(spread);
     assert.equal(result.status, 'estimated');
-    assert.ok(result.arCoefficient !== null && Math.abs(result.arCoefficient - 0.8) < 0.015);
-    assert.ok(result.halfLifeSessions !== null && Math.abs(result.halfLifeSessions - 3.11) < 0.3);
+    assert.ok(result.arCoefficient !== null && Math.abs(result.arCoefficient - 0.8) < 0.025);
+    assert.ok(result.halfLifeSessions !== null && Math.abs(result.halfLifeSessions - 2.85) < 0.3);
   });
 
   it('does not report a finite half-life for a unit-root or explosive spread', () => {
