@@ -14,6 +14,7 @@ import {
 } from '../types/quant.ts';
 import { getKeyRateForDate, MarketDataset } from './marketCache.ts';
 import { getNextQuarterlyFortsExpiry } from './moexCalendar.ts';
+import { buildH7SpreadHistory, updateH7HalfLifeExitState } from './h7Statistics.ts';
 import { evaluateSignalsForDate } from './signalEngine.ts';
 import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
 import { getBrokerTariff } from './brokerTariffs.ts';
@@ -44,6 +45,8 @@ interface OpenPosition {
   lastPairMarkPrice: number | null;
   lastPairMarkDate: string | null;
   hedgeRatio: number | null;
+  entryHalfLifeSessions: number | null;
+  h7DeteriorationCount: number;
   atrPctAtEntry: number | null;
   stopLossPct: number | null;
   takeProfitPct: number | null;
@@ -542,6 +545,29 @@ export function runPortfolioSimulation(
             shouldExit = true;
             grossReturnRatio = stepRatio;
             exitReason = 'TAKE_PROFIT';
+          } else if (pos.strategyCode === 'H7' && pos.hedgeRatio !== null && pos.entryHalfLifeSessions !== null) {
+            const spreadHistory = buildH7SpreadHistory(
+              dataset.barBySecidDate,
+              dates,
+              pos.secid,
+              pos.pairSecid,
+              today,
+              pos.hedgeRatio
+            );
+            const monitor = updateH7HalfLifeExitState(
+              spreadHistory,
+              pos.entryHalfLifeSessions,
+              pos.h7DeteriorationCount
+            );
+            pos.h7DeteriorationCount = monitor.consecutiveDeteriorationSessions;
+            if (monitor.shouldExit) {
+              shouldExit = true;
+              grossReturnRatio = stepRatio;
+              exitReason = 'MEAN_REVERSION_SLOWDOWN';
+            } else if (isExpiry) {
+              grossReturnRatio = stepRatio;
+              exitReason = 'HOLDING_EXPIRY';
+            }
           } else if (isExpiry) {
             grossReturnRatio = stepRatio;
             exitReason = 'HOLDING_EXPIRY';
