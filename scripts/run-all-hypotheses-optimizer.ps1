@@ -2,7 +2,7 @@ param(
   [string]$BaseUrl = "http://127.0.0.1:3000",
   [string]$DateFrom = "2022-01-03",
   [string]$TrainEndDate = "2025-06-30",
-  [string]$DateTo = (Get-Date).ToString("yyyy-MM-dd"),
+  [string]$DateTo = "2026-12-07",
   [int]$BroadCandidates = 25000,
   [int]$RefinementCandidates = 25000,
   [int]$Finalists = 25,
