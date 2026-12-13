@@ -46,7 +46,9 @@ describe('Multidimensional optimizer candidate generation', () => {
     const trainOnly = buildOptimizerTrainRequest(baseRequest, baseParams);
     assert.equal(trainOnly.dateTo, baseRequest.trainEndDate);
     assert.equal(trainOnly.trainEndDate, baseRequest.trainEndDate);
-    assert.equal(trainOnly.runWalkForward, true);
+    assert.equal(trainOnly.runWalkForward, false);
+    const walkForwardRequest = buildOptimizerTrainRequest(baseRequest, baseParams, true);
+    assert.equal(walkForwardRequest.runWalkForward, true);
   });
 
   it('generates deterministic, unique broad candidates within the requested budget', () => {
