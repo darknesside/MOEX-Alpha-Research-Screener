@@ -227,6 +227,21 @@ export function getPortfolioGrossExposureRub(
 }
 
 /** Sum all reserved capital, including 100% reserves for long stock positions. */
+/** Merge global portfolio controls with strategy-specific overrides; security opt-outs always win. */
+export function resolvePortfolioStrategyParams(
+  baseParams: StrategyParamSchema,
+  portfolioOverrides: Partial<StrategyParamSchema>,
+  strategyOverrides: Partial<StrategyParamSchema> = {}
+): StrategyParamSchema {
+  return {
+    ...baseParams,
+    ...portfolioOverrides,
+    ...strategyOverrides,
+    // Portfolio simulation never permits the research-only unverified H4 PIT override.
+    allowUnverifiedPitResearch: false,
+  };
+}
+
 export function getPortfolioMarginUsedRub(positions: Array<{ marginLockedRub: number }>): number {
   return positions.reduce((total, position) => total + Math.max(0, position.marginLockedRub), 0);
 }
@@ -784,17 +799,16 @@ export function runPortfolioSimulation(
       if (!stratMeta || stratMeta.isClosed) continue;
       const baseParams = stratMeta.defaultParams as StrategyParamSchema;
       const strategyOverrides = req.strategyParams?.[stratCode] ?? {};
-      const mergedParams: StrategyParamSchema = {
-        ...baseParams,
-        ...strategyOverrides,
-        // Portfolio simulation has no per-run research-only PIT opt-in. Never inherit
-        // this permission from persisted strategy defaults or stale workspace settings.
-        allowUnverifiedPitResearch: false,
-        skipDividendCutoffDays,
-        useRegimeFilter,
-        maxRviThreshold,
-        ...(maxAtrPct ? { maxAtrPct } : {}),
-      };
+      const mergedParams = resolvePortfolioStrategyParams(
+        baseParams,
+        {
+          skipDividendCutoffDays,
+          useRegimeFilter,
+          maxRviThreshold,
+          ...(maxAtrPct ? { maxAtrPct } : {}),
+        },
+        strategyOverrides,
+      );
       const found = evaluateSignalsForDate(dataset, stratCode, mergedParams, today);
       candidateSignals.push(...found);
     }
