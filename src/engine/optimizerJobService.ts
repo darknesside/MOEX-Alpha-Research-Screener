@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { optimizerCandidates, optimizerRuns } from '../db/schema.ts';
 import { loadMarketDataset } from './marketCache.ts';
@@ -357,17 +357,23 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
   if (running.has(runId)) return;
   running.add(runId);
   try {
-    const [run] = await db.select().from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
-    if (!run || ['CANCELLED', 'COMPLETED'].includes(run.status)) return;
-    if (run.status === 'PAUSED') return;
+    // Atomically claim the job before loading the large market dataset.
+    const [run] = await db.update(optimizerRuns).set({
+      status: 'RUNNING',
+      errorMessage: null,
+      heartbeatAt: new Date(),
+      updatedAt: new Date(),
+    }).where(and(
+      eq(optimizerRuns.id, runId),
+      eq(optimizerRuns.status, 'QUEUED'),
+      isNull(optimizerRuns.finishedAt),
+    )).returning();
+    if (!run) return;
+
     const request = run.requestJson as OptimizerRunRequest;
     const base = request.baseRequest;
     await ensureMarketRepositorySeeded();
     const dataset = await loadMarketDataset();
-    const [startedRun] = await db.update(optimizerRuns).set({ status: 'RUNNING', errorMessage: null, heartbeatAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(optimizerRuns.id, runId), eq(optimizerRuns.status, 'QUEUED')))
-      .returning({ id: optimizerRuns.id });
-    if (!startedRun) return;
 
     // Regenerate the deterministic broad set on every resume. Upsert-by-key fills
     // any batch that may have been interrupted without touching completed outcomes.
@@ -505,8 +511,16 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     }).where(and(eq(optimizerRuns.id, runId), inArray(optimizerRuns.status, ['QUEUED', 'RUNNING'])));
   } finally {
     running.delete(runId);
-    const [latest] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
-    if (latest?.status === 'QUEUED') void executeOptimizerRun(runId);
+    const [latest] = await db.select({ id: optimizerRuns.id })
+      .from(optimizerRuns)
+      .where(and(
+        eq(optimizerRuns.id, runId),
+        eq(optimizerRuns.status, 'QUEUED'),
+        isNull(optimizerRuns.finishedAt),
+      ))
+      .limit(1);
+
+    if (latest) void executeOptimizerRun(runId);
   }
 }
 
@@ -603,14 +617,19 @@ export async function getOptimizerRun(runId: number, userUid: string) {
 export async function recoverOptimizerRuns() {
   const staleBefore = new Date(Date.now() - STALE_HEARTBEAT_MS);
   const stale = await db.select({ id: optimizerRuns.id }).from(optimizerRuns)
-    .where(and(eq(optimizerRuns.status, 'RUNNING'), sql`heartbeat_at is null or heartbeat_at < ${staleBefore}`));
+    .where(and(
+      eq(optimizerRuns.status, 'RUNNING'),
+      isNull(optimizerRuns.finishedAt),
+      sql`(heartbeat_at is null or heartbeat_at < ${staleBefore})`,
+    ));
   for (const run of stale) {
     const recovered = await db.transaction(async (tx) => {
       const [updated] = await tx.update(optimizerRuns).set({ status: 'QUEUED', updatedAt: new Date() })
         .where(and(
           eq(optimizerRuns.id, run.id),
           eq(optimizerRuns.status, 'RUNNING'),
-          sql`heartbeat_at is null or heartbeat_at < ${staleBefore}`,
+          isNull(optimizerRuns.finishedAt),
+          sql`(heartbeat_at is null or heartbeat_at < ${staleBefore})`,
         )).returning({ id: optimizerRuns.id });
       if (!updated) return false;
       await tx.update(optimizerCandidates).set({ status: 'PENDING', startedAt: null })
@@ -619,6 +638,7 @@ export async function recoverOptimizerRuns() {
     });
     if (recovered) void executeOptimizerRun(run.id);
   }
-  const queued = await db.select({ id: optimizerRuns.id }).from(optimizerRuns).where(eq(optimizerRuns.status, 'QUEUED'));
+  const queued = await db.select({ id: optimizerRuns.id }).from(optimizerRuns)
+    .where(and(eq(optimizerRuns.status, 'QUEUED'), isNull(optimizerRuns.finishedAt)));
   for (const run of queued) void executeOptimizerRun(run.id);
 }
