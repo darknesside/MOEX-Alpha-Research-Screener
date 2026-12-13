@@ -371,6 +371,8 @@ export interface PortfolioSimRequest {
   volatilitySizing?: boolean;
   slippageBps: number;
   strategyCodes: string[];
+  /** Per-strategy signal and trade-management overrides used by portfolio research runs. */
+  strategyParams?: Partial<Record<string, Partial<StrategyParamSchema>>>;
   dateFrom: string;
   dateTo: string;
 }
