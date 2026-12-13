@@ -211,3 +211,39 @@ export function updateH7HalfLifeExitState(
     shouldExit: nextCount >= confirmationSessions,
   };
 }
+
+
+/** Build a contiguous, point-in-time log spread using the position's frozen hedge ratio. */
+export function buildH7SpreadHistory(
+  barBySecidDate: Map<string, Map<string, { isValid: boolean; adjClose: number }>>,
+  dates: string[],
+  secid: string,
+  pairSecid: string,
+  asOfDate: string,
+  hedgeRatio: number,
+  window = 60
+): number[] {
+  const endIdx = dates.indexOf(asOfDate);
+  if (endIdx < 0 || !Number.isFinite(hedgeRatio) || hedgeRatio <= 0 ||
+      !Number.isInteger(window) || window < 20) return [];
+
+  const startIdx = Math.max(0, endIdx - window + 1);
+  const primary = barBySecidDate.get(secid);
+  const paired = barBySecidDate.get(pairSecid);
+  if (!primary || !paired) return [];
+
+  let spread: number[] = [];
+  for (let index = startIdx; index <= endIdx; index++) {
+    const date = dates[index];
+    const a = primary.get(date);
+    const b = paired.get(date);
+    if (!a?.isValid || !b?.isValid ||
+        !Number.isFinite(a.adjClose) || !Number.isFinite(b.adjClose) ||
+        a.adjClose <= 0 || b.adjClose <= 0) {
+      spread = [];
+      continue;
+    }
+    spread.push(Math.log(a.adjClose) - hedgeRatio * Math.log(b.adjClose));
+  }
+  return spread;
+}
