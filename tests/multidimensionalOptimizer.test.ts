@@ -115,7 +115,7 @@ describe('Portfolio TRAIN scoring and ranking', () => {
       liquidationNetReturnPct: 10,
       maxDrawdownPct: -5,
     });
-    assert.equal(score, 1.4);
+    assert.ok(Math.abs(score - 1.4) < 1e-10);
     const worseDrawdown = scorePortfolioTrain({
       sharpeRatio: 2,
       totalNetReturnPct: 20,
