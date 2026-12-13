@@ -8,7 +8,7 @@
 import { getKeyRateForDate, type MarketDataset, areConsecutiveMarketSessions } from './marketCache.ts';
 import { isValidPersistedOhlc } from './dataValidator.ts';
 import { H7_PAIR_DEFINITIONS, type PairDefinition } from './h7Pairs.ts';
-import { engleGrangerAdf, estimateOuHalfLife, fitLevelHedgeRatio, mean, ols, std } from './h7Statistics.ts';
+import { engleGrangerAdf, estimateOuHalfLife, fitLevelHedgeRatio, mean, std } from './h7Statistics.ts';
 import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
 
 
