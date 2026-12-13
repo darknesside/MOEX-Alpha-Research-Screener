@@ -349,6 +349,8 @@ export interface PortfolioSimRequest {
   maxStrategyPct: number;
   maxConcurrentPositions: number;
   maxAdvParticipationPct: number;
+  /** Hard cap on total gross position notional as a percentage of current equity. Defaults to 100. */
+  maxGrossExposurePct?: number;
   brokerTariffId?: string;
   commissionBps: number;
   commissionBuyBps?: number;
@@ -394,6 +396,8 @@ export interface PortfolioSimOutput {
     maxDrawdownPct: number;
     avgCapitalUtilizationPct: number;
     maxMarginUsedPct: number;
+    /** Peak gross notional exposure divided by portfolio equity, in percent. */
+    maxGrossExposurePct: number;
     totalCommissionsRub: number;
     totalFundingRub: number;
     totalSlippageRub: number;
@@ -409,6 +413,7 @@ export interface PortfolioSimOutput {
     benchmarkRub?: number;
     cashRub: number;
     investedPct: number;
+    grossExposurePct?: number;
     drawdownPct: number;
   }>;
   strategyAttribution: Array<{
