@@ -34,13 +34,13 @@ function normalizeRequest(input: OptimizerRunRequest): OptimizerRunRequest {
       base.dateFrom >= base.trainEndDate || base.trainEndDate >= base.dateTo) {
     throw new Error('Некорректный запрос: укажите H1–H7 и корректные периоды TRAIN/TEST.');
   }
-  const broad = input.broadCandidateCount ?? 1000;
-  const refinement = input.refinementCandidateCount ?? 500;
+  const broad = input.broadCandidateCount ?? 10000;
+  const refinement = input.refinementCandidateCount ?? 10000;
   const finalists = input.finalistCount ?? 25;
-  if (!Number.isInteger(broad) || broad < 10 || broad > 5000 ||
-      !Number.isInteger(refinement) || refinement < 0 || refinement > 5000 ||
+  if (!Number.isInteger(broad) || broad < 10 || broad > 25000 ||
+      !Number.isInteger(refinement) || refinement < 0 || refinement > 25000 ||
       !Number.isInteger(finalists) || finalists < 1 || finalists > 100) {
-    throw new Error('Лимиты: broad 10–5000, refinement 0–5000, finalists 1–100.');
+    throw new Error('Лимиты: broad 10–25000, refinement 0–25000, finalists 1–100.');
   }
 
   // Identical conservative cost assumptions are fingerprinted into every run.
@@ -196,7 +196,7 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
 
     // Regenerate the deterministic broad set on every resume. Upsert-by-key fills
     // any batch that may have been interrupted without touching completed outcomes.
-    const broad = generateBroadOptimizerCandidates(base.strategyCode, base.params, request.broadCandidateCount ?? 1000);
+    const broad = generateBroadOptimizerCandidates(base.strategyCode, base.params, request.broadCandidateCount ?? 10000);
     await persistCandidates(runId, broad);
     await updateRunProgress(runId, 'BROAD');
     await processPhase(runId, base, 'BROAD', dataset);
