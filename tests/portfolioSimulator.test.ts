@@ -23,7 +23,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       commissionBps: 0, slippageBps: 0, strategyCodes: ['H2'],
       dateFrom: ds.allDates[0], dateTo: ds.allDates[ds.allDates.length - 1],
     });
-    assert.ok(out.summaryMetrics.maxGrossExposurePct <= 100.1);
+    assert.ok((out.summaryMetrics.maxGrossExposurePct ?? 0) <= 100.1);
     assert.ok(out.equityCurve.every((point) => (point.grossExposurePct ?? 0) <= 100.1));
   });
 
