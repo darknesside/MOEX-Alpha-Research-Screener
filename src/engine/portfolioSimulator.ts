@@ -548,7 +548,7 @@ export function runPortfolioSimulation(
           } else if (pos.strategyCode === 'H7' && pos.hedgeRatio !== null && pos.entryHalfLifeSessions !== null) {
             const spreadHistory = buildH7SpreadHistory(
               dataset.barBySecidDate,
-              dates,
+              dataset.allDates,
               pos.secid,
               pos.pairSecid,
               today,
