@@ -21,6 +21,7 @@ import {
 } from '../src/engine/backtestEngine.ts';
 import { getNextQuarterlyFortsExpiry } from '../src/engine/moexCalendar.ts';
 import { runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { evaluateSignalsWithStats } from '../src/engine/signalEngine.ts';
 import type { BacktestRequest, GridSearchCell } from '../src/types/quant.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
@@ -418,6 +419,142 @@ describe('Движок бэктестинга и оптимизатор сетк
         `fold ${foldIdx + 1} должен совпадать с независимой симуляцией без состояния предыдущих фолдов`
       );
     }
+  });
+
+
+  it('closes deteriorating H7 mean reversion at the same session in BacktestLab and portfolio simulation', () => {
+    const commonWalk: number[] = [];
+    const stationarySpread: number[] = [];
+    let randomState = 20261213;
+    const noise = () => {
+      randomState = (1664525 * randomState + 1013904223) >>> 0;
+      return (randomState / 0x100000000 - 0.5) * 2;
+    };
+    let walk = 0;
+    let spread = 0;
+    for (let idx = 0; idx < 150; idx++) {
+      walk += noise() * 0.025;
+      spread = 0.3 * spread + noise() * 0.006;
+      commonWalk.push(walk);
+      stationarySpread.push(spread);
+    }
+    const ds = createTestMarketDataset({
+      sessionsCount: 150,
+      customSeries: {
+        SBER: (idx, d) => {
+          const bump = idx >= 70 && idx % 12 === 0 ? -9 : idx >= 70 && idx % 12 === 1 ? -3 : 0;
+          return makeBar(d, 280 * Math.exp(1.4 * commonWalk[idx] + stationarySpread[idx]) + bump, {
+            turnoverRub: 10_000_000_000,
+          });
+        },
+        SBERP: (idx, d) => makeBar(d, 278 * Math.exp(commonWalk[idx]), {
+          turnoverRub: 3_500_000_000,
+        }),
+      },
+    });
+    const params = {
+      lookbackDays: 45,
+      zScoreThreshold: 1.5,
+      holdingDays: 45,
+      minTurnoverRub: 300_000_000,
+      pairUniverse: 'ord_pref' as const,
+    };
+    const entrySignal = ds.allDates
+      .slice(55, 95)
+      .flatMap((date) => evaluateSignalsWithStats(ds, 'H7', params, date).signals)
+      .find((signal) =>
+        signal.pairSecid !== null &&
+        typeof signal.hedgeRatio === 'number' && signal.hedgeRatio > 0 &&
+        typeof signal.paramsSnapshot.entryHalfLifeSessions === 'number' &&
+        signal.paramsSnapshot.entryHalfLifeSessions > 0
+      );
+    assert.ok(entrySignal, 'fixture must produce an H7 entry with a valid baseline half-life');
+
+    const entryIdx = ds.allDates.indexOf(entrySignal.signalDate) + 1;
+    assert.ok(entryIdx > 0 && entryIdx + 30 < ds.allDates.length,
+      'selected H7 entry must leave enough sessions for the deterioration monitor');
+    const primaryMap = ds.barBySecidDate.get(entrySignal.secid)!;
+    const pairMap = ds.barBySecidDate.get(entrySignal.pairSecid!)!;
+    const entryPrimary = primaryMap.get(ds.allDates[entryIdx])!;
+    const entryPair = pairMap.get(ds.allDates[entryIdx])!;
+    const beta = entrySignal.hedgeRatio!;
+    const initialSpread = Math.log(entryPrimary.adjClose) - beta * Math.log(entryPair.adjClose);
+
+    // Keep the signal and its entry baseline intact, then replace only future spread
+    // observations with a persistent non-mean-reverting drift.
+    for (let idx = entryIdx + 1; idx < ds.allDates.length; idx++) {
+      const date = ds.allDates[idx];
+      const pairBar = pairMap.get(date);
+      assert.ok(pairBar?.isValid && pairBar.adjClose > 0, 'pair leg must remain valid in the synthetic regime');
+      const driftedSpread = initialSpread + (idx - entryIdx) * 0.006 +
+        Math.sin((idx - entryIdx) * 1.7) * 0.002;
+      const primaryPrice = Math.exp(driftedSpread + beta * Math.log(pairBar.adjClose));
+      primaryMap.set(date, makeBar(date, primaryPrice, { turnoverRub: 10_000_000_000 }));
+    }
+
+    const request: BacktestRequest = {
+      strategyCode: 'H7',
+      params,
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+      trainEndDate: ds.allDates[54],
+      commissionBuyBps: 0,
+      commissionSellBps: 0,
+      exchangeFeeBps: 0,
+      futuresContractFeeRub: 0,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 0,
+      brokerBorrowSpreadPct: 0,
+      slippageModel: 'fixed',
+      slippageBps: 0,
+    };
+    const backtestTrade = runCanonicalBacktestTrades(ds, request).find((trade) =>
+      trade.signalDate === entrySignal.signalDate &&
+      trade.entryDate === ds.allDates[entryIdx] &&
+      trade.secid === entrySignal.secid &&
+      trade.pairSecid === entrySignal.pairSecid
+    );
+    assert.ok(backtestTrade, 'BacktestLab must execute the selected H7 signal');
+    assert.equal(backtestTrade.exitReason, 'MEAN_REVERSION_SLOWDOWN',
+      'synthetic non-mean-reverting regime must trigger the dedicated H7 exit');
+
+    const h7Meta = ds.strategiesList.find((strategy) => strategy.code === 'H7')!;
+    h7Meta.defaultParams = params;
+    const portfolio = runPortfolioSimulation(ds, {
+      name: 'H7 half-life exit parity',
+      initialCapitalRub: 10_000_000,
+      positionSizePct: 5,
+      maxSingleStockPct: 80,
+      maxStrategyPct: 80,
+      maxConcurrentPositions: 10,
+      maxAdvParticipationPct: 5,
+      commissionBps: 0,
+      commissionBuyBps: 0,
+      commissionSellBps: 0,
+      exchangeFeeBps: 0,
+      fundingMode: 'fixed',
+      fundingRateAnnualPct: 0,
+      brokerBorrowSpreadPct: 0,
+      slippageBps: 0,
+      strategyCodes: ['H7'],
+      dateFrom: ds.allDates[0],
+      dateTo: ds.allDates[ds.allDates.length - 1],
+    });
+    const portfolioTrade = portfolio.trades.find((trade) =>
+      trade.status === 'CLOSED' &&
+      trade.signalDate === entrySignal.signalDate &&
+      trade.entryDate === backtestTrade.entryDate &&
+      trade.secid === entrySignal.secid &&
+      trade.pairSecid === entrySignal.pairSecid
+    );
+    assert.ok(portfolioTrade, 'portfolio simulator must execute and close the same H7 position');
+    assert.equal(portfolioTrade.exitReason, 'MEAN_REVERSION_SLOWDOWN');
+    assert.equal(portfolioTrade.exitDate, backtestTrade.exitDate,
+      'both engines must confirm deterioration on the same third consecutive session');
+    assert.ok(Math.abs(portfolioTrade.exitPrice - backtestTrade.exitPrice) < 1e-8,
+      'both engines must execute the slowdown exit at the same primary-leg close');
+    assert.ok(Math.abs((portfolioTrade.pairExitPrice ?? 0) - (backtestTrade.pairExitPrice ?? 0)) < 1e-8,
+      'both engines must execute the slowdown exit at the same paired-leg close');
   });
 
   it('рассчитывает парный бэктест H7 и 2D Grid-Search оптимизацию (включая bestCell и isOverfit)', () => {
