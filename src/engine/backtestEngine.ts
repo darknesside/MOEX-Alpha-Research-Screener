@@ -24,6 +24,7 @@ import {
 } from '../types/quant.ts';
 import { MarketDataset, getKeyRateForDate } from './marketCache.ts';
 import { getNextQuarterlyFortsExpiry } from './moexCalendar.ts';
+import { buildH7SpreadHistory, updateH7HalfLifeExitState } from './h7Statistics.ts';
 import { evaluateSignalsWithStats } from './signalEngine.ts';
 import { BROKER_TARIFFS, calcBrokerRoundTripCommissionBps } from './brokerTariffs.ts';
 import {
@@ -850,6 +851,10 @@ function executeTradeCore(
 
         let resolved = false;
         let lastKnownGross = 0;
+        let h7DeteriorationCount = 0;
+        const entryHalfLifeSessions = typeof sig.paramsSnapshot.entryHalfLifeSessions === 'number'
+          ? sig.paramsSnapshot.entryHalfLifeSessions
+          : null;
         // H7 portfolio positions remain open after their scheduled expiry when either
         // leg has no executable close. Keep searching within the requested data window
         // so BacktestLab closes on the same first jointly valid session as the portfolio.
@@ -903,6 +908,32 @@ function executeTradeCore(
             exitReason = 'TAKE_PROFIT';
             resolved = true;
             break;
+          }
+          if (req.strategyCode === 'H7' && hedgeRatio !== null && entryHalfLifeSessions !== null) {
+            const spreadHistory = buildH7SpreadHistory(
+              dataset.barBySecidDate,
+              dataset.allDates,
+              sig.secid,
+              sig.pairSecid!,
+              curDate,
+              hedgeRatio
+            );
+            const monitor = updateH7HalfLifeExitState(
+              spreadHistory,
+              entryHalfLifeSessions,
+              h7DeteriorationCount
+            );
+            h7DeteriorationCount = monitor.consecutiveDeteriorationSessions;
+            if (monitor.shouldExit) {
+              actualExitIdx = dIdx;
+              exitDate = curDate;
+              exitPrice = sPrice;
+              pairExitPrice = pPrice;
+              grossReturnPct = stepGross;
+              exitReason = 'MEAN_REVERSION_SLOWDOWN';
+              resolved = true;
+              break;
+            }
           }
           if (dIdx >= effectiveMaxExitIdx) {
             actualExitIdx = dIdx;
