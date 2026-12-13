@@ -70,7 +70,7 @@ The older quick H1-H7 sweep remains a separate legacy research action. Neither o
 8. Progress counters and finalist TEST progress reflect persisted states.
 9. Cost assumptions are identical across candidates and saved with the run request.
 10. H4 cannot be activated by the optimizer; no candidate is automatically deployed.
-12. Portfolio gross exposure never exceeds the configured cap; leverage is rejected until financing and margin costs are fully modeled.
+12. New entries are rejected when their addition would exceed the configured gross-exposure cap; realized peak exposure is reported separately and can temporarily exceed the cap after market losses. Leverage is rejected until financing and margin costs are fully modeled.
 11. End-to-end tests cover create/status/pause/resume/cancel/restart and the TEST holdout boundary.
 
 ## Implementation status
