@@ -14,9 +14,10 @@ function seededNoise(seed: number) {
 
 describe('H7 OU half-life estimator', () => {
   it('estimates half-life in trading sessions for a stationary AR(1) spread', () => {
+    const random = seededNoise(731);
     const spread = [0];
-    for (let i = 1; i < 300; i++) {
-      spread.push(0.8 * spread[i - 1] + Math.sin(i * 1.71) * 0.01);
+    for (let i = 1; i < 1200; i++) {
+      spread.push(0.8 * spread[i - 1] + random() * 0.01);
     }
     const result = estimateOuHalfLife(spread);
     assert.equal(result.status, 'estimated');
@@ -25,7 +26,9 @@ describe('H7 OU half-life estimator', () => {
   });
 
   it('does not report a finite half-life for a unit-root or explosive spread', () => {
-    const randomWalk = Array.from({ length: 80 }, (_, i) => i * 0.01 + Math.sin(i) * 0.001);
+    const random = seededNoise(991);
+    const randomWalk = [0];
+    for (let i = 1; i < 300; i++) randomWalk.push(randomWalk[i - 1] + random() * 0.01);
     const unitRoot = estimateOuHalfLife(randomWalk);
     assert.equal(unitRoot.status, 'not_mean_reverting');
     assert.equal(unitRoot.halfLifeSessions, null);
