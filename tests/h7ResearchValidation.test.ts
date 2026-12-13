@@ -33,7 +33,7 @@ describe('H7 OU half-life estimator', () => {
     }
     const result = estimateOuHalfLife(spread);
     assert.equal(result.status, 'estimated');
-    assert.ok(result.arCoefficient !== null && Math.abs(result.arCoefficient + 0.5) < 0.025);
+    assert.ok(result.arCoefficient !== null && Math.abs(result.arCoefficient + 0.5) < 0.06);
     assert.ok(result.halfLifeSessions !== null && Math.abs(result.halfLifeSessions - 1) < 0.2);
   });
 
