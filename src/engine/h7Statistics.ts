@@ -124,3 +124,44 @@ export function fitLevelHedgeRatio(logA: number[], logB: number[]) {
   };
 }
 
+
+
+/**
+ * Estimate discrete-time OU/AR(1) mean-reversion speed from a spread series.
+ * The regression is Δs[t] = a + λ·s[t-1] + ε[t], with φ = 1 + λ.
+ * Half-life is reported in trading sessions only when 0 < φ < 1.
+ */
+export function estimateOuHalfLife(spread: number[], minObservations = 20) {
+  if (
+    !Number.isInteger(minObservations) ||
+    minObservations < 4 ||
+    spread.length < minObservations ||
+    !spread.every(Number.isFinite)
+  ) {
+    return { lambda: null, arCoefficient: null, halfLifeSessions: null, status: 'insufficient_history' as const };
+  }
+
+  const lagged = spread.slice(0, -1);
+  const delta = spread.slice(1).map((value, index) => value - spread[index]);
+  const regression = ols(delta, [Array(lagged.length).fill(1), lagged]);
+  if (!regression || !Number.isFinite(regression.coefficients[1])) {
+    return { lambda: null, arCoefficient: null, halfLifeSessions: null, status: 'singular' as const };
+  }
+
+  const lambda = regression.coefficients[1];
+  const arCoefficient = 1 + lambda;
+  const halfLifeSessions = arCoefficient > 0 && arCoefficient < 1
+    ? Math.log(0.5) / Math.log(arCoefficient)
+    : null;
+
+  return {
+    lambda: Number(lambda.toFixed(6)),
+    arCoefficient: Number(arCoefficient.toFixed(6)),
+    halfLifeSessions: halfLifeSessions !== null && Number.isFinite(halfLifeSessions)
+      ? Number(halfLifeSessions.toFixed(2))
+      : null,
+    status: halfLifeSessions !== null && Number.isFinite(halfLifeSessions)
+      ? 'estimated' as const
+      : 'not_mean_reverting' as const,
+  };
+}
