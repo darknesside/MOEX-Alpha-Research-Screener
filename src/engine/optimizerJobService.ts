@@ -13,7 +13,7 @@ import {
 } from './multidimensionalOptimizer.ts';
 import type { BacktestRequest, BacktestOutput, PortfolioSimRequest } from '../types/quant.ts';
 
-const ALGORITHM_VERSION = 'multidimensional-v1';
+const ALGORITHM_VERSION = 'staged-screen-wf-v2';
 const STALE_HEARTBEAT_MS = 90_000;
 const running = new Set<number>();
 
@@ -361,7 +361,7 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
 
     // Regenerate the deterministic broad set on every resume. Upsert-by-key fills
     // any batch that may have been interrupted without touching completed outcomes.
-    const broad = generateBroadOptimizerCandidates(base.strategyCode, base.params, request.broadCandidateCount ?? 10000);
+    const broad = generateBroadOptimizerCandidates(base.strategyCode, base.params, request.broadCandidateCount ?? 150);
     await persistCandidates(runId, broad);
     await updateRunProgress(runId, 'SCREEN');
     await processScreeningPhase(runId, base, dataset);
@@ -563,7 +563,7 @@ export async function getOptimizerRun(runId: number, userUid: string) {
   const recent = candidates.filter((candidate) => candidate.completedAt).slice(-30);
   const durations = recent.map((candidate) => candidate.elapsedMs ?? 0).filter((value) => value > 0);
   const throughput = durations.length ? 1000 / (durations.reduce((sum, value) => sum + value, 0) / durations.length) : 0;
-  const remaining = Math.max(0, candidates.length - completed) + Math.max(0, finalTestTotal - finalTestCompleted);
+  const screenRemaining = Math.max(0, candidates.length - completed);
   return {
     ...run,
     progress: {
@@ -578,7 +578,7 @@ export async function getOptimizerRun(runId: number, userUid: string) {
       percent: candidates.length ? Number((completed / candidates.length * 100).toFixed(1)) : 0,
       elapsedMs,
       candidatesPerSecond: Number(throughput.toFixed(3)),
-      etaMs: throughput > 0 ? Math.round(remaining / throughput * 1000) : null,
+      etaMs: run.currentPhase === 'SCREEN' && throughput > 0 ? Math.round(screenRemaining / throughput * 1000) : null,
     },
     candidates,
   };
