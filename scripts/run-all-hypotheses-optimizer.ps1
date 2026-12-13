@@ -6,11 +6,13 @@ param(
   [int]$BroadCandidates = 25000,
   [int]$RefinementCandidates = 25000,
   [int]$Finalists = 25,
-  [int]$PollSeconds = 30
+  [int]$PollSeconds = 30,
+  [int]$StaleWarningSeconds = 180
 )
 
 $ErrorActionPreference = "Stop"
 $logPath = Join-Path (Get-Location) ("optimizer-all-hypotheses-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+$summaryPath = Join-Path (Get-Location) "optimizer-all-hypotheses-results.csv"
 
 function Write-Log([string]$Message) {
   $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Message"
@@ -18,11 +20,18 @@ function Write-Log([string]$Message) {
   Add-Content -Path $logPath -Value $line -Encoding UTF8
 }
 
+function Get-RunDetails([int]$RunId) {
+  Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/optimizer/runs/$RunId" -TimeoutSec 45
+}
+
 if ($DateFrom -ge $TrainEndDate -or $TrainEndDate -ge $DateTo) {
   throw "Invalid date split. Required: DateFrom < TrainEndDate < DateTo."
 }
 if ($BroadCandidates -lt 10 -or $BroadCandidates -gt 25000 -or $RefinementCandidates -lt 0 -or $RefinementCandidates -gt 25000) {
   throw "Optimizer limits: broad 10..25000, refinement 0..25000."
+}
+if ($PollSeconds -lt 5 -or $StaleWarningSeconds -lt 60) {
+  throw "PollSeconds must be >=5 and StaleWarningSeconds >=60."
 }
 
 Write-Log "Checking local MOEX Alpha API at $BaseUrl"
@@ -34,20 +43,22 @@ foreach ($code in @("H1","H2","H3","H4","H5","H6","H7")) {
   if (-not $strategy.defaultParams) { throw "Strategy $code has no defaultParams." }
   $selected += $strategy
 }
-Write-Log "Found all seven hypotheses. Range: $DateFrom .. $DateTo; TRAIN ends $TrainEndDate."
-Write-Log "Budget per hypothesis: $BroadCandidates broad + $RefinementCandidates refinement; finalists=$Finalists."
-Write-Log "Total planned candidate evaluations: $((7 * ($BroadCandidates + $RefinementCandidates)).ToString('N0'))."
+Write-Log "All seven hypotheses found. Range: $DateFrom .. $DateTo; TRAIN ends $TrainEndDate."
+Write-Log "Budget: $BroadCandidates broad + $RefinementCandidates refinement per hypothesis; $Finalists finalists."
+Write-Log "Planned candidate evaluations: $((7 * ($BroadCandidates + $RefinementCandidates)).ToString('N0'))."
+Write-Log "Polling every $PollSeconds sec. Heartbeat older than $StaleWarningSeconds sec triggers a visible warning."
 
 $existingRuns = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/optimizer/runs" -TimeoutSec 30
 $busy = @($existingRuns | Where-Object { $_.status -in @("QUEUED","RUNNING") })
 if ($busy.Count -gt 0) {
   $ids = ($busy | ForEach-Object { "$($_.id):$($_.strategyCode):$($_.status)" }) -join ", "
-  throw "Existing optimizer jobs are active ($ids). Stop or finish them before starting the seven-run batch."
+  throw "Existing optimizer jobs are active ($ids). Batch was not started."
 }
 
 $results = @()
 foreach ($strategy in $selected) {
   $code = $strategy.code
+  Write-Log "------------------------------------------------------------"
   Write-Log "Starting $code"
   $body = @{
     broadCandidateCount = $BroadCandidates
@@ -59,15 +70,8 @@ foreach ($strategy in $selected) {
       dateFrom = $DateFrom
       trainEndDate = $TrainEndDate
       dateTo = $DateTo
-      commissionBuyBps = 3.45
-      commissionSellBps = 3.45
+      initialCapitalRub = 1000000
       exchangeFeeBps = 0
-      futuresContractFeeRub = 1.5
-      fundingMode = "cbr_dynamic"
-      brokerBorrowSpreadPct = 2.5
-      slippageModel = "fixed"
-      slippageBps = 3
-      runWalkForward = $true
       marketImpactCoefficientBps = 10
     }
   } | ConvertTo-Json -Depth 30
@@ -77,29 +81,68 @@ foreach ($strategy in $selected) {
   if (-not $runId) { throw "API did not return a run id for $code." }
   Write-Log "Created $code run id=$runId code=$($run.runCode)."
 
+  $lastCompleted = -1
+  $lastProgressChange = Get-Date
+  $apiErrorCount = 0
+  $staleWarningShown = $false
+
   while ($true) {
     Start-Sleep -Seconds $PollSeconds
-    $runs = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/optimizer/runs" -TimeoutSec 30
-    $current = $runs | Where-Object { $_.id -eq $runId } | Select-Object -First 1
-    if (-not $current) {
-      Write-Log "Run $runId is not in the latest run list yet; waiting."
+    try {
+      $current = Get-RunDetails -RunId $runId
+      $apiErrorCount = 0
+    } catch {
+      $apiErrorCount++
+      Write-Log "WARNING: cannot read run $runId status ($apiErrorCount consecutive errors): $($_.Exception.Message)"
+      if ($apiErrorCount -ge 10) { throw "Ten consecutive status API failures. Run $runId may still be working; inspect it before restarting." }
       continue
     }
-    Write-Log "$code id=$runId status=$($current.status) phase=$($current.currentPhase) candidates=$($current.completedCandidates)/$($current.totalCandidates)"
+
+    $progress = $current.progress
+    $completed = [int]$progress.completed
+    $total = [int]$progress.total
+    $percent = [double]$progress.percent
+    $phase = if ($current.currentPhase) { $current.currentPhase } else { "UNKNOWN" }
+    $rate = [double]$progress.candidatesPerSecond
+    $eta = if ($null -ne $progress.etaMs) { [TimeSpan]::FromMilliseconds([double]$progress.etaMs).ToString("d\.hh\:mm\:ss") } else { "calculating" }
+    $heartbeatAge = if ($current.heartbeatAt) { [math]::Max(0, ((Get-Date).ToUniversalTime() - ([datetime]$current.heartbeatAt).ToUniversalTime()).TotalSeconds) } else { -1 }
+    $finalText = "$($progress.finalTestCompleted)/$($progress.finalTestTotal)"
+    Write-Log ("PROGRESS {0} | {1} | {2}/{3} ({4}%) | phase={5} | speed={6}/s | ETA={7} | final TEST={8} | heartbeatAge={9}s" -f $code,$current.status,$completed,$total,$percent,$phase,$rate,$eta,$finalText,[math]::Round($heartbeatAge))
+
+    if ($completed -gt $lastCompleted) {
+      $lastCompleted = $completed
+      $lastProgressChange = Get-Date
+      $staleWarningShown = $false
+    } elseif ($current.status -eq "RUNNING" -and ((Get-Date) - $lastProgressChange).TotalSeconds -ge $StaleWarningSeconds -and -not $staleWarningShown) {
+      Write-Log "WARNING: candidate counter has not moved for $StaleWarningSeconds sec. Checking heartbeat separately; do not assume completion."
+      $staleWarningShown = $true
+    }
+
+    if ($heartbeatAge -ge $StaleWarningSeconds -and $current.status -eq "RUNNING") {
+      Write-Log "WARNING: optimizer heartbeat is stale ($([math]::Round($heartbeatAge)) sec). Run remains recorded in DB; investigate before any restart."
+    }
+
     if ($current.status -eq "COMPLETED") {
-      $results += [pscustomobject]@{ Strategy=$code; RunId=$runId; RunCode=$current.runCode; Status=$current.status }
-      Write-Log "$code completed. Moving to the next hypothesis."
+      $results += [pscustomobject]@{
+        Strategy=$code; RunId=$runId; RunCode=$current.runCode; Status=$current.status
+        Candidates=$total; Completed=$completed; FinalTest="$($progress.finalTestCompleted)/$($progress.finalTestTotal)"
+      }
+      Write-Log "$code COMPLETED. Full details remain available at $BaseUrl/api/optimizer/runs/$runId"
       break
     }
     if ($current.status -in @("FAILED","CANCELLED","PAUSED")) {
-      $results += [pscustomobject]@{ Strategy=$code; RunId=$runId; RunCode=$current.runCode; Status=$current.status }
+      $results += [pscustomobject]@{ Strategy=$code; RunId=$runId; RunCode=$current.runCode; Status=$current.status; Candidates=$total; Completed=$completed }
       $results | Format-Table -AutoSize
-      throw "Batch halted at $code with status $($current.status). Inspect run $runId, resume/fix it, then continue."
+      $results | Export-Csv -NoTypeInformation -Encoding UTF8 $summaryPath
+      throw "Batch halted at $code with status $($current.status). Earlier runs are preserved. Inspect/resume this run before proceeding."
     }
   }
+
+  $results | Export-Csv -NoTypeInformation -Encoding UTF8 $summaryPath
+  Write-Log "Progress summary updated: $summaryPath"
 }
 
-Write-Log "All seven optimizer runs completed."
+Write-Log "ALL SEVEN OPTIMIZER RUNS COMPLETED."
 $results | Format-Table -AutoSize
-$results | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path (Get-Location) "optimizer-all-hypotheses-results.csv")
-Write-Log "Saved results to optimizer-all-hypotheses-results.csv"
+Write-Log "Final summary: $summaryPath"
+Write-Log "Detailed log: $logPath"
