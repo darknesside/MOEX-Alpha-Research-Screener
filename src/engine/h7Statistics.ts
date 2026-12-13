@@ -129,7 +129,8 @@ export function fitLevelHedgeRatio(logA: number[], logB: number[]) {
 /**
  * Estimate discrete-time OU/AR(1) mean-reversion speed from a spread series.
  * The regression is Δs[t] = a + λ·s[t-1] + ε[t], with φ = 1 + λ.
- * Half-life is reported in trading sessions only when 0 < φ < 1.
+ * Half-life is reported for stationary AR(1) dynamics (|φ| < 1); negative φ
+ * represents oscillatory mean reversion and uses the decay of |φ|.
  */
 export function estimateOuHalfLife(spread: number[], minObservations = 20) {
   if (
@@ -156,8 +157,12 @@ export function estimateOuHalfLife(spread: number[], minObservations = 20) {
   // produce that result by sampling noise. Use an approximate 5% Dickey-Fuller
   // critical value with an intercept rather than a standard-normal t cutoff.
   const statisticallyMeanReverting = tStatistic !== null && tStatistic < -2.86;
-  const halfLifeSessions = statisticallyMeanReverting && arCoefficient > 0 && arCoefficient < 1
-    ? Math.log(0.5) / Math.log(arCoefficient)
+  // Negative AR coefficients are still stationary when |φ| < 1; they
+  // describe alternating/oscillatory convergence rather than divergence.
+  const absoluteArCoefficient = Math.abs(arCoefficient);
+  const halfLifeSessions = statisticallyMeanReverting &&
+      absoluteArCoefficient > 0 && absoluteArCoefficient < 1
+    ? Math.log(0.5) / Math.log(absoluteArCoefficient)
     : null;
 
   return {
