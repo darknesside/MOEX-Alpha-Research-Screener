@@ -6,6 +6,7 @@ param(
   [int]$BroadCandidates = 25000,
   [int]$RefinementCandidates = 25000,
   [int]$Finalists = 25,
+  [string[]]$StrategyCodes = @("H1","H2","H3","H4","H5","H6","H7"),
   [int]$PollSeconds = 30,
   [int]$StaleWarningSeconds = 180
 )
@@ -37,15 +38,21 @@ if ($PollSeconds -lt 5 -or $StaleWarningSeconds -lt 60) {
 Write-Log "Checking local MOEX Alpha API at $BaseUrl"
 $strategies = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/strategies" -TimeoutSec 30
 $selected = @()
-foreach ($code in @("H1","H2","H3","H4","H5","H6","H7")) {
+if ($StrategyCodes.Count -lt 1 -or @($StrategyCodes | Where-Object { $_ -notin @("H1","H2","H3","H4","H5","H6","H7") }).Count -gt 0) {
+  throw "StrategyCodes must contain one or more of H1..H7."
+}
+if (@($StrategyCodes | Select-Object -Unique).Count -ne $StrategyCodes.Count) {
+  throw "StrategyCodes must not contain duplicates."
+}
+foreach ($code in $StrategyCodes) {
   $strategy = $strategies | Where-Object { $_.code -eq $code } | Select-Object -First 1
   if (-not $strategy) { throw "Strategy $code is missing from /api/strategies." }
   if (-not $strategy.defaultParams) { throw "Strategy $code has no defaultParams." }
   $selected += $strategy
 }
-Write-Log "All seven hypotheses found. Range: $DateFrom .. $DateTo; TRAIN ends $TrainEndDate."
+Write-Log "Selected hypotheses: $($StrategyCodes -join ', '). Range: $DateFrom .. $DateTo; TRAIN ends $TrainEndDate."
 Write-Log "Budget: $BroadCandidates broad + $RefinementCandidates refinement per hypothesis; $Finalists finalists."
-Write-Log "Planned candidate evaluations: $((7 * ($BroadCandidates + $RefinementCandidates)).ToString('N0'))."
+Write-Log "Planned candidate evaluations: $(($StrategyCodes.Count * ($BroadCandidates + $RefinementCandidates)).ToString('N0'))."
 Write-Log "Polling every $PollSeconds sec. Heartbeat older than $StaleWarningSeconds sec triggers a visible warning."
 
 $existingRuns = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/optimizer/runs" -TimeoutSec 30
@@ -142,7 +149,7 @@ foreach ($strategy in $selected) {
   Write-Log "Progress summary updated: $summaryPath"
 }
 
-Write-Log "ALL SEVEN OPTIMIZER RUNS COMPLETED."
+Write-Log "ALL SELECTED OPTIMIZER RUNS COMPLETED."
 $results | Format-Table -AutoSize
 Write-Log "Final summary: $summaryPath"
 Write-Log "Detailed log: $logPath"
