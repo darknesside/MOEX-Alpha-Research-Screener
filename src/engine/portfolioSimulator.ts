@@ -1014,6 +1014,10 @@ export function runPortfolioSimulation(
         lastPairMarkPrice: pairEntryPrice,
         lastPairMarkDate: pairEntryPrice !== null ? nextSession : null,
         hedgeRatio: sig.hedgeRatio ?? null,
+        entryHalfLifeSessions: typeof sig.paramsSnapshot.entryHalfLifeSessions === 'number'
+          ? sig.paramsSnapshot.entryHalfLifeSessions
+          : null,
+        h7DeteriorationCount: 0,
         atrPctAtEntry: sig.atrPct,
         stopLossPct: resolveThresholdPct(
           req.strategyParams?.[sig.strategyCode]?.stopLossMode ?? stopLossMode,
