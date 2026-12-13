@@ -5,6 +5,7 @@ import { optimizerCandidates, optimizerRuns } from '../db/schema.ts';
 import { loadMarketDataset } from './marketCache.ts';
 import { ensureMarketRepositorySeeded } from './dataCollector.ts';
 import { runBacktestOnDataset } from './backtestEngine.ts';
+import { runPortfolioSimulation } from './portfolioSimulator.ts';
 import {
   buildOptimizerTrainRequest,
   generateBroadOptimizerCandidates,
@@ -12,7 +13,7 @@ import {
   type OptimizerCandidate,
   type OptimizerCandidateScore,
 } from './multidimensionalOptimizer.ts';
-import type { BacktestRequest, BacktestOutput } from '../types/quant.ts';
+import type { BacktestRequest, BacktestOutput, PortfolioSimRequest } from '../types/quant.ts';
 
 const ALGORITHM_VERSION = 'multidimensional-v1';
 const STALE_HEARTBEAT_MS = 90_000;
@@ -97,6 +98,68 @@ function candidateMetrics(output: BacktestOutput) {
       recommendedStatus: output.recommendedStatus,
       isNegativeResult: output.isNegativeResult,
     },
+  };
+}
+
+/**
+ * Portfolio-level TRAIN validation for a bounded shortlist. Uses fixed, conservative
+ * sizing so candidates are compared on equal capital/risk assumptions. TEST is never
+ * passed to this function.
+ */
+function evaluatePortfolioTrain(
+  dataset: Awaited<ReturnType<typeof loadMarketDataset>>,
+  base: BacktestRequest,
+  params: BacktestRequest['params'],
+) {
+  const request: PortfolioSimRequest = {
+    name: `Optimizer TRAIN ${base.strategyCode}`,
+    initialCapitalRub: base.initialCapitalRub && base.initialCapitalRub > 0 ? base.initialCapitalRub : 1_000_000,
+    positionSizePct: 10,
+    maxSingleStockPct: 20,
+    maxStrategyPct: 100,
+    maxConcurrentPositions: 10,
+    maxAdvParticipationPct: 1,
+    maxGrossExposurePct: 100,
+    commissionBps: 3.45,
+    commissionBuyBps: 3.45,
+    commissionSellBps: 3.45,
+    exchangeFeeBps: base.exchangeFeeBps,
+    futuresContractFeeRub: 1.5,
+    fundingMode: 'cbr_dynamic',
+    brokerBorrowSpreadPct: 2.5,
+    skipDividendCutoffDays: params.skipDividendCutoffDays ?? 2,
+    useRegimeFilter: params.useRegimeFilter ?? false,
+    maxRviThreshold: params.maxRviThreshold ?? 40,
+    maxAtrPct: params.maxAtrPct,
+    slippageBps: 3,
+    strategyCodes: [base.strategyCode],
+    strategyParams: { [base.strategyCode]: params },
+    dateFrom: base.dateFrom,
+    dateTo: base.trainEndDate,
+  };
+  const output = runPortfolioSimulation(dataset, request);
+  const metrics = output.summaryMetrics;
+  const sharpe = metrics.sharpeRatio;
+  const returnPct = metrics.liquidationNetReturnPct ?? metrics.totalNetReturnPct;
+  const drawdownPct = Math.abs(metrics.maxDrawdownPct);
+  const score =
+    0.55 * (sharpe !== null && Number.isFinite(sharpe) ? sharpe : -10) +
+    0.25 * Math.max(-10, Math.min(10, returnPct / 5)) -
+    0.20 * Math.min(10, drawdownPct / 5);
+  return {
+    score: Number.isFinite(score) ? score : -100,
+    sharpeRatio: sharpe,
+    totalNetReturnPct: metrics.totalNetReturnPct,
+    liquidationNetReturnPct: metrics.liquidationNetReturnPct ?? null,
+    maxDrawdownPct: metrics.maxDrawdownPct,
+    maxGrossExposurePct: metrics.maxGrossExposurePct ?? null,
+    maxMarginUsedPct: metrics.maxMarginUsedPct,
+    executedTradesCount: output.executedTradesCount,
+    skippedDueToRiskLimit: output.skippedDueToRiskLimit,
+    skippedDueToCapital: output.skippedDueToCapital,
+    skippedDueToLiquidity: output.skippedDueToLiquidity,
+    fixedPositionSizePct: request.positionSizePct,
+    initialCapitalRub: request.initialCapitalRub,
   };
 }
 
@@ -240,8 +303,49 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
     const [afterRefinement] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
     if (!afterRefinement || afterRefinement.status !== 'RUNNING') return;
     const allScored = [...savedScores, ...persistedRefinementScores]
+      .filter((score) => score.walkForwardScore > -9)
       .sort((a, b) => (b.walkForwardScore * 0.6 + b.trainScore * 0.4) - (a.walkForwardScore * 0.6 + a.trainScore * 0.4));
-    const finalists = allScored.filter((score) => score.walkForwardScore > -9).slice(0, request.finalistCount ?? 25);
+
+    // Expensive portfolio simulation is deliberately limited to a small shortlist,
+    // never to all 20k broad/refinement candidates.
+    const portfolioShortlistSize = Math.min(200, Math.max(50, (request.finalistCount ?? 25) * 4));
+    const portfolioShortlist = allScored.slice(0, portfolioShortlistSize);
+    const portfolioScores = new Map<string, number>();
+    let portfolioOrdinal = 0;
+    for (const candidate of portfolioShortlist) {
+      const [currentRun] = await db.select({ status: optimizerRuns.status }).from(optimizerRuns).where(eq(optimizerRuns.id, runId)).limit(1);
+      if (!currentRun || currentRun.status !== 'RUNNING') return;
+      const [row] = await db.select().from(optimizerCandidates).where(and(
+        eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.candidateKey, candidate.candidateKey),
+      )).limit(1);
+      if (!row) continue;
+      const diagnostics = (row.diagnostics ?? {}) as Record<string, unknown>;
+      let portfolioTrain = diagnostics.portfolioTrain as ReturnType<typeof evaluatePortfolioTrain> | undefined;
+      if (!portfolioTrain) {
+        const started = Date.now();
+        portfolioTrain = evaluatePortfolioTrain(dataset, base, row.paramsJson as BacktestRequest['params']);
+        await db.update(optimizerCandidates).set({
+          diagnostics: { ...diagnostics, portfolioTrain },
+          elapsedMs: (row.elapsedMs ?? 0) + Date.now() - started,
+          completedAt: new Date(),
+        }).where(eq(optimizerCandidates.id, row.id));
+      }
+      portfolioScores.set(candidate.candidateKey, portfolioTrain.score);
+      portfolioOrdinal++;
+      await updateRunProgress(runId, `PORTFOLIO_TRAIN ${portfolioOrdinal}/${portfolioShortlist.length}`);
+    }
+
+    const portfolioRanked = portfolioShortlist
+      .map((candidate) => ({
+        ...candidate,
+        portfolioScore: portfolioScores.get(candidate.candidateKey) ?? -100,
+      }))
+      .sort((a, b) => {
+        const scoreA = 0.50 * a.walkForwardScore + 0.20 * a.trainScore + 0.30 * a.portfolioScore;
+        const scoreB = 0.50 * b.walkForwardScore + 0.20 * b.trainScore + 0.30 * b.portfolioScore;
+        return scoreB - scoreA;
+      });
+    const finalists = portfolioRanked.slice(0, request.finalistCount ?? 25);
     for (const finalist of finalists) {
       const [row] = await db.select().from(optimizerCandidates).where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.candidateKey, finalist.candidateKey))).limit(1);
       if (row) await db.update(optimizerCandidates).set({ diagnostics: { ...(row.diagnostics as Record<string, unknown>), finalistSelected: true } }).where(eq(optimizerCandidates.id, row.id));
