@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { runEngleGrangerTest, summarizeH7WalkForwardFolds, validateH7PairResearch } from '../src/engine/h7ResearchValidation.ts';
 import { createTestMarketDataset } from './helpers/datasetFixture.ts';
+import { estimateOuHalfLife } from '../src/engine/h7Statistics.ts';
 
 function seededNoise(seed: number) {
   let state = seed >>> 0;
@@ -10,6 +11,36 @@ function seededNoise(seed: number) {
     return (state / 0x100000000 - 0.5) * 2;
   };
 }
+
+describe('H7 OU half-life estimator', () => {
+  it('estimates half-life in trading sessions for a stationary AR(1) spread', () => {
+    const spread = [0];
+    for (let i = 1; i < 300; i++) {
+      spread.push(0.8 * spread[i - 1] + Math.sin(i * 1.71) * 0.01);
+    }
+    const result = estimateOuHalfLife(spread);
+    assert.equal(result.status, 'estimated');
+    assert.ok(result.arCoefficient !== null && Math.abs(result.arCoefficient - 0.8) < 0.015);
+    assert.ok(result.halfLifeSessions !== null && Math.abs(result.halfLifeSessions - 3.11) < 0.3);
+  });
+
+  it('does not report a finite half-life for a unit-root or explosive spread', () => {
+    const randomWalk = Array.from({ length: 80 }, (_, i) => i * 0.01 + Math.sin(i) * 0.001);
+    const unitRoot = estimateOuHalfLife(randomWalk);
+    assert.equal(unitRoot.status, 'not_mean_reverting');
+    assert.equal(unitRoot.halfLifeSessions, null);
+
+    const explosive = Array.from({ length: 80 }, (_, i) => 1.01 ** i);
+    const explosiveResult = estimateOuHalfLife(explosive);
+    assert.equal(explosiveResult.status, 'not_mean_reverting');
+    assert.equal(explosiveResult.halfLifeSessions, null);
+  });
+
+  it('rejects short and non-finite spread samples', () => {
+    assert.equal(estimateOuHalfLife([1, 2, 3]).status, 'insufficient_history');
+    assert.equal(estimateOuHalfLife([...Array(19).fill(0), Number.NaN]).status, 'insufficient_history');
+  });
+});
 
 describe('H7 independent research validation', () => {
   it('uses finite-sample MacKinnon EG critical values and detects a cointegrated level spread', () => {
