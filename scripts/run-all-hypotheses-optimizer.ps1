@@ -7,6 +7,7 @@ param(
   [int]$RefinementCandidates = 0,
   [int]$Finalists = 3,
   [int]$Workers = 8,
+  [int]$MaxRuntimeMinutes = 120,
   [string[]]$StrategyCodes = @("H1","H2","H3","H4","H5","H6","H7"),
   [int]$PollSeconds = 30,
   [int]$StaleWarningSeconds = 180
@@ -32,6 +33,9 @@ if ($DateFrom -ge $TrainEndDate -or $TrainEndDate -ge $DateTo) {
 if ($BroadCandidates -lt 10 -or $BroadCandidates -gt 500 -or $RefinementCandidates -ne 0 -or $Finalists -lt 1 -or $Finalists -gt 3 -or $Workers -lt 1 -or $Workers -gt 8) {
   throw "Staged optimizer limits: broad 10..500, refinement 0, finalists 1..3, workers 1..8."
 }
+if ($MaxRuntimeMinutes -lt 5 -or $MaxRuntimeMinutes -gt 360) {
+  throw "MaxRuntimeMinutes must be between 5 and 360."
+}
 if ($PollSeconds -lt 5 -or $StaleWarningSeconds -lt 60) {
   throw "PollSeconds must be >=5 and StaleWarningSeconds >=60."
 }
@@ -54,7 +58,7 @@ foreach ($code in $StrategyCodes) {
 Write-Log "Selected hypotheses: $($StrategyCodes -join ', '). Range: $DateFrom .. $DateTo; TRAIN ends $TrainEndDate."
 Write-Log "Budget per hypothesis: $BroadCandidates TRAIN screens; top 10-20 Walk-Forward; up to 5 portfolio checks; up to $Finalists final TEST. CPU workers: $Workers."
 Write-Log "Planned cheap screens: $(($StrategyCodes.Count * $BroadCandidates).ToString('N0')); expensive validation is bounded by the shortlist."
-Write-Log "Polling every $PollSeconds sec. Heartbeat older than $StaleWarningSeconds sec triggers a visible warning."
+Write-Log "Runtime budget: $MaxRuntimeMinutes minutes. Polling every $PollSeconds sec. Heartbeat older than $StaleWarningSeconds sec triggers a visible warning."
 
 $existingRuns = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/optimizer/runs" -TimeoutSec 30
 $busy = @($existingRuns | Where-Object { $_.status -in @("QUEUED","RUNNING") })
@@ -92,6 +96,8 @@ foreach ($strategy in $selected) {
 
   $lastProgressSignature = ""
   $lastProgressChange = Get-Date
+  $runStartedAt = Get-Date
+  $budgetPauseRequested = $false
   $apiErrorCount = 0
   $staleWarningShown = $false
 
@@ -100,6 +106,11 @@ foreach ($strategy in $selected) {
     try {
       $current = Get-RunDetails -RunId $runId
       $apiErrorCount = 0
+      if (-not $budgetPauseRequested -and $current.status -eq "RUNNING" -and ((Get-Date) - $runStartedAt).TotalMinutes -ge $MaxRuntimeMinutes) {
+        Write-Log "TIME BUDGET reached ($MaxRuntimeMinutes min). Requesting a safe pause; in-flight worker batch will finish and persist."
+        Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/optimizer/runs/$runId/pause" -TimeoutSec 30 | Out-Null
+        $budgetPauseRequested = $true
+      }
     } catch {
       $apiErrorCount++
       Write-Log "WARNING: cannot read run $runId status ($apiErrorCount consecutive errors): $($_.Exception.Message)"
@@ -142,6 +153,12 @@ foreach ($strategy in $selected) {
       Write-Log "$code COMPLETED. Full details remain available at $BaseUrl/api/optimizer/runs/$runId"
       break
     }
+    if ($current.status -eq "PAUSED" -and $budgetPauseRequested) {
+      $results += [pscustomobject]@{ Strategy=$code; RunId=$runId; RunCode=$current.runCode; Status=$current.status; Candidates=$total; Completed=$completed; FinalTest="$($progress.finalTestCompleted)/$($progress.finalTestTotal)" }
+      $results | Export-Csv -NoTypeInformation -Encoding UTF8 $summaryPath
+      Write-Log "Run safely paused at the $MaxRuntimeMinutes-minute budget. Results are saved; resume is available later."
+      break
+    }
     if ($current.status -in @("FAILED","CANCELLED","PAUSED")) {
       $results += [pscustomobject]@{ Strategy=$code; RunId=$runId; RunCode=$current.runCode; Status=$current.status; Candidates=$total; Completed=$completed }
       $results | Format-Table -AutoSize
@@ -152,9 +169,14 @@ foreach ($strategy in $selected) {
 
   $results | Export-Csv -NoTypeInformation -Encoding UTF8 $summaryPath
   Write-Log "Progress summary updated: $summaryPath"
+  if ($budgetPauseRequested) { break }
 }
 
-Write-Log "ALL SELECTED OPTIMIZER RUNS COMPLETED."
+if (@($results | Where-Object { $_.Status -eq "PAUSED" }).Count -gt 0) {
+  Write-Log "RUN PAUSED AT TIME BUDGET. The experiment is resumable and has not been marked complete."
+} else {
+  Write-Log "ALL SELECTED OPTIMIZER RUNS COMPLETED."
+}
 $results | Format-Table -AutoSize
 Write-Log "Final summary: $summaryPath"
 Write-Log "Detailed log: $logPath"
