@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { runEngleGrangerTest, summarizeH7WalkForwardFolds, validateH7PairResearch } from '../src/engine/h7ResearchValidation.ts';
 import { createTestMarketDataset } from './helpers/datasetFixture.ts';
-import { estimateOuHalfLife } from '../src/engine/h7Statistics.ts';
+import { estimateOuHalfLife, updateH7HalfLifeExitState } from '../src/engine/h7Statistics.ts';
 
 function seededNoise(seed: number) {
   let state = seed >>> 0;
@@ -42,6 +42,39 @@ describe('H7 OU half-life estimator', () => {
   it('rejects short and non-finite spread samples', () => {
     assert.equal(estimateOuHalfLife([1, 2, 3]).status, 'insufficient_history');
     assert.equal(estimateOuHalfLife([...Array(19).fill(0), Number.NaN]).status, 'insufficient_history');
+  });
+
+  it('requires three consecutive deteriorated observations before requesting an exit', () => {
+    const random = seededNoise(731);
+    const slowSpread = [0];
+    for (let i = 1; i < 1200; i++) {
+      slowSpread.push(0.8 * slowSpread[i - 1] + random() * 0.01);
+    }
+
+    const first = updateH7HalfLifeExitState(slowSpread, 1, 0);
+    assert.equal(first.consecutiveDeteriorationSessions, 1);
+    assert.equal(first.shouldExit, false);
+
+    const second = updateH7HalfLifeExitState(
+      slowSpread, 1, first.consecutiveDeteriorationSessions
+    );
+    assert.equal(second.consecutiveDeteriorationSessions, 2);
+    assert.equal(second.shouldExit, false);
+
+    const third = updateH7HalfLifeExitState(
+      slowSpread, 1, second.consecutiveDeteriorationSessions
+    );
+    assert.equal(third.consecutiveDeteriorationSessions, 3);
+    assert.equal(third.shouldExit, true);
+  });
+
+  it('does not request a half-life exit without a valid entry baseline', () => {
+    const random = seededNoise(991);
+    const spread = [0];
+    for (let i = 1; i < 300; i++) spread.push(spread[i - 1] + random() * 0.01);
+    const result = updateH7HalfLifeExitState(spread, null, 2);
+    assert.equal(result.shouldExit, false);
+    assert.equal(result.consecutiveDeteriorationSessions, 0);
   });
 });
 
