@@ -3,12 +3,60 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateJensenAlphaMetrics, calculatePortfolioRiskAdjustedMetrics, getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
+import { calculateJensenAlphaMetrics, calculatePortfolioRiskAdjustedMetrics, getH7LegNotionalRub, getMarkAgeCalendarDays, getPortfolioGrossExposureRub, getPortfolioMarginUsedRub, getPortfolioStockNotionalForSecid, hasCompletePortfolioExitBars, hasPositiveFiniteEquity, resolvePortfolioSlippageBps, resolvePortfolioStrategyParams, runPortfolioSimulation } from '../src/engine/portfolioSimulator.ts';
 import { getBacktestTradeLockKeys, resolveBacktestExitSlippageBps } from '../src/engine/backtestEngine.ts';
 import { calcTradeExecutionCosts } from '../src/engine/tradeAccounting.ts';
 import { createTestMarketDataset, makeBar } from './helpers/datasetFixture.ts';
 
 describe('Портфельный симулятор (portfolioSimulator)', () => {
+  it('lets per-strategy optimizer overrides win over global portfolio controls but never enables unverified H4 PIT', () => {
+    const merged = resolvePortfolioStrategyParams(
+      {
+        lookbackDays: 30, zScoreThreshold: 2, holdingDays: 5, minTurnoverRub: 100_000_000,
+        allowUnverifiedPitResearch: true, skipDividendCutoffDays: 1, useRegimeFilter: false,
+        maxRviThreshold: 35, maxAtrPct: 5,
+      },
+      { skipDividendCutoffDays: 3, useRegimeFilter: true, maxRviThreshold: 45, maxAtrPct: 8 },
+      { skipDividendCutoffDays: 7, useRegimeFilter: false, maxRviThreshold: 30, maxAtrPct: 2, allowUnverifiedPitResearch: true },
+    );
+    assert.equal(merged.skipDividendCutoffDays, 7);
+    assert.equal(merged.useRegimeFilter, false);
+    assert.equal(merged.maxRviThreshold, 30);
+    assert.equal(merged.maxAtrPct, 2);
+    assert.equal(merged.allowUnverifiedPitResearch, false);
+  });
+
+  it('calculates gross exposure using both H1 legs and enforces a 100% portfolio cap', () => {
+    assert.equal(getPortfolioGrossExposureRub([
+      { notionalRub: 400_000, futuresNotionalRub: 350_000 },
+      { notionalRub: 250_000, futuresNotionalRub: null },
+      // H7 notionalRub already represents the combined gross notional of both weighted stock legs.
+      { notionalRub: 1_000_000, futuresNotionalRub: null },
+    ]), 2_000_000);
+
+    const ds = createTestMarketDataset({ sessionsCount: 70 });
+    const out = runPortfolioSimulation(ds, {
+      name: 'Gross exposure cap', initialCapitalRub: 1_000_000, positionSizePct: 60,
+      maxSingleStockPct: 100, maxStrategyPct: 100, maxConcurrentPositions: 10,
+      maxAdvParticipationPct: 10, maxGrossExposurePct: 100,
+      commissionBps: 0, slippageBps: 0, strategyCodes: ['H2'],
+      dateFrom: ds.allDates[0], dateTo: ds.allDates[ds.allDates.length - 1],
+    });
+    assert.ok((out.summaryMetrics.maxGrossExposurePct ?? 0) <= 100.1);
+    assert.ok(out.equityCurve.every((point) => (point.grossExposurePct ?? 0) <= 100.1));
+  });
+
+  it('rejects leverage until explicit financing and margin accounting are implemented', () => {
+    const ds = createTestMarketDataset({ sessionsCount: 20 });
+    assert.throws(() => runPortfolioSimulation(ds, {
+      name: 'Unsupported leverage', initialCapitalRub: 1_000_000, positionSizePct: 10,
+      maxSingleStockPct: 20, maxStrategyPct: 50, maxConcurrentPositions: 2,
+      maxAdvParticipationPct: 2, maxGrossExposurePct: 125,
+      commissionBps: 0, slippageBps: 0, strategyCodes: ['H2'],
+      dateFrom: ds.allDates[0], dateTo: ds.allDates[ds.allDates.length - 1],
+    }), /плечо пока не поддерживается/);
+  });
+
   it('calculates annualized Jensen alpha and CAPM beta from aligned daily excess returns', () => {
     const riskFreeAnnualPct = 12;
     const riskFreeDaily = Math.pow(1 + riskFreeAnnualPct / 100, 1 / 252) - 1;
@@ -172,6 +220,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
       brokerBorrowSpreadPct: 2.5,
       slippageBps: 3.0,
       strategyCodes: ['H2', 'H7', 'H5'], // H5 должна быть проигнорирована, т.к. isClosed=true
+      strategyParams: { H2: { holdingDays: 7 } },
       dateFrom: ds.allDates[0],
       dateTo: ds.allDates[ds.allDates.length - 1],
     });
@@ -194,7 +243,7 @@ describe('Портфельный симулятор (portfolioSimulator)', () =>
     const h2Trades = out.trades.filter((tr) => tr.strategyCode === 'H2' && tr.status === 'CLOSED');
     assert.ok(h2Trades.length > 0, 'Ожидались закрытые сделки H2 для проверки срока удержания');
     for (const tr of h2Trades) {
-      assert.equal(tr.holdingDays, 5, 'holdingDays=5 должен означать ровно пять торговых сессий');
+      assert.equal(tr.holdingDays, 7, 'Per-strategy holdingDays override must control the scheduled exit');
     }
 
     for (const tr of out.trades) {

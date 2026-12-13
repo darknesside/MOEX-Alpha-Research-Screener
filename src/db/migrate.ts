@@ -331,6 +331,22 @@ export async function runDatabaseMigrations(): Promise<void> {
       console.info('Database migration already applied: 0011_persist_validated_optimizer_params.sql');
     }
 
+    const optimizerJobTables = await client.query<{ runs_exists: boolean; candidates_exists: boolean }>(
+      `SELECT
+         to_regclass('public.optimizer_runs') IS NOT NULL AS runs_exists,
+         to_regclass('public.optimizer_candidates') IS NOT NULL AS candidates_exists`,
+    );
+    if (!optimizerJobTables.rows[0]?.runs_exists || !optimizerJobTables.rows[0]?.candidates_exists) {
+      const optimizerJobsSql = await readFile(
+        new URL('./migrations/0012_multidimensional_optimizer_jobs.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(optimizerJobsSql);
+      console.info('Applied database migration: 0012_multidimensional_optimizer_jobs.sql');
+    } else {
+      console.info('Database migration already applied: 0012_multidimensional_optimizer_jobs.sql');
+    }
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);

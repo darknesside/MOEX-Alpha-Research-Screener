@@ -8,26 +8,10 @@
 import { getKeyRateForDate, type MarketDataset, areConsecutiveMarketSessions } from './marketCache.ts';
 import { isValidPersistedOhlc } from './dataValidator.ts';
 import { H7_PAIR_DEFINITIONS, type PairDefinition } from './h7Pairs.ts';
-import { engleGrangerAdf, fitLevelHedgeRatio, mean, ols, std } from './h7Statistics.ts';
+import { engleGrangerAdf, estimateOuHalfLife, fitLevelHedgeRatio, mean, std } from './h7Statistics.ts';
 import { computeSlippageBpsPerSide, resolveEffectiveFundingRatePct } from './backtestEngine.ts';
 
-function estimateOuHalfLife(spread: number[]) {
-  if (spread.length < 20) return { lambda: null, halfLifeSessions: null, status: 'insufficient_history' as const };
-  const lagged = spread.slice(0, -1);
-  const delta = spread.slice(1).map((value, i) => value - spread[i]);
-  const regression = ols(delta, [Array(lagged.length).fill(1), lagged]);
-  if (!regression) return { lambda: null, halfLifeSessions: null, status: 'singular' as const };
-  const lambda = regression.coefficients[1];
-  const arCoefficient = 1 + lambda;
-  const halfLifeSessions = lambda < 0 && arCoefficient > 0 && arCoefficient < 1
-    ? Math.log(0.5) / Math.log(arCoefficient)
-    : null;
-  return {
-    lambda: Number(lambda.toFixed(6)),
-    halfLifeSessions: halfLifeSessions === null ? null : Number(halfLifeSessions.toFixed(2)),
-    status: halfLifeSessions === null ? 'not_mean_reverting' as const : 'estimated' as const,
-  };
-}
+
 
 function rollingBetaStability(logA: number[], logB: number[], window = 60) {
   const betas: number[] = [];

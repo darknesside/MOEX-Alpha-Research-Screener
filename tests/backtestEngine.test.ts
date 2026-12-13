@@ -879,6 +879,7 @@ describe('Контрольные тесты P0/P1 backtestEngine vs portfolioSim
     assert.equal(posBt.exitDate, ds.allDates[36], 'H1 backtest must close at the last close before a contract roll');
     // Для Z > 0 (Long Spot + Short Fut) заимствование акций = 0 -> fundingCostBps === 0
     assert.equal(posBt.fundingCostBps, 0);
+    assert.equal(posBt.appliedFundingRatePct, 0, 'Без заёмной позиции фактически применённая ставка должна быть 0%.');
     // Для Z < 0 (Short Spot + Long Fut) РЕПО-фондирование > 0
     assert.ok(negBt.fundingCostBps > 0);
 
