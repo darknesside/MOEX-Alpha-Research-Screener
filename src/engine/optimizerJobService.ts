@@ -10,6 +10,8 @@ import {
   buildOptimizerTrainRequest,
   generateBroadOptimizerCandidates,
   generateRefinementCandidates,
+  rankPortfolioTrainCandidates,
+  scorePortfolioTrain,
   type OptimizerCandidate,
   type OptimizerCandidateScore,
 } from './multidimensionalOptimizer.ts';
@@ -139,15 +141,14 @@ function evaluatePortfolioTrain(
   };
   const output = runPortfolioSimulation(dataset, request);
   const metrics = output.summaryMetrics;
-  const sharpe = metrics.sharpeRatio;
-  const returnPct = metrics.liquidationNetReturnPct ?? metrics.totalNetReturnPct;
-  const drawdownPct = Math.abs(metrics.maxDrawdownPct);
-  const score =
-    0.55 * (sharpe !== null && Number.isFinite(sharpe) ? sharpe : -10) +
-    0.25 * Math.max(-10, Math.min(10, returnPct / 5)) -
-    0.20 * Math.min(10, drawdownPct / 5);
+  const score = scorePortfolioTrain({
+    sharpeRatio: metrics.sharpeRatio,
+    totalNetReturnPct: metrics.totalNetReturnPct,
+    liquidationNetReturnPct: metrics.liquidationNetReturnPct,
+    maxDrawdownPct: metrics.maxDrawdownPct,
+  });
   return {
-    score: Number.isFinite(score) ? score : -100,
+    score,
     sharpeRatio: sharpe,
     totalNetReturnPct: metrics.totalNetReturnPct,
     liquidationNetReturnPct: metrics.liquidationNetReturnPct ?? null,
@@ -323,28 +324,34 @@ export async function executeOptimizerRun(runId: number): Promise<void> {
       let portfolioTrain = diagnostics.portfolioTrain as ReturnType<typeof evaluatePortfolioTrain> | undefined;
       if (!portfolioTrain) {
         const started = Date.now();
-        portfolioTrain = evaluatePortfolioTrain(dataset, base, row.paramsJson as BacktestRequest['params']);
-        await db.update(optimizerCandidates).set({
-          diagnostics: { ...diagnostics, portfolioTrain },
-          elapsedMs: (row.elapsedMs ?? 0) + Date.now() - started,
-          completedAt: new Date(),
-        }).where(eq(optimizerCandidates.id, row.id));
+        try {
+          portfolioTrain = evaluatePortfolioTrain(dataset, base, row.paramsJson as BacktestRequest['params']);
+          await db.update(optimizerCandidates).set({
+            diagnostics: { ...diagnostics, portfolioTrain, portfolioTrainError: null },
+            elapsedMs: (row.elapsedMs ?? 0) + Date.now() - started,
+            completedAt: new Date(),
+          }).where(eq(optimizerCandidates.id, row.id));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          // A single pathological candidate must not abort the complete optimizer run.
+          // No successful metric is cached, so a resumed run can retry this candidate.
+          portfolioScores.set(candidate.candidateKey, -100);
+          await db.update(optimizerCandidates).set({
+            diagnostics: { ...diagnostics, portfolioTrainError: message.slice(0, 2000) },
+            elapsedMs: (row.elapsedMs ?? 0) + Date.now() - started,
+            completedAt: new Date(),
+          }).where(eq(optimizerCandidates.id, row.id));
+        }
       }
-      portfolioScores.set(candidate.candidateKey, portfolioTrain.score);
+      if (portfolioTrain) portfolioScores.set(candidate.candidateKey, portfolioTrain.score);
       portfolioOrdinal++;
       await updateRunProgress(runId, `PORTFOLIO_TRAIN ${portfolioOrdinal}/${portfolioShortlist.length}`);
     }
 
-    const portfolioRanked = portfolioShortlist
-      .map((candidate) => ({
-        ...candidate,
-        portfolioScore: portfolioScores.get(candidate.candidateKey) ?? -100,
-      }))
-      .sort((a, b) => {
-        const scoreA = 0.50 * a.walkForwardScore + 0.20 * a.trainScore + 0.30 * a.portfolioScore;
-        const scoreB = 0.50 * b.walkForwardScore + 0.20 * b.trainScore + 0.30 * b.portfolioScore;
-        return scoreB - scoreA;
-      });
+    const portfolioRanked = rankPortfolioTrainCandidates(portfolioShortlist.map((candidate) => ({
+      ...candidate,
+      portfolioScore: portfolioScores.get(candidate.candidateKey) ?? -100,
+    })));
     const finalists = portfolioRanked.slice(0, request.finalistCount ?? 25);
     for (const finalist of finalists) {
       const [row] = await db.select().from(optimizerCandidates).where(and(eq(optimizerCandidates.runId, runId), eq(optimizerCandidates.candidateKey, finalist.candidateKey))).limit(1);
