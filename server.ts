@@ -1007,6 +1007,90 @@ app.get('/api/data/overview', attachWorkspace, async (_req: WorkspaceRequest, re
   }
 });
 
+app.get('/api/data/history-coverage', attachWorkspace, async (_req: WorkspaceRequest, res) => {
+  try {
+    const [summaryResult, instrumentResult] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          timeframe,
+          COUNT(*)::int AS bars,
+          COUNT(DISTINCT secid)::int AS instruments,
+          COUNT(DISTINCT secid) FILTER (WHERE is_valid = true)::int AS instruments_with_valid_bars,
+          COUNT(*) FILTER (WHERE quality_flag = 'OK')::int AS ok_bars,
+          COUNT(*) FILTER (WHERE quality_flag = 'DATA_WARNING')::int AS warning_bars,
+          COUNT(*) FILTER (WHERE quality_flag = 'EXCLUDED')::int AS excluded_bars,
+          COUNT(*) FILTER (WHERE is_valid = false)::int AS invalid_bars,
+          MIN(trade_date) AS first_bar,
+          MAX(trade_date) AS last_bar
+        FROM market_bars
+        WHERE timeframe IN ('1d', '1h')
+        GROUP BY timeframe
+        ORDER BY timeframe
+      `),
+      db.execute(sql`
+        SELECT
+          i.secid,
+          i.short_name,
+          i.asset_type,
+          i.is_active,
+          i.listing_start_date,
+          i.delisting_date,
+          tf.timeframe,
+          COUNT(mb.id)::int AS bars,
+          COUNT(mb.id) FILTER (WHERE mb.quality_flag = 'OK')::int AS ok_bars,
+          COUNT(mb.id) FILTER (WHERE mb.quality_flag = 'DATA_WARNING')::int AS warning_bars,
+          COUNT(mb.id) FILTER (WHERE mb.quality_flag = 'EXCLUDED')::int AS excluded_bars,
+          COUNT(mb.id) FILTER (WHERE mb.is_valid = false)::int AS invalid_bars,
+          MIN(mb.trade_date) AS first_bar,
+          MAX(mb.trade_date) AS last_bar
+        FROM instruments i
+        CROSS JOIN (VALUES ('1d'::text), ('1h'::text)) AS tf(timeframe)
+        LEFT JOIN market_bars mb
+          ON mb.secid = i.secid AND mb.timeframe = tf.timeframe
+        GROUP BY i.secid, i.short_name, i.asset_type, i.is_active,
+          i.listing_start_date, i.delisting_date, tf.timeframe
+        ORDER BY i.secid, tf.timeframe
+      `),
+    ]);
+
+    const asNumber = (value: unknown) => Number(value ?? 0);
+    res.json({
+      generatedAt: new Date().toISOString(),
+      summaries: summaryResult.rows.map((row) => ({
+        timeframe: row.timeframe,
+        bars: asNumber(row.bars),
+        instruments: asNumber(row.instruments),
+        instrumentsWithValidBars: asNumber(row.instruments_with_valid_bars),
+        okBars: asNumber(row.ok_bars),
+        warningBars: asNumber(row.warning_bars),
+        excludedBars: asNumber(row.excluded_bars),
+        invalidBars: asNumber(row.invalid_bars),
+        firstBar: row.first_bar ? String(row.first_bar) : null,
+        lastBar: row.last_bar ? String(row.last_bar) : null,
+      })),
+      instruments: instrumentResult.rows.map((row) => ({
+        secid: String(row.secid),
+        shortName: String(row.short_name),
+        assetType: String(row.asset_type),
+        isActive: Boolean(row.is_active),
+        listingStartDate: String(row.listing_start_date),
+        delistingDate: row.delisting_date ? String(row.delisting_date) : null,
+        timeframe: row.timeframe,
+        bars: asNumber(row.bars),
+        okBars: asNumber(row.ok_bars),
+        warningBars: asNumber(row.warning_bars),
+        excludedBars: asNumber(row.excluded_bars),
+        invalidBars: asNumber(row.invalid_bars),
+        firstBar: row.first_bar ? String(row.first_bar) : null,
+        lastBar: row.last_bar ? String(row.last_bar) : null,
+      })),
+    });
+  } catch (error) {
+    console.error('Market history coverage error:', error);
+    res.status(500).json({ error: 'Не удалось получить покрытие дневной и часовой истории.' });
+  }
+});
+
 app.post('/api/data/sync-moex', attachWorkspace, async (_req: WorkspaceRequest, res) => {
   try {
     await ensureMarketRepositorySeeded();
